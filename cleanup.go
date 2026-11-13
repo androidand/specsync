@@ -484,8 +484,16 @@ func firstSegments(s string, n int) string {
 	return strings.Join(parts, "/")
 }
 
-// defaultIgnored are build output folders whose loss costs only a rebuild.
-var defaultIgnored = []string{"node_modules", "dist", "build", "target", ".next", "vendor", "__pycache__"}
+// defaultIgnored are top-level build output whose loss costs only a rebuild.
+// Entries are path.Match patterns.
+var defaultIgnored = []string{"node_modules", "dist", "build", "target", ".next", "vendor", "__pycache__", "*.tsbuildinfo"}
+
+func isDefaultIgnored(name string) bool {
+	return slices.ContainsFunc(defaultIgnored, func(pattern string) bool {
+		ok, _ := path.Match(pattern, name)
+		return ok
+	})
+}
 
 // ignoredFiles lists ignored paths in the worktree other than common build
 // output, a few at most.
@@ -500,7 +508,7 @@ func ignoredFiles(ctx context.Context, dir string) ([]string, error) {
 			continue
 		}
 		p := strings.TrimSuffix(strings.TrimPrefix(line, "!! "), "/")
-		if !strings.Contains(p, "/") && slices.Contains(defaultIgnored, p) {
+		if !strings.Contains(p, "/") && isDefaultIgnored(p) {
 			continue
 		}
 		{

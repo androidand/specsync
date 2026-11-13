@@ -581,14 +581,16 @@ specsync cleanup -root ~/dev     # every repo under a folder
 ```
 
 A worktree is finished only when its work is provably in the base: its request merged with this
-head into the base branch (a request merged into another feature branch proves nothing), or the
+head into the base branch, or with a head that contains this one (GitHub's "Update branch" adds
+merge commits after your last push; checked locally when that head is known, else with GitHub's
+compare API, read-only), into the base branch (a request merged into another feature branch proves nothing), or the
 head is already in the base, the branch's reflog shows commits made on it and no reset (a reset can
 discard commits, so a reset branch needs a merged request), and the tree is clean. A request closed without merging is never a
 candidate, and old work with unpushed commits is listed as needing attention, never removed.
 
 Skipped, with the reason shown: dirty trees or a `git status` that cannot be read, worktrees with
 ignored files (a top-level `node_modules`, `dist`, `build`, `target`, `.next`, `vendor` or
-`__pycache__` alone does not block; a nested one does; `-include-ignored` overrides), open requests, protected
+`__pycache__`, or a top-level `*.tsbuildinfo` file, alone does not block; a nested one does; `-include-ignored` overrides), open requests, protected
 branches (`main`, `master`, `develop`, `trunk`, `staging`, `production`, `prod`, `gh-pages`,
 `release/*`, `hotfix/*`, `cleanup.protect` globs where a trailing `/*` covers every depth, the base
 and default branch on any remote, the one checked out in the main checkout), branches with commits
