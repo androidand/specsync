@@ -64,6 +64,7 @@ func (f *cleanupFixture) row(pr *ChangeRequest) ChangeTopology {
 func plan(t *testing.T, rows []ChangeTopology, mod func(*CleanupOptions)) []CleanupItem {
 	t.Helper()
 	opts := CleanupOptions{Now: func() time.Time { return time.Now() }}
+	opts.Overview.Topology.LocalOnly = true
 	if mod != nil {
 		mod(&opts)
 	}
@@ -131,6 +132,48 @@ func TestCleanupNotCandidate_CommitAfterTheMergeIsNamed(t *testing.T) {
 	it := only(t, plan(t, []ChangeTopology{f.row(&ChangeRequest{Number: 7, State: "merged", Base: "main", HeadSHA: merged})}, nil))
 	if it.Status == CleanupCandidate || !strings.Contains(it.Reason, "late fix") {
 		t.Fatalf("the extra commit must be named: %+v", it)
+	}
+}
+
+func TestCleanupCandidate_RequestHeadUpdatedAfterTheLastPush(t *testing.T) {
+	f := newCleanupFixture(t)
+	local := f.head()
+	gitOutT(t, f.wt, "commit", "-q", "--allow-empty", "-m", "Merge branch 'main' into feat/42-thing")
+	updated := f.head()
+	f.squashIntoMain()
+	gitOutT(t, f.wt, "reset", "-q", "--hard", local)
+	row := f.row(&ChangeRequest{Number: 7, State: "merged", Base: "main", HeadSHA: updated})
+	row.Local.Upstream, row.Local.UpstreamGone = "origin/feat/42-thing", true
+	it := only(t, plan(t, []ChangeTopology{row}, nil))
+	if it.Status != CleanupCandidate || !strings.Contains(it.Reason, "contains this one") {
+		t.Fatalf("a head the merged request contains is finished work: %+v", it)
+	}
+}
+
+func TestCleanupCandidate_ForgeSaysTheRequestHeadContainsThisOne(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.squashIntoMain()
+	row := f.row(&ChangeRequest{Number: 7, State: "merged", Base: "main", HeadSHA: "1111111111111111111111111111111111111111"})
+	row.Local.Upstream, row.Local.UpstreamGone = "origin/feat/42-thing", true
+	asked := false
+	it := only(t, plan(t, []ChangeTopology{row}, func(o *CleanupOptions) {
+		o.RequestContainsHead = func(_ context.Context, r ChangeTopology) bool {
+			asked = r.PR.HeadSHA == "1111111111111111111111111111111111111111"
+			return asked
+		}
+	}))
+	if !asked || it.Status != CleanupCandidate {
+		t.Fatalf("got %+v (asked %v)", it, asked)
+	}
+}
+
+func TestCleanupNotCandidate_UnknownRequestHeadLocalOnly(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.squashIntoMain()
+	row := f.row(&ChangeRequest{Number: 7, State: "merged", Base: "main", HeadSHA: "1111111111111111111111111111111111111111"})
+	row.Local.Upstream, row.Local.UpstreamGone = "origin/feat/42-thing", true
+	if it := only(t, plan(t, []ChangeTopology{row}, nil)); it.Status == CleanupCandidate {
+		t.Fatalf("without the forge an unknown request head proves nothing: %+v", it)
 	}
 }
 
