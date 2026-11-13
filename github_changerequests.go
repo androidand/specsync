@@ -59,41 +59,62 @@ type ghChangeRequest struct {
 
 // ChangeRequests lists the repo's pull requests, all states, with one gh call.
 // When that page is full, older open requests may be missing, so the open ones
-// are listed again and merged in.
+// are listed again and merged in. When GitHub times out on the check rollups of
+// a busy repo, all states are listed without them and the open ones, the only
+// ones whose checks matter, are listed again with them.
 func (p *GitHubProvider) ChangeRequests(ctx context.Context) (ChangeRequestSet, error) {
 	limit := p.changeRequestLimit
 	if limit == 0 {
 		limit = defaultChangeRequestLimit
 	}
-	all, err := p.listChangeRequests(ctx, "all", limit)
+	all, err := p.listChangeRequests(ctx, "all", limit, true)
+	light := false
+	if err != nil && isGatewayFailure(err) {
+		all, err = p.listChangeRequests(ctx, "all", limit, false)
+		light = true
+	}
 	if err != nil {
 		return ChangeRequestSet{}, err
 	}
 	set := ChangeRequestSet{Truncated: len(all) >= limit}
-	have := map[int]bool{}
+	at := map[int]int{}
 	for _, r := range all {
-		have[r.Number] = true
+		at[r.Number] = len(set.Requests)
 		set.Requests = append(set.Requests, r.toChangeRequest())
 	}
-	if set.Truncated {
-		if open, err := p.listChangeRequests(ctx, "open", limit); err == nil {
+	if set.Truncated || light {
+		if open, err := p.listChangeRequests(ctx, "open", limit, true); err == nil {
 			for _, r := range open {
-				if !have[r.Number] {
-					set.Requests = append(set.Requests, r.toChangeRequest())
+				if i, ok := at[r.Number]; ok {
+					set.Requests[i] = r.toChangeRequest()
+					continue
 				}
+				set.Requests = append(set.Requests, r.toChangeRequest())
 			}
-			set.Truncated = len(open) >= limit
+			if set.Truncated {
+				set.Truncated = len(open) >= limit
+			}
 		}
 	}
 	return set.withThreads(ctx, p), nil
 }
 
+// isGatewayFailure reports a GitHub 502/503/504, which a heavy GraphQL query
+// on a busy repo produces instead of an answer.
+func isGatewayFailure(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "HTTP 502") || strings.Contains(msg, "HTTP 503") || strings.Contains(msg, "HTTP 504")
+}
+
 // listChangeRequests runs one `gh pr list` for the given state.
-func (p *GitHubProvider) listChangeRequests(ctx context.Context, state string, limit int) ([]ghChangeRequest, error) {
+func (p *GitHubProvider) listChangeRequests(ctx context.Context, state string, limit int, checks bool) ([]ghChangeRequest, error) {
+	fields := "number,url,title,state,isDraft,headRefName,headRefOid,author,isCrossRepository,baseRefName,reviewDecision,mergeable," +
+		"additions,deletions,changedFiles,closingIssuesReferences"
+	if checks {
+		fields += ",statusCheckRollup"
+	}
 	args := append([]string{"pr", "list"}, p.repoFlag()...)
-	args = append(args, "--state", state, "--limit", strconv.Itoa(limit), "--json",
-		"number,url,title,state,isDraft,headRefName,headRefOid,author,isCrossRepository,baseRefName,reviewDecision,mergeable,"+
-			"additions,deletions,changedFiles,closingIssuesReferences,statusCheckRollup")
+	args = append(args, "--state", state, "--limit", strconv.Itoa(limit), "--json", fields)
 	out, err := p.run(ctx, args...)
 	if err != nil {
 		return nil, err

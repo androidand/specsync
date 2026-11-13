@@ -133,6 +133,46 @@ func TestGitHubChangeRequests_TruncationIsReported(t *testing.T) {
 	}
 }
 
+func TestGitHubChangeRequests_GatewayTimeoutFallsBackWithoutChecks(t *testing.T) {
+	var calls []string
+	ok := fakeGHJSON(prListFixture, nil)
+	p := NewGitHubProviderFuncWithRepo("acme/portal", func(ctx context.Context, args ...string) (string, error) {
+		joined := strings.Join(args, " ")
+		if args[0] == "pr" {
+			calls = append(calls, joined)
+			if strings.Contains(joined, "--state all") && strings.Contains(joined, "statusCheckRollup") {
+				return "", errors.New("gh pr list: exit status 1\nHTTP 504: 504 Gateway Timeout (https://api.github.com/graphql)")
+			}
+		}
+		return ok(ctx, args...)
+	})
+	crs, err := p.ChangeRequests(context.Background())
+	if err != nil {
+		t.Fatalf("a gateway timeout on the check rollups must not lose the listing: %v", err)
+	}
+	if len(calls) != 3 || strings.Contains(calls[1], "statusCheckRollup") || !strings.Contains(calls[2], "--state open") || !strings.Contains(calls[2], "statusCheckRollup") {
+		t.Fatalf("want all with checks, all without, open with checks; got %q", calls)
+	}
+	byNum := map[int]ChangeRequest{}
+	for _, c := range crs.Requests {
+		byNum[c.Number] = c
+	}
+	if len(crs.Requests) != 3 || byNum[3].State != "merged" || byNum[7].Checks.Pass != 3 {
+		t.Fatalf("merged request kept and open checks filled in: %+v", crs.Requests)
+	}
+}
+
+func TestGitHubChangeRequests_OtherErrorsDoNotRetry(t *testing.T) {
+	n := 0
+	p := NewGitHubProviderFuncWithRepo("acme/portal", func(context.Context, ...string) (string, error) {
+		n++
+		return "", errors.New("HTTP 401: Bad credentials")
+	})
+	if _, err := p.ChangeRequests(context.Background()); err == nil || n != 1 {
+		t.Fatalf("err %v after %d calls", err, n)
+	}
+}
+
 func TestGitHubChangeRequests_ErrorsPropagate(t *testing.T) {
 	p := NewGitHubProviderFuncWithRepo("acme/portal", func(context.Context, ...string) (string, error) {
 		return "", errors.New("gh: not logged in")
