@@ -37,7 +37,9 @@
 - [x] 4.3 Report a user config that group or others can write
 - [x] 4.4 Tests: table per rule, a workspace cannot weaken the user, hook order and refusal, cleanup trust, file mode
 
-## Release
+## Slice 5: Release
+- after: 4
+- contract: The feature list shows it and every commit links to the tracker issue.
 
 - [x] 5.1 `site/features.json`
-- [ ] 5.2 Tracker issue, then `specsync changelog -fail-on-unlinked-commits`
+- [x] 5.2 Tracker issue (#251), then `specsync changelog -fail-on-unlinked-commits`
