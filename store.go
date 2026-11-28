@@ -41,12 +41,8 @@ func DefaultStore() string {
 	if v := strings.TrimSpace(os.Getenv(DefaultStoreEnv)); v != "" {
 		return v
 	}
-	path := ""
-	if xdg := os.Getenv("XDG_CONFIG_HOME"); xdg != "" {
-		path = filepath.Join(xdg, "specsync", "config.yaml")
-	} else if home, err := os.UserHomeDir(); err == nil {
-		path = filepath.Join(home, UserConfigPath)
-	} else {
+	path := UserConfigFile()
+	if path == "" {
 		return ""
 	}
 	data, err := os.ReadFile(path)
