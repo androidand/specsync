@@ -152,11 +152,9 @@ func StartWork(ctx context.Context, o StartOptions) (StartResult, error) {
 	if configRoot == "" {
 		configRoot = root
 	}
-	needTrust := hooks
-	if o.Ways.FromUser("worktrees.hooks") {
-		needTrust = nil // the user's own config: nothing to trust
-	}
-	if err := RequireTrust(configRoot, needTrust); err != nil {
+	// Only the repository's own hooks need trust; when they are not trusted
+	// nothing runs, the user's hooks included.
+	if err := RequireTrust(configRoot, o.Ways.HooksNeedingTrust("worktrees.hooks")); err != nil {
 		return res, err
 	}
 	base := o.Base

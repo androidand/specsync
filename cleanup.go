@@ -830,8 +830,9 @@ func runShellHook(ctx context.Context, dir, command string, env []string) error 
 	return nil
 }
 
-// cleanupHooksTrusted reports whether cleanup's hooks may run: they come from
-// the user's own config, or the repository's config is trusted.
+// cleanupHooksTrusted reports whether cleanup's hooks may run: the repository
+// file declares none of them (they all come from the user's own config), or
+// the repository's config is trusted. Otherwise none run.
 func cleanupHooksTrusted(cfg Ways, root string) bool {
-	return cfg.FromUser("cleanup.hooks") || IsTrusted(root)
+	return len(cfg.HooksNeedingTrust("cleanup.hooks")) == 0 || IsTrusted(root)
 }

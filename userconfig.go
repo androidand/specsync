@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -86,6 +88,10 @@ func loadUserLayers(repoRoot string) (userLayers, []ConfigIssue) {
 	var issues []ConfigIssue
 	add := func(line int, key, format string, a ...any) {
 		issues = append(issues, ConfigIssue{Line: line, Key: key, Msg: fmt.Sprintf(format, a...), File: file})
+	}
+	// The user config's commands run without trust, so it must be yours alone.
+	if fi, err := os.Stat(file); err == nil && runtime.GOOS != "windows" && fi.Mode().Perm()&0o022 != 0 {
+		add(1, "", "other users can change the user config (mode %o), and its commands run without trust: chmod go-w %s", fi.Mode().Perm(), file)
 	}
 	root, err := ParseConfigYAML(data)
 	if err != nil {
@@ -218,10 +224,78 @@ func within(path, dir string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
+// unionKeys are refusal lists: every layer's entries apply, so no layer can
+// drop a refusal another one made.
+var unionKeys = []string{"save.forbid_trailers", "save.forbid_files", "pr.confirm", "cleanup.protect"}
+
+// hookKeys run every layer's commands, lowest layer first, each command once.
+var hookKeys = []string{"worktrees.hooks", "cleanup.hooks"}
+
+// stricter picks, for a safety choice, the value that does less: a cloned
+// repository must not turn on what the user turned off. It reports false for
+// any other key.
+func stricter(key string, a, b *YNode) (*YNode, bool) {
+	rank := map[string][]string{ // strictest first
+		"cleanup.remote_branch": {"keep", "delete"},
+		"cleanup.archive":       {"false", "true"},
+		"sync.force":            {"never", "with-lease"},
+	}
+	if a.Kind != YScalar || b.Kind != YScalar {
+		return nil, false
+	}
+	if order, ok := rank[key]; ok {
+		ia, ib := slices.Index(order, strings.ToLower(a.Scalar)), slices.Index(order, strings.ToLower(b.Scalar))
+		if ia < 0 || ib < 0 { // invalid; the parser reports it
+			return nil, false
+		}
+		if ia <= ib {
+			return a, true
+		}
+		return b, true
+	}
+	if key == "cleanup.min_age_days" {
+		na, ea := strconv.Atoi(a.Scalar)
+		nb, eb := strconv.Atoi(b.Scalar)
+		if ea != nil || eb != nil {
+			return nil, false
+		}
+		if na >= nb {
+			return a, true
+		}
+		return b, true
+	}
+	return nil, false
+}
+
+// combine merges a lower layer's value with a higher one's for keys that do
+// not simply take the higher value. ok is false for a plain key.
+func combine(key string, low, high *YNode) (*YNode, bool) {
+	if slices.Contains(unionKeys, key) || slices.Contains(hookKeys, key) {
+		if low.Kind != YList || high.Kind != YList {
+			return nil, false
+		}
+		out := &YNode{Kind: YList, Line: high.Line}
+		seen := map[string]bool{}
+		for _, item := range append(append([]*YNode{}, low.List...), high.List...) {
+			if item.Kind == YScalar {
+				if seen[item.Scalar] {
+					continue
+				}
+				seen[item.Scalar] = true
+			}
+			out.List = append(out.List, item)
+		}
+		return out, true
+	}
+	return stricter(key, low, high)
+}
+
 // mergeLayers builds one config map from the layers, lowest first, with the
 // repository file on top. Within a layered section each key is taken from the
-// highest layer that sets it; a list replaces, it never merges. Keys outside
-// the layered sections come from the repository file alone.
+// highest layer that sets it, except that refusal lists and hooks add up
+// (unionKeys, hookKeys) and a safety choice takes the stricter value
+// (stricter). Keys outside the layered sections come from the repository file
+// alone. A combined key's source lists every layer, joined by "+".
 func mergeLayers(layers []configLayer, repo *YNode) (*YNode, map[string]string) {
 	merged := &YNode{Kind: YMap, Line: 1, Map: map[string]*YNode{}, KeyLine: map[string]int{}}
 	sources := map[string]string{}
@@ -234,12 +308,25 @@ func mergeLayers(layers []configLayer, repo *YNode) (*YNode, map[string]string) 
 			merged.KeyLine[sec] = n.Line
 		}
 		for _, k := range n.Keys {
-			if _, seen := dst.Map[k]; !seen {
+			key := sec + "." + k
+			prev, seen := dst.Map[k]
+			if !seen {
 				dst.Keys = append(dst.Keys, k)
 			}
-			dst.Map[k] = n.Map[k]
+			val, src := n.Map[k], source
+			if seen {
+				if c, ok := combine(key, prev, val); ok {
+					if slices.Contains(unionKeys, key) || slices.Contains(hookKeys, key) {
+						src = sources[key] + "+" + source
+					} else if c == prev {
+						src = sources[key]
+					}
+					val = c
+				}
+			}
+			dst.Map[k] = val
 			dst.KeyLine[k] = n.KeyLine[k]
-			sources[sec+"."+k] = source
+			sources[key] = src
 		}
 	}
 	for _, l := range layers {

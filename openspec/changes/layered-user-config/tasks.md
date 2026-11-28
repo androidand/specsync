@@ -25,4 +25,19 @@
 - contract: The user config is documented once and the feature list shows it.
 
 - [x] 3.1 README and `docs/flow-verbs.md`: the user config, an example with two workspaces, precedence
-- [ ] 3.2 `site/features.json`; `specsync changelog -fail-on-unlinked-commits`
+- [x] 3.3 Docs: protections never weaken, hooks add up, the file-mode check
+
+## Slice 4: Protections never weaken
+- after: 2
+- contract: Refusal lists add up, safety choices take the stricter value, hooks from every layer run with only the repo's needing trust, a user config others can write is a problem.
+- budget: files<=6, lines<=300
+
+- [x] 4.1 Merge rules in `mergeLayers`: union for refusal lists, concatenation for hooks, stricter value for `remote_branch`, `archive`, `min_age_days`, `force`
+- [x] 4.2 `HooksNeedingTrust`: `start` and `cleanup` ask trust for the repo file's hooks only; untrusted means nothing runs
+- [x] 4.3 Report a user config that group or others can write
+- [x] 4.4 Tests: table per rule, a workspace cannot weaken the user, hook order and refusal, cleanup trust, file mode
+
+## Release
+
+- [x] 5.1 `site/features.json`
+- [ ] 5.2 Tracker issue, then `specsync changelog -fail-on-unlinked-commits`

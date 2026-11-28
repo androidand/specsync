@@ -68,14 +68,26 @@ type Ways struct {
 	UserConfig string `json:"userConfig,omitempty"`
 	// Workspace is the root of the matching workspace entry, "" when none matched.
 	Workspace string `json:"workspace,omitempty"`
+	// repoHooks holds the hooks the repository file itself declares, by key
+	// ("worktrees.hooks"); nil when the Ways did not come from LoadWays.
+	repoHooks map[string][]string
 }
 
-// FromUser reports whether key ("worktrees.hooks") was set by the user config
-// (its top level or a workspace) rather than by the repository file. Commands
-// from the user config need no trust: the user wrote them.
-func (w Ways) FromUser(key string) bool {
-	s := w.Sources[key]
-	return s == SourceUser || strings.HasPrefix(s, SourceWorkspace)
+// HooksNeedingTrust is the part of the hooks under key ("worktrees.hooks" or
+// "cleanup.hooks") that the repository file declares: those run only once the
+// repository config is trusted. Hooks from the user config need no trust. For
+// a Ways not read by LoadWays every hook needs trust.
+func (w Ways) HooksNeedingTrust(key string) []string {
+	if w.repoHooks != nil {
+		return w.repoHooks[key]
+	}
+	switch key {
+	case "worktrees.hooks":
+		return w.Worktrees.Hooks
+	case "cleanup.hooks":
+		return w.Cleanup.Hooks
+	}
+	return nil
 }
 
 // ConfigIssue is one problem found in the config, with its line.
@@ -134,8 +146,10 @@ func LoadWays(repoRoot string) (Ways, []ConfigIssue) {
 	if perr != nil || repoNode == nil || repoNode.Kind != YMap {
 		repoNode = nil
 	}
+	repoHooks := map[string][]string{"worktrees.hooks": repoWays.Worktrees.Hooks, "cleanup.hooks": repoWays.Cleanup.Hooks}
 	if len(user.layers) == 0 {
 		repoWays.Sources = layerSources(repoNode)
+		repoWays.repoHooks = repoHooks
 		return repoWays, issues
 	}
 	merged, sources := mergeLayers(user.layers, repoNode)
@@ -144,6 +158,7 @@ func LoadWays(repoRoot string) (Ways, []ConfigIssue) {
 	w.Sources = sources
 	w.UserConfig = user.file
 	w.Workspace = user.workspace
+	w.repoHooks = repoHooks
 	return w, issues
 }
 

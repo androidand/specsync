@@ -61,12 +61,24 @@ workspaces:                       # per folder; the deepest root that holds the 
 ```
 
 Each key is taken from the first layer that sets it: the repo's file, then the matching workspace,
-then the top of the user config, then the built-in default. A list replaces the one below it.
-`gates`, `flow`, `board`, `text` and `ideas_repo` stay per repo and are refused here.
+then the top of the user config, then the built-in default. A flag or environment variable still
+decides over all of them. `gates`, `flow`, `board`, `text` and `ideas_repo` stay per repo and are
+refused here.
 
-Hooks from your user config run without `specsync trust`, because you wrote them; hooks from a
-repo's file still need it. `specsync doctor config` names the user config, the workspace that
-matched and where each setting came from.
+A repo cannot weaken a protection you set:
+
+- Refusal lists add up across layers: `save.forbid_trailers`, `save.forbid_files`, `pr.confirm`,
+  `cleanup.protect`.
+- For a safety choice the stricter value wins, whichever layer sets it: `cleanup.remote_branch: keep`,
+  `cleanup.archive: false`, the larger `cleanup.min_age_days`, `sync.force: never`.
+
+Hooks from every layer run, yours first, each command once. Yours run without `specsync trust`,
+because you wrote them; a repo's still need it, and while they are untrusted none run, yours
+included. Since your hooks run untrusted, specsync reports a user config that other users can write
+(`chmod go-w` fixes it), and commands that run hooks, push or delete refuse until it is fixed.
+
+`specsync doctor config` names the user config, the workspace that matched and where each setting
+came from; a combined setting names every layer, such as `user+repo`.
 
 ## Run the gates before every push
 
