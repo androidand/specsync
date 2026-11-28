@@ -201,7 +201,7 @@ func classifyCleanup(ctx context.Context, row ChangeTopology, opts CleanupOption
 // hooks left undone.
 func hooksCannotRun(row ChangeTopology) string {
 	cfg, _ := LoadWays(row.Store)
-	if len(cfg.Cleanup.Hooks) == 0 || IsTrusted(row.Store) {
+	if len(cfg.Cleanup.Hooks) == 0 || cleanupHooksTrusted(cfg, row.Store) {
 		return ""
 	}
 	return fmt.Sprintf("its cleanup hooks cannot run because %s is not trusted (review it, then specsync trust -yes): %s",
@@ -546,7 +546,7 @@ func cleanupSteps(row ChangeTopology) []string {
 	cfg, _ := LoadWays(row.Store)
 	var steps []string
 	for _, h := range cfg.Cleanup.Hooks {
-		if IsTrusted(row.Store) {
+		if cleanupHooksTrusted(cfg, row.Store) {
 			steps = append(steps, "run hook in the worktree: "+h)
 		} else {
 			steps = append(steps, "hook not run, config not trusted (specsync trust): "+h)
@@ -828,4 +828,10 @@ func runShellHook(ctx context.Context, dir, command string, env []string) error 
 		return fmt.Errorf("%v: %s", err, SanitizeText(strings.TrimSpace(out.buf.String()), 200))
 	}
 	return nil
+}
+
+// cleanupHooksTrusted reports whether cleanup's hooks may run: they come from
+// the user's own config, or the repository's config is trusted.
+func cleanupHooksTrusted(cfg Ways, root string) bool {
+	return cfg.FromUser("cleanup.hooks") || IsTrusted(root)
 }

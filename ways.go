@@ -60,6 +60,22 @@ type Ways struct {
 	Sync      SyncConfig
 	// Reserved lists keys that are accepted but not used yet.
 	Reserved []ConfigIssue
+	// Sources maps each key that is set ("worktrees.hooks") to the layer it
+	// came from: "repo", "user", or "workspace <root>". Keys left at their
+	// default are absent.
+	Sources map[string]string `json:"sources,omitempty"`
+	// UserConfig is the user config file that was read, "" when there was none.
+	UserConfig string `json:"userConfig,omitempty"`
+	// Workspace is the root of the matching workspace entry, "" when none matched.
+	Workspace string `json:"workspace,omitempty"`
+}
+
+// FromUser reports whether key ("worktrees.hooks") was set by the user config
+// (its top level or a workspace) rather than by the repository file. Commands
+// from the user config need no trust: the user wrote them.
+func (w Ways) FromUser(key string) bool {
+	s := w.Sources[key]
+	return s == SourceUser || strings.HasPrefix(s, SourceWorkspace)
 }
 
 // ConfigIssue is one problem found in the config, with its line.
@@ -67,9 +83,17 @@ type ConfigIssue struct {
 	Line int    `json:"line"`
 	Key  string `json:"key,omitempty"`
 	Msg  string `json:"message"`
+	// File is set when the issue is in a file other than the repository's
+	// openspec/specsync.yml, such as the user config.
+	File string `json:"file,omitempty"`
 }
 
-func (i ConfigIssue) String() string { return fmt.Sprintf("line %d: %s", i.Line, i.Msg) }
+func (i ConfigIssue) String() string {
+	if i.File != "" {
+		return fmt.Sprintf("%s: line %d: %s", i.File, i.Line, i.Msg)
+	}
+	return fmt.Sprintf("line %d: %s", i.Line, i.Msg)
+}
 
 const DefaultFlow = "pr-review"
 
@@ -94,33 +118,62 @@ var sectionKeys = map[string][]string{
 	"sync":      {"strategy", "after_review", "force"},
 }
 
-// LoadWays reads the config under repoRoot. A missing file is the defaults.
+// LoadWays reads the config that applies to repoRoot: the repository's
+// openspec/specsync.yml over the user config's matching workspace, over the
+// user config's own sections, over the defaults (see userconfig.go). Issues in
+// the repository file carry no File; issues in the user config name it.
 func LoadWays(repoRoot string) (Ways, []ConfigIssue) {
 	data, err := os.ReadFile(filepath.Join(repoRoot, SpecSyncConfigPath))
 	if err != nil {
-		return ParseWays(nil)
+		data = nil
 	}
-	return ParseWays(data)
+	repoWays, issues := ParseWays(data)
+	user, userIssues := loadUserLayers(repoRoot)
+	issues = append(issues, userIssues...)
+	repoNode, perr := ParseConfigYAML(data)
+	if perr != nil || repoNode == nil || repoNode.Kind != YMap {
+		repoNode = nil
+	}
+	if len(user.layers) == 0 {
+		repoWays.Sources = layerSources(repoNode)
+		return repoWays, issues
+	}
+	merged, sources := mergeLayers(user.layers, repoNode)
+	w, _ := parseWaysNode(merged)
+	w.Reserved = repoWays.Reserved
+	w.Sources = sources
+	w.UserConfig = user.file
+	w.Workspace = user.workspace
+	return w, issues
 }
 
-// ParseWays parses the config text, applying defaults and reporting every
-// problem it can find with its line.
-func ParseWays(data []byte) (Ways, []ConfigIssue) {
-	w := Ways{
+func baseWays() Ways {
+	return Ways{
 		Flow:    DefaultFlow,
 		Steps:   presets[DefaultFlow],
 		Sync:    SyncConfig{Strategy: "rebase", AfterReview: "merge", Force: "with-lease"},
 		Text:    DefaultText(),
 		Cleanup: CleanupConfig{RemoteBranch: "keep"},
 	}
+}
+
+// ParseWays parses the config text, applying defaults and reporting every
+// problem it can find with its line.
+func ParseWays(data []byte) (Ways, []ConfigIssue) {
 	root, err := ParseConfigYAML(data)
 	if err != nil {
 		var ye *YAMLError
 		if errors.As(err, &ye) {
-			return w, []ConfigIssue{{Line: ye.Line, Msg: ye.Msg}}
+			return baseWays(), []ConfigIssue{{Line: ye.Line, Msg: ye.Msg}}
 		}
-		return w, []ConfigIssue{{Line: 1, Msg: err.Error()}}
+		return baseWays(), []ConfigIssue{{Line: 1, Msg: err.Error()}}
 	}
+	return parseWaysNode(root)
+}
+
+// parseWaysNode reads an already parsed config, applying defaults.
+func parseWaysNode(root *YNode) (Ways, []ConfigIssue) {
+	w := baseWays()
 	if root.Kind != YMap {
 		return w, []ConfigIssue{{Line: root.Line, Msg: "the config must be a map of keys (key: value)"}}
 	}
@@ -268,7 +321,7 @@ func (w *Ways) readSection(sec string, n *YNode, add addIssue) {
 	}
 	switch sec {
 	case "worktrees":
-		w.Worktrees = WorktreeConfig{Dir: n.Str("dir"), Branch: n.Str("branch"), Path: n.Str("path"), Hooks: stringList("hooks"), Launcher: enum("launcher", "git", "orca", "auto")}
+		w.Worktrees = WorktreeConfig{Dir: expandHome(n.Str("dir")), Branch: n.Str("branch"), Path: expandHome(n.Str("path")), Hooks: stringList("hooks"), Launcher: enum("launcher", "git", "orca", "auto")}
 		if p := w.Worktrees.Path; p != "" {
 			for _, m := range checkWorktreePath(p) {
 				add(n.KeyLine["path"], "worktrees.path", "%s", m)

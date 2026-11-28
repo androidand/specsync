@@ -2,6 +2,8 @@ package main
 
 import (
 	"flag"
+
+	specsync "github.com/androidand/specsync"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -107,6 +109,8 @@ func TestCheckArgs(t *testing.T) {
 }
 
 func TestMain(m *testing.M) {
+	// Keep the developer's own user config out of the tests.
+	os.Setenv(specsync.UserConfigEnv, os.DevNull+"-specsync-no-user-config")
 	code := m.Run()
 	if builtBinary != "" {
 		_ = os.RemoveAll(filepath.Dir(builtBinary))

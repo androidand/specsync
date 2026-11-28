@@ -149,6 +149,7 @@ func TestDefaultStoreFromEnvAndConfig(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv(DefaultStoreEnv, "")
+	t.Setenv(UserConfigEnv, "")
 	if got := DefaultStore(); got != "" {
 		t.Fatalf("nothing configured, got %q", got)
 	}
@@ -246,6 +247,7 @@ func TestDefaultStoreIgnoresInlineCommentAndHonorsXDG(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv(DefaultStoreEnv, "")
+	t.Setenv(UserConfigEnv, "")
 	xdg := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", xdg)
 	cfg := filepath.Join(xdg, "specsync", "config.yaml")
