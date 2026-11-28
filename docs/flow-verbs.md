@@ -37,6 +37,37 @@ Placeholders: `{dir}`, `{repo}`, `{slug}`, `{issue}`, `{name}`. A template must 
 `{name}`. With the Orca launcher, Orca gets the template's last folder as the workspace name, so a
 layout that Orca also produces stays the same whichever tool creates the worktree.
 
+## Settings for all your repos
+
+A repo's `openspec/specsync.yml` describes that repo. Settings that describe how *you* work can live
+once in your user config, `$XDG_CONFIG_HOME/specsync/config.yaml` (else
+`~/.config/specsync/config.yaml`), and apply to every repo, including ones with no config of their
+own. The sections it may set are `worktrees`, `save`, `pr`, `cleanup` and `sync`.
+
+```yaml
+# ~/.config/specsync/config.yaml
+worktrees:
+  dir: ../worktrees               # relative: beside each repo's main checkout, on any machine
+  path: "{dir}/{repo}/{name}"
+save:
+  forbid_trailers: [Co-Authored-By]
+
+workspaces:                       # per folder; the deepest root that holds the repo wins
+  - root: ~/work                  # ~/ and $VAR are expanded, symlinks resolved
+    worktrees:
+      launcher: orca
+    pr:
+      confirm: [tests-run]
+```
+
+Each key is taken from the first layer that sets it: the repo's file, then the matching workspace,
+then the top of the user config, then the built-in default. A list replaces the one below it.
+`gates`, `flow`, `board`, `text` and `ideas_repo` stay per repo and are refused here.
+
+Hooks from your user config run without `specsync trust`, because you wrote them; hooks from a
+repo's file still need it. `specsync doctor config` names the user config, the workspace that
+matched and where each setting came from.
+
 ## Run the gates before every push
 
 `specsync gates -if-stale` runs nothing when the gates already passed for this commit on a clean

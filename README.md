@@ -742,7 +742,9 @@ change nothing then. See `docs/flow-verbs.md` for moving a personal script onto 
 - `specsync new <title>` creates a change from a short template after showing likely duplicate
   changes and open issues; the tracker issue is created only with `-yes`, and only once the template placeholders have been edited away.
 - `specsync start <slug|issue>` reuses the change's worktree or creates one from `worktrees:`
-  (`worktrees.path` sets the layout, and `pull -worktree` reads the same config),
+  (`worktrees.path` sets the layout, and `pull -worktree` reads the same config; set `worktrees:`
+  once for all your repos, or per workspace folder, in `~/.config/specsync/config.yaml`, see
+  `docs/flow-verbs.md`),
   runs the start hooks there (after trust) and refuses when the session provider reports a live session.
   With `worktrees.launcher: orca` (or `-launcher orca`) Orca creates it, linked to the change's issue; see Working with Orca.
 - `specsync save -m <msg>` commits tracked changes (untracked files only with `-add`), refuses

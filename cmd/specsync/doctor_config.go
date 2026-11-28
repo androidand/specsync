@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"sort"
 
 	specsync "github.com/androidand/specsync"
 )
@@ -17,6 +18,11 @@ type ConfigDiagnostic struct {
 	Commands []string               `json:"commands,omitempty"`
 	Issues   []specsync.ConfigIssue `json:"issues,omitempty"`
 	Reserved []specsync.ConfigIssue `json:"reserved,omitempty"`
+	// UserConfig is the user config that was read; Workspace the matching
+	// workspace root; Sources the layer each set key came from.
+	UserConfig string            `json:"userConfig,omitempty"`
+	Workspace  string            `json:"workspace,omitempty"`
+	Sources    map[string]string `json:"sources,omitempty"`
 }
 
 func doctorConfig(asJSON bool) {
@@ -43,6 +49,10 @@ func configDiagnostic(root string) ConfigDiagnostic {
 		Commands: ways.GateCommands(true, nil),
 		Issues:   issues,
 		Reserved: ways.Reserved,
+
+		UserConfig: ways.UserConfig,
+		Workspace:  ways.Workspace,
+		Sources:    ways.Sources,
 	}
 	if d.Flow == "" {
 		d.Flow = "custom"
@@ -51,8 +61,28 @@ func configDiagnostic(root string) ConfigDiagnostic {
 }
 
 func printConfigDiagnostic(d ConfigDiagnostic) {
+	if d.UserConfig != "" {
+		ws := "no workspace matches this repository"
+		if d.Workspace != "" {
+			ws = "workspace " + d.Workspace
+		}
+		fmt.Printf("user config: %s (%s)\n", d.UserConfig, ws)
+		keys := make([]string, 0, len(d.Sources))
+		for k, src := range d.Sources {
+			if src != specsync.SourceRepo {
+				keys = append(keys, k)
+			}
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			fmt.Printf("  %s from %s\n", k, d.Sources[k])
+		}
+	}
 	if !d.Present {
 		fmt.Printf("%s: not present; defaults apply (flow %s)\n", d.Path, d.Flow)
+		for _, i := range d.Issues {
+			fmt.Printf("  %s\n", i)
+		}
 		return
 	}
 	fmt.Printf("%s: flow %s (%v)\n", d.Path, d.Flow, d.Steps)

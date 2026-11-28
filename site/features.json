@@ -95,6 +95,11 @@
   },
   {
     "group": "collaborate",
+    "title": "One setup for all your repos",
+    "body": "Put <code>worktrees</code>, <code>save</code>, <code>pr</code>, <code>cleanup</code> and <code>sync</code> settings in <code>~/.config/specsync/config.yaml</code> once, or per workspace folder, and every repo uses them; a repo's own <code>openspec/specsync.yml</code> still wins, key by key. Paths take <code>~/</code> and <code>$VAR</code>, so one file works on any machine, and <code>specsync doctor config</code> shows where each setting came from."
+  },
+  {
+    "group": "collaborate",
     "icon": "priority",
     "title": "Priority-driven dispatch",
     "body": "Set priorities (1-100) with <code>specsync set-priority my-change 85</code>. Agents respect priority when deciding what to work on next — humans direct focus."
