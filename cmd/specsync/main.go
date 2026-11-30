@@ -363,7 +363,18 @@ func runPullWithWorktree(issue, change, repo string, dryRun bool, project specsy
 	if len(issues) > 0 {
 		fail(fmt.Errorf("fix the config first (specsync doctor config): %s", issues[0]))
 	}
-	worktreePath, branchName := specsync.PullWorktreePlan(ways, specsync.MainCheckout(cwd0), repoName, issue, change, worktreeDir, os.Getenv("SPECSYNC_WORKTREE_DIR"))
+	// With worktrees.path the folder is named after the change, so learn the slug the
+	// pull will derive before making the folder. Pull still derives it itself, so a
+	// collision with another change is still resolved there.
+	name := change
+	if name == "" && ways.Worktrees.Path != "" && issue != "" {
+		slug, err := specsync.IssueSlug(ctx, makeProvider(repo, false, "github", ""), issue)
+		if err != nil {
+			fail(fmt.Errorf("worktree: read issue %s: %w", issue, err))
+		}
+		name = slug
+	}
+	worktreePath, branchName := specsync.PullWorktreePlan(ways, specsync.MainCheckout(cwd0), repoName, issue, name, worktreeDir, os.Getenv("SPECSYNC_WORKTREE_DIR"))
 
 	if dryRun {
 		fmt.Printf("DRY RUN — worktree setup:\n")

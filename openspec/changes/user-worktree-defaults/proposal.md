@@ -8,6 +8,7 @@
 
 - A `worktrees:` section in the user config (`~/.config/specsync/config.yaml`, or `$XDG_CONFIG_HOME/specsync/config.yaml`) is the default for every repository.
 - Per key, the repository's `openspec/specsync.yml` wins; a key it leaves out comes from the user config.
+- `pull -issue N -worktree` with `worktrees.path` names the worktree after the change it will pull (the issue's change marker, else its title), not after the bare issue number.
 - Only `dir`, `branch`, `path` and `launcher` apply from the user config. `hooks` there is ignored for now: commands come only from a repository's own file, after `specsync trust`.
 
 ## Out of scope

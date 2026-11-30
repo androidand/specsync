@@ -57,6 +57,24 @@ type PullResult struct {
 // tasks that the next sync would push to the issue.
 const starterTasks = "# Tasks\n\n"
 
+// IssueSlug is the change slug Pull derives for an issue when no -change is
+// given: the issue's change marker, else its title. `pull -worktree` names the
+// worktree with it before the pull, so the folder matches the change.
+func IssueSlug(ctx context.Context, provider WorkProvider, issueID string) (string, error) {
+	reader, ok := provider.(IssueReader)
+	if !ok {
+		return "", fmt.Errorf("provider %q cannot read issues", provider.Name())
+	}
+	item, err := reader.Get(ctx, strings.TrimSpace(issueID))
+	if err != nil {
+		return "", err
+	}
+	if slug := slugFromMarker(item.Body); slug != "" {
+		return slug, nil
+	}
+	return slugify(item.Title), nil
+}
+
 // Pull materializes a local change from an existing issue. The change
 // is linked to the source issue (via a cached ref) so a later push updates that
 // same issue instead of creating a duplicate. The provider must implement

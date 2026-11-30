@@ -1,6 +1,8 @@
 package specsync
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -114,5 +116,44 @@ func TestUserDefaultPathResolvesAgainstEachRepo(t *testing.T) {
 	want := filepath.Join(ws, "worktrees", "portal", "4596-page-header")
 	if !ok || p != want {
 		t.Fatalf("path = %q (%v), want %q", p, ok, want)
+	}
+}
+
+func TestIssueSlugMatchesWhatPullDerives(t *testing.T) {
+	for name, issue := range map[string]fakeIssue{
+		"from the change marker": {Number: 7, URL: "https://github.com/o/r/issues/7", Title: "Add CSV export", State: "open",
+			Body: "<!-- specsync:change=csv-export -->\n\n# Add CSV export\n"},
+		"from the title": {Number: 8, URL: "https://github.com/o/r/issues/8", Title: "Fix the page header layout on the company overview page", State: "open",
+			Body: "## Why\nIt breaks.\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var calls [][]string
+			prov := NewGitHubProviderFunc(ghRunner(issue, &calls))
+			slug, err := IssueSlug(context.Background(), prov, fmt.Sprint(issue.Number))
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := Pull(context.Background(), PullOptions{OpenSpecDir: t.TempDir(), Provider: prov, IssueID: fmt.Sprint(issue.Number), DryRun: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if slug != res.Slug || len(slug) > maxSlugLen {
+				t.Fatalf("IssueSlug = %q, Pull derives %q", slug, res.Slug)
+			}
+		})
+	}
+}
+
+func TestPullWorktreePlanNamesTheFolderAfterTheChange(t *testing.T) {
+	writeUserConfig(t, userWorktrees)
+	ws := t.TempDir()
+	repo := filepath.Join(ws, "portal")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := LoadWays(repo)
+	p, branch := PullWorktreePlan(w, repo, "portal", "4656", "organisation-info", "", "")
+	if p != filepath.Join(ws, "worktrees", "portal", "4656-organisation-info") || branch != "feat/4656-organisation-info" {
+		t.Fatalf("got %s on %s", p, branch)
 	}
 }
