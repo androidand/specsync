@@ -95,12 +95,75 @@ var sectionKeys = map[string][]string{
 }
 
 // LoadWays reads the config under repoRoot. A missing file is the defaults.
+// Each worktrees key the repository does not set comes from the user config
+// (see UserWorktreeDefaults), so one machine file sets the layout for every repo.
 func LoadWays(repoRoot string) (Ways, []ConfigIssue) {
 	data, err := os.ReadFile(filepath.Join(repoRoot, SpecSyncConfigPath))
 	if err != nil {
-		return ParseWays(nil)
+		data = nil
 	}
-	return ParseWays(data)
+	w, issues := ParseWays(data)
+	if u, ok := UserWorktreeDefaults(); ok {
+		set := repoWorktreeKeys(data)
+		if !set["dir"] {
+			w.Worktrees.Dir = u.Dir
+		}
+		if !set["branch"] {
+			w.Worktrees.Branch = u.Branch
+		}
+		if !set["path"] {
+			w.Worktrees.Path = u.Path
+		}
+		if !set["launcher"] {
+			w.Worktrees.Launcher = u.Launcher
+		}
+	}
+	return w, issues
+}
+
+// UserWorktreeDefaults reads the worktrees: section of the user config
+// (~/.config/specsync/config.yaml, or $XDG_CONFIG_HOME/specsync/config.yaml).
+// Only dir, branch, path and launcher apply: hooks run commands, and commands
+// come from a repository's own trusted file, never from a user default.
+func UserWorktreeDefaults() (WorktreeConfig, bool) {
+	file := userConfigFile()
+	if file == "" {
+		return WorktreeConfig{}, false
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return WorktreeConfig{}, false
+	}
+	root, err := ParseConfigYAML(data)
+	if err != nil || root.Kind != YMap {
+		return WorktreeConfig{}, false
+	}
+	n := root.Get("worktrees")
+	if n == nil || n.Kind != YMap {
+		return WorktreeConfig{}, false
+	}
+	var w Ways
+	w.readSection("worktrees", n, func(int, string, string, ...any) {})
+	w.Worktrees.Hooks = nil
+	return w.Worktrees, true
+}
+
+// repoWorktreeKeys is the set of keys the repository's worktrees: section sets.
+func repoWorktreeKeys(data []byte) map[string]bool {
+	set := map[string]bool{}
+	if len(data) == 0 {
+		return set
+	}
+	root, err := ParseConfigYAML(data)
+	if err != nil || root.Kind != YMap {
+		return set
+	}
+	if n := root.Get("worktrees"); n != nil && n.Kind == YMap {
+		for _, k := range n.Keys {
+			set[k] = true
+		}
+	}
+	return set
 }
 
 // ParseWays parses the config text, applying defaults and reporting every

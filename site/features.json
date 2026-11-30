@@ -91,7 +91,7 @@
   {
     "group": "collaborate",
     "title": "Choose where worktrees go",
-    "body": "Set <code>worktrees.path</code> to a template such as <code>{dir}/{repo}/{name}</code>. <code>start</code> and <code>pull -worktree</code> then read the same config, so one change gets one worktree whichever command made it, and Orca's workspace name follows the template."
+    "body": "Set <code>worktrees.path</code> to a template such as <code>{dir}/{repo}/{name}</code>. <code>start</code> and <code>pull -worktree</code> then read the same config, so one change gets one worktree whichever command made it, and Orca's workspace name follows the template. A <code>worktrees:</code> section in <code>~/.config/specsync/config.yaml</code> sets the same layout for every repository; a repository's own file still wins key by key."
   },
   {
     "group": "collaborate",
