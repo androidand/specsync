@@ -724,6 +724,12 @@ cleanup: {remote_branch: keep, archive: true}
 sync: {strategy: rebase, after_review: merge, force: with-lease}
 ```
 
+A `worktrees:` section in `~/.config/specsync/config.yaml` (or `$XDG_CONFIG_HOME/specsync/config.yaml`)
+is the default for every repository; per key, a repository's own file wins. One machine file sets
+the layout everywhere. With `worktrees.path`, `pull -issue N -worktree` names the folder after the change
+it pulls, so it matches what `start` uses later. Only `dir`, `branch`, `path` and `launcher` apply from there; `hooks` run
+commands and come only from a repository's own, trusted file.
+
 Steps are `new, start, build, gate, review, merge, cleanup`. `specsync next` reads the current
 work's state (the same facts as `status`) and prints the next step and its command; `specsync flow`
 marks where the work is. Both only report. A gate counts as run when the commit it passed for is

@@ -363,13 +363,28 @@ func runPullWithWorktree(issue, change, repo string, dryRun bool, project specsy
 	if len(issues) > 0 {
 		fail(fmt.Errorf("fix the config first (specsync doctor config): %s", issues[0]))
 	}
-	worktreePath, branchName := specsync.PullWorktreePlan(ways, specsync.MainCheckout(cwd0), repoName, issue, change, worktreeDir, os.Getenv("SPECSYNC_WORKTREE_DIR"))
+	// With worktrees.path the folder is named after the change, so learn the slug the
+	// pull will derive before making the folder. Pull still derives it itself, so a
+	// collision with another change is still resolved there.
+	name := change
+	if name == "" && ways.Worktrees.Path != "" && issue != "" {
+		slug, err := specsync.IssueSlug(ctx, makeProvider(repo, false, "github", ""), issue)
+		if err != nil {
+			fail(fmt.Errorf("worktree: read issue %s: %w", issue, err))
+		}
+		name = slug
+	}
+	worktreePath, branchName := specsync.PullWorktreePlan(ways, specsync.MainCheckout(cwd0), repoName, issue, name, worktreeDir, os.Getenv("SPECSYNC_WORKTREE_DIR"))
 
 	if dryRun {
 		fmt.Printf("DRY RUN — worktree setup:\n")
 		fmt.Printf("  worktree dir: %s\n", worktreePath)
 		fmt.Printf("  branch: %s\n", branchName)
-		fmt.Printf("  would run: specsync pull -issue %s -change %s\n", issue, change)
+		if name != "" {
+			fmt.Printf("  would run: specsync pull -issue %s -change %s\n", issue, name)
+		} else {
+			fmt.Printf("  would run: specsync pull -issue %s\n", issue)
+		}
 		return
 	}
 
@@ -409,6 +424,9 @@ func runPullWithWorktree(issue, change, repo string, dryRun bool, project specsy
 
 	dest := filepath.Join("openspec", "changes", res.Slug)
 	fmt.Printf("specsync: pulled issue %s -> %s\n", issue, dest)
+	if name != "" && res.Slug != name {
+		fmt.Fprintf(os.Stderr, "specsync: the change is %s (another change already had %s), but the worktree is named after %s\n", res.Slug, name, name)
+	}
 	fmt.Println("  + proposal.md")
 	if res.Tasks != "" {
 		fmt.Println("  + tasks.md")

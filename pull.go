@@ -57,6 +57,37 @@ type PullResult struct {
 // tasks that the next sync would push to the issue.
 const starterTasks = "# Tasks\n\n"
 
+// IssueSlug is the change slug Pull derives for an issue when no -change is
+// given: the issue's change marker, else its title. `pull -worktree` names the
+// worktree with it before the pull, so the folder matches the change.
+func IssueSlug(ctx context.Context, provider WorkProvider, issueID string) (string, error) {
+	reader, ok := provider.(IssueReader)
+	if !ok {
+		return "", fmt.Errorf("provider %q cannot read issues", provider.Name())
+	}
+	item, err := reader.Get(ctx, strings.TrimSpace(issueID))
+	if err != nil {
+		return "", err
+	}
+	if parent, n, ok := SliceMarker(item.Body); ok {
+		return "", fmt.Errorf("issue %s is slice %d of change %q: pull the change's own issue instead", item.URL, n, parent)
+	}
+	if slug := slugFromMarker(item.Body); slug != "" {
+		if !validChangeName.MatchString(slug) {
+			return "", fmt.Errorf("issue %s names change %q, which cannot be a folder or branch name; pass -change", item.URL, slug)
+		}
+		return slug, nil
+	}
+	slug := slugify(item.Title)
+	if slug == "" {
+		return "", fmt.Errorf("could not derive a change name from issue %s; pass -change", item.URL)
+	}
+	return slug, nil
+}
+
+// validChangeName is what a change name may be when it also names a folder and a branch.
+var validChangeName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+
 // Pull materializes a local change from an existing issue. The change
 // is linked to the source issue (via a cached ref) so a later push updates that
 // same issue instead of creating a duplicate. The provider must implement

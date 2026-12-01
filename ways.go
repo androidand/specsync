@@ -95,12 +95,95 @@ var sectionKeys = map[string][]string{
 }
 
 // LoadWays reads the config under repoRoot. A missing file is the defaults.
+// Each worktrees key the repository does not set comes from the user config
+// (see UserWorktreeDefaults), so one machine file sets the layout for every repo.
 func LoadWays(repoRoot string) (Ways, []ConfigIssue) {
 	data, err := os.ReadFile(filepath.Join(repoRoot, SpecSyncConfigPath))
 	if err != nil {
-		return ParseWays(nil)
+		data = nil
 	}
-	return ParseWays(data)
+	w, issues := ParseWays(data)
+	u, ok, userIssues := UserWorktreeDefaults()
+	issues = append(issues, userIssues...)
+	if ok {
+		set := repoWorktreeKeys(data)
+		if !set["dir"] {
+			w.Worktrees.Dir = u.Dir
+		}
+		if !set["branch"] {
+			w.Worktrees.Branch = u.Branch
+		}
+		if !set["path"] {
+			w.Worktrees.Path = u.Path
+		}
+		if !set["launcher"] {
+			w.Worktrees.Launcher = u.Launcher
+		}
+	}
+	return w, issues
+}
+
+// UserWorktreeDefaults reads the worktrees: section of the user config
+// (~/.config/specsync/config.yaml, or $XDG_CONFIG_HOME/specsync/config.yaml).
+// Only dir, branch, path and launcher apply: hooks run commands, and commands
+// come from a repository's own trusted file, never from a user default.
+// A problem in that section is returned with the file named, and then nothing
+// from it applies.
+func UserWorktreeDefaults() (WorktreeConfig, bool, []ConfigIssue) {
+	file := userConfigFile()
+	if file == "" {
+		return WorktreeConfig{}, false, nil
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return WorktreeConfig{}, false, nil
+	}
+	root, err := ParseConfigYAML(data)
+	if err != nil || root.Kind != YMap {
+		return WorktreeConfig{}, false, nil
+	}
+	n := root.Get("worktrees")
+	if n == nil {
+		return WorktreeConfig{}, false, nil
+	}
+	var issues []ConfigIssue
+	add := func(line int, key, format string, a ...any) {
+		issues = append(issues, ConfigIssue{Line: line, Key: key, Msg: file + ": " + fmt.Sprintf(format, a...)})
+	}
+	if n.Kind != YMap {
+		add(root.KeyLine["worktrees"], "worktrees", "worktrees must be a map")
+		return WorktreeConfig{}, false, issues
+	}
+	for _, k := range n.Keys {
+		if !slices.Contains(sectionKeys["worktrees"], k) {
+			add(n.KeyLine[k], "worktrees."+k, "unknown key %q in worktrees%s", k, didYouMean(k, sectionKeys["worktrees"]))
+		}
+	}
+	var w Ways
+	w.readSection("worktrees", n, add)
+	if len(issues) > 0 {
+		return WorktreeConfig{}, false, issues
+	}
+	w.Worktrees.Hooks = nil
+	return w.Worktrees, true, nil
+}
+
+// repoWorktreeKeys is the set of keys the repository's worktrees: section sets.
+func repoWorktreeKeys(data []byte) map[string]bool {
+	set := map[string]bool{}
+	if len(data) == 0 {
+		return set
+	}
+	root, err := ParseConfigYAML(data)
+	if err != nil || root.Kind != YMap {
+		return set
+	}
+	if n := root.Get("worktrees"); n != nil && n.Kind == YMap {
+		for _, k := range n.Keys {
+			set[k] = true
+		}
+	}
+	return set
 }
 
 // ParseWays parses the config text, applying defaults and reporting every

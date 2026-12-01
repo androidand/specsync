@@ -107,7 +107,14 @@ func TestCheckArgs(t *testing.T) {
 }
 
 func TestMain(m *testing.M) {
+	// A developer's own ~/.config/specsync must not change what the tests see.
+	configDir, err := os.MkdirTemp("", "specsync-test-config")
+	if err != nil {
+		panic(err)
+	}
+	os.Setenv("XDG_CONFIG_HOME", configDir)
 	code := m.Run()
+	_ = os.RemoveAll(configDir)
 	if builtBinary != "" {
 		_ = os.RemoveAll(filepath.Dir(builtBinary))
 	}
