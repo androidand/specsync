@@ -69,11 +69,24 @@ func IssueSlug(ctx context.Context, provider WorkProvider, issueID string) (stri
 	if err != nil {
 		return "", err
 	}
+	if parent, n, ok := SliceMarker(item.Body); ok {
+		return "", fmt.Errorf("issue %s is slice %d of change %q: pull the change's own issue instead", item.URL, n, parent)
+	}
 	if slug := slugFromMarker(item.Body); slug != "" {
+		if !validChangeName.MatchString(slug) {
+			return "", fmt.Errorf("issue %s names change %q, which cannot be a folder or branch name; pass -change", item.URL, slug)
+		}
 		return slug, nil
 	}
-	return slugify(item.Title), nil
+	slug := slugify(item.Title)
+	if slug == "" {
+		return "", fmt.Errorf("could not derive a change name from issue %s; pass -change", item.URL)
+	}
+	return slug, nil
 }
+
+// validChangeName is what a change name may be when it also names a folder and a branch.
+var validChangeName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
 // Pull materializes a local change from an existing issue. The change
 // is linked to the source issue (via a cached ref) so a later push updates that

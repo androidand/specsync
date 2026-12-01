@@ -380,7 +380,11 @@ func runPullWithWorktree(issue, change, repo string, dryRun bool, project specsy
 		fmt.Printf("DRY RUN — worktree setup:\n")
 		fmt.Printf("  worktree dir: %s\n", worktreePath)
 		fmt.Printf("  branch: %s\n", branchName)
-		fmt.Printf("  would run: specsync pull -issue %s -change %s\n", issue, change)
+		if name != "" {
+			fmt.Printf("  would run: specsync pull -issue %s -change %s\n", issue, name)
+		} else {
+			fmt.Printf("  would run: specsync pull -issue %s\n", issue)
+		}
 		return
 	}
 
@@ -420,6 +424,9 @@ func runPullWithWorktree(issue, change, repo string, dryRun bool, project specsy
 
 	dest := filepath.Join("openspec", "changes", res.Slug)
 	fmt.Printf("specsync: pulled issue %s -> %s\n", issue, dest)
+	if name != "" && res.Slug != name {
+		fmt.Fprintf(os.Stderr, "specsync: the change is %s (another change already had %s), but the worktree is named after %s\n", res.Slug, name, name)
+	}
 	fmt.Println("  + proposal.md")
 	if res.Tasks != "" {
 		fmt.Println("  + tasks.md")

@@ -103,7 +103,9 @@ func LoadWays(repoRoot string) (Ways, []ConfigIssue) {
 		data = nil
 	}
 	w, issues := ParseWays(data)
-	if u, ok := UserWorktreeDefaults(); ok {
+	u, ok, userIssues := UserWorktreeDefaults()
+	issues = append(issues, userIssues...)
+	if ok {
 		set := repoWorktreeKeys(data)
 		if !set["dir"] {
 			w.Worktrees.Dir = u.Dir
@@ -125,27 +127,45 @@ func LoadWays(repoRoot string) (Ways, []ConfigIssue) {
 // (~/.config/specsync/config.yaml, or $XDG_CONFIG_HOME/specsync/config.yaml).
 // Only dir, branch, path and launcher apply: hooks run commands, and commands
 // come from a repository's own trusted file, never from a user default.
-func UserWorktreeDefaults() (WorktreeConfig, bool) {
+// A problem in that section is returned with the file named, and then nothing
+// from it applies.
+func UserWorktreeDefaults() (WorktreeConfig, bool, []ConfigIssue) {
 	file := userConfigFile()
 	if file == "" {
-		return WorktreeConfig{}, false
+		return WorktreeConfig{}, false, nil
 	}
 	data, err := os.ReadFile(file)
 	if err != nil {
-		return WorktreeConfig{}, false
+		return WorktreeConfig{}, false, nil
 	}
 	root, err := ParseConfigYAML(data)
 	if err != nil || root.Kind != YMap {
-		return WorktreeConfig{}, false
+		return WorktreeConfig{}, false, nil
 	}
 	n := root.Get("worktrees")
-	if n == nil || n.Kind != YMap {
-		return WorktreeConfig{}, false
+	if n == nil {
+		return WorktreeConfig{}, false, nil
+	}
+	var issues []ConfigIssue
+	add := func(line int, key, format string, a ...any) {
+		issues = append(issues, ConfigIssue{Line: line, Key: key, Msg: file + ": " + fmt.Sprintf(format, a...)})
+	}
+	if n.Kind != YMap {
+		add(root.KeyLine["worktrees"], "worktrees", "worktrees must be a map")
+		return WorktreeConfig{}, false, issues
+	}
+	for _, k := range n.Keys {
+		if !slices.Contains(sectionKeys["worktrees"], k) {
+			add(n.KeyLine[k], "worktrees."+k, "unknown key %q in worktrees%s", k, didYouMean(k, sectionKeys["worktrees"]))
+		}
 	}
 	var w Ways
-	w.readSection("worktrees", n, func(int, string, string, ...any) {})
+	w.readSection("worktrees", n, add)
+	if len(issues) > 0 {
+		return WorktreeConfig{}, false, issues
+	}
 	w.Worktrees.Hooks = nil
-	return w.Worktrees, true
+	return w.Worktrees, true, nil
 }
 
 // repoWorktreeKeys is the set of keys the repository's worktrees: section sets.

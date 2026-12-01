@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -155,5 +156,36 @@ func TestPullWorktreePlanNamesTheFolderAfterTheChange(t *testing.T) {
 	p, branch := PullWorktreePlan(w, repo, "portal", "4656", "organisation-info", "", "")
 	if p != filepath.Join(ws, "worktrees", "portal", "4656-organisation-info") || branch != "feat/4656-organisation-info" {
 		t.Fatalf("got %s on %s", p, branch)
+	}
+}
+
+func TestInvalidUserWorktreesAreReportedNotApplied(t *testing.T) {
+	writeUserConfig(t, "worktrees:\n  path: \"{dir}/{repo}/{bogus}\"\n  colour: blue\n")
+	w, issues := LoadWays(writeRepoConfig(t, ""))
+	if len(issues) < 2 {
+		t.Fatalf("want the bad placeholder and the unknown key reported, got %v", issues)
+	}
+	for _, i := range issues {
+		if !strings.Contains(i.Msg, "config.yaml") {
+			t.Fatalf("issue does not name the user config: %v", i)
+		}
+	}
+	if w.Worktrees.Path != "" {
+		t.Fatalf("an invalid user section must not apply, got %+v", w.Worktrees)
+	}
+}
+
+func TestIssueSlugRefusesSlicesAndUnsafeMarkers(t *testing.T) {
+	for name, body := range map[string]string{
+		"slice":       "<!-- specsync:change=big:slice-2 -->\n",
+		"path escape": "<!-- specsync:change=../../tmp/x -->\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			issue := fakeIssue{Number: 9, URL: "https://github.com/o/r/issues/9", Title: "Something", State: "open", Body: body}
+			var calls [][]string
+			if _, err := IssueSlug(context.Background(), NewGitHubProviderFunc(ghRunner(issue, &calls)), "9"); err == nil {
+				t.Fatal("want an error before any worktree is made")
+			}
+		})
 	}
 }
