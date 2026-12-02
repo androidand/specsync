@@ -13,7 +13,7 @@
 - [ ] 2.4 On update of an issue in a repo that offers the mapped type: set it and drop the redundant legacy label
 
 ## 3. Read path
-- [ ] 3.1 Epic predicate (`topology.go` `issueHasLabel(... "type:epic")`): true on matching type, legacy label or the `specsync:change=epic:` body marker (where a child's candidate parent comes from is `epic-sub-issues`)
+- [ ] 3.1 Epic predicate (`topology.go`): add the issue-type check to the label and marker checks from `labels-opt-in-on-every-push` (where a child's candidate parent comes from is `epic-sub-issues`)
 - [ ] 3.2 Fetch the issue type in the existing issue reads where kind matters
 
 ## 4. Tests and docs
