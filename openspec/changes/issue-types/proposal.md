@@ -26,9 +26,17 @@ default mapping, lets each repository override it, and falls back to labels.
   offers that type (case-insensitive name match, enabled), set it on create and
   do **not** add the matching `type:*` / `kind:*` label. When it does not, fall
   back to today's label exactly as now.
+- **Respect the label opt-in everywhere.** `desiredLabels()` returns a caller's
+  `item.Labels` unchanged, which skips the managed-labels opt-in (`-labels`).
+  Epic creation always passes `specsync, type:epic` and slice creation
+  `specsync, type:slice`, so those labels come back on every sync even where a
+  team has not opted in. Every push path goes through the same gate: the
+  `specsync` label only when labels are opted in, and a kind label only as the
+  type fallback described above.
 - **Read either.** "Is this an epic?" (and any other kind check) is true when the
-  issue's type matches *or* it carries the legacy label, so issues created before
-  this change, or in repos without types, keep working.
+  issue's type matches, it carries the legacy label, or its body has specsync's
+  `specsync:change=epic:` marker, so issues created before this change, or in
+  repos without types, keep working.
 - **Never fail on a missing type or label.** A type that cannot be set (not
   offered, disabled, insufficient permission) degrades to the label with a
   one-line notice; a label that cannot be created degrades to no classification
