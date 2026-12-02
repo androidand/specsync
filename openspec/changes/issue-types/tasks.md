@@ -1,0 +1,18 @@
+## 1. Detection
+- [ ] 1.1 Query `repository.issueTypes` once per repo per run; cache with the label cache; error or empty → unavailable
+- [ ] 1.2 Config: per-repo kind → type-name map (defaults Epic/Bug/Task), fallback label names, `none` to opt out, and a switch to keep the legacy label alongside the type
+
+## 2. Write path
+- [ ] 2.1 Epic creation (`epic.go`): set type `Epic` when offered, else label `type:epic`
+- [ ] 2.2 Spin-off (`spinoff.go`): bug → `Bug`, task/follow-up → `Task`, else `kind:*` label
+- [ ] 2.3 Set the type via REST `type` on create / GraphQL `updateIssue(issueTypeId)` on update; on failure fall back to the label with a notice
+- [ ] 2.4 On update of an issue in a repo that offers the type: set it and drop the redundant legacy label
+
+## 3. Read path
+- [ ] 3.1 Epic check (`topology.go` `issueHasLabel(... "type:epic")`): true on matching type or legacy label
+- [ ] 3.2 Fetch the issue type in the existing issue reads where kind matters
+
+## 4. Tests and docs
+- [ ] 4.1 Table test over the four cases: type offered/not × label present/not, for create and read
+- [ ] 4.2 Test: type set fails (permission) → label fallback, sync continues
+- [ ] 4.3 Document detection, mapping, fallback and override in the README and the specsync skill
