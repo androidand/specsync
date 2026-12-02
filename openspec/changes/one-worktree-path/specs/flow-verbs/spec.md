@@ -6,7 +6,8 @@ configuration, SHALL base a new branch on the remote default branch after a fetc
 it without an upstream, and SHALL run the configured start hooks.
 
 #### Scenario: Three commands, one change
-- **WHEN** `start`, `pull -issue N -worktree` and `slice start 1` are dry-run for the same change and type
+- **WHEN** `start`, `pull -issue N -worktree` and `slice start 1` are dry-run for the same change, with or without `-type`
+  (type inference from the issue is one shared step)
 - **THEN** they report the same folder pattern and branch pattern
 
 #### Scenario: Branch type for a pull

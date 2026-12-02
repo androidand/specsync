@@ -1,8 +1,9 @@
 ## ADDED Requirements
 
 ### Requirement: PR prep refuses states a request cannot come from
-`specsync pr prep` SHALL fail when the head is the default branch, when an open pull request already exists for the
-head branch, or when `validate` fails for the matched change, and SHALL name the failing check.
+`specsync pr prep` SHALL fail when the head is the default branch or when `validate` fails for the matched change, and
+SHALL name the failing check. It SHALL report the `valid` check as n/a when no change matches, and SHALL report an
+already-open pull request as information with its URL. `specsync pr open` SHALL refuse when a request is already open.
 
 #### Scenario: On the default branch
 - **WHEN** `pr prep` runs on `main` with a clean tree
@@ -10,7 +11,11 @@ head branch, or when `validate` fails for the matched change, and SHALL name the
 
 #### Scenario: A request is already open
 - **WHEN** the branch already has an open pull request
-- **THEN** `pr prep` fails the `request` check and prints its URL
+- **THEN** `pr prep` prints its URL without failing, and `pr open` refuses
+
+#### Scenario: No change matched
+- **WHEN** `pr prep` runs in a repository without OpenSpec
+- **THEN** the `valid` check is reported as n/a and does not fail
 
 ### Requirement: PR text rules
 `specsync pr open` SHALL refuse a title or body that matches a pattern in `pr.forbid_title` or `pr.forbid_body`, before

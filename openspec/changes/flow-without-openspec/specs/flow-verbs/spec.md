@@ -10,11 +10,16 @@ apply instead of failing.
 
 ### Requirement: A scratch change follows its worktree
 When `start <slug>` creates a worktree for a change that exists only in a git-excluded scratch `openspec/`, it SHALL
-copy that change into the new worktree's scratch `openspec/`, so the other verbs find it there.
+move that change into the new worktree's scratch `openspec/`, leaving a stub in the main checkout that points at the
+worktree, so the other verbs find one live copy.
 
 #### Scenario: Park inside the new worktree
 - **WHEN** a scratch change was started and `park -m x` runs inside its worktree
 - **THEN** park finds the change and sets its stage
+
+#### Scenario: Second start
+- **WHEN** `start <slug>` runs again in the main checkout after the change was moved
+- **THEN** it reports the existing worktree and copies nothing
 
 ### Requirement: Every conventional branch type matches its change
 Branch-to-change matching SHALL accept every conventional commit type as a prefix and SHALL prefer the

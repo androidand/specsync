@@ -1,4 +1,4 @@
-# The flow verbs work in a repository without `openspec/`
+# The flow verbs work in a repository without OpenSpec
 
 ## Why
 
@@ -11,8 +11,9 @@ change, and the branch-to-change link `start` records is never read.
 ## What
 
 - `workspace setup|archive` exits 0 with a note when there is no `openspec/`, as its help says.
-- `start <slug>` in a repository with a scratch spec copies that change into the new worktree's scratch `openspec/`
-  (still git-excluded), so later verbs find it.
+- `start <slug>` in a repository with a scratch spec moves that change into the new worktree's scratch `openspec/`
+  (still git-excluded), so later verbs find it. The worktree copy is the only live one: the main checkout keeps a
+  one-line stub naming the worktree, which `next` skips and a second `start` follows to the existing worktree.
 - `park` without a change commits and notes in the commit only; `pr-body` says there is no change instead of failing.
 - Branch-to-change matching accepts every conventional type prefix and reads `branch.<b>.specsyncChange` first.
 

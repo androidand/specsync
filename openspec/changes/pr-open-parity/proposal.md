@@ -1,4 +1,4 @@
-# `pr` checks what a wrapper had to check itself
+# PR checks cover what wrappers had to check themselves
 
 ## Why
 
@@ -9,8 +9,9 @@ refuses an unpushed branch but cannot push it. After it creates the request, the
 
 ## What
 
-- `pr prep` fails on the default branch, on a branch that already has an open pull request, and when `validate` fails
-  for the matched change.
+- `pr prep` fails on the default branch and when `validate` fails for the matched change (the `valid` check is n/a
+  when no change matches, e.g. a repository without OpenSpec). An already-open pull request is reported as
+  information, so `prep` can be re-run after review fixes; `pr open` refuses to create a second request.
 - `pr.forbid_body` and `pr.forbid_title`: lists of patterns (case-insensitive) that `open` refuses, naming the line.
   Built-in default: a `Co-Authored-By:` trailer is refused when it appears in `save.forbid_trailers`.
 - `pr open -push` pushes the branch first, through the same guards as `save -push`.
@@ -22,5 +23,5 @@ Running gates from `pr`; reviewers and labels; taking `pr.*` from the user confi
 
 ## Release note
 
-`pr prep` refuses the default branch, an already-open request and an invalid change; `pr open` can refuse title and
+`pr prep` refuses the default branch and an invalid change and reports an already-open request; `pr open` can refuse title and
 body patterns, push first with `-push`, and mark the change in review with `-sync`.
