@@ -49,6 +49,14 @@ GitHub implements the capability now, and Beads keeps its existing `issue_type`.
 The interface and config are shaped so a GitLab or Jira provider only has to
 answer "which types" and "set/read type". Neither provider is built here.
 
+## Boundary with `epic-sub-issues`
+
+`epic-sub-issues` owns where a child's candidate parent comes from (native
+`parent`, then the legacy Related scan) and attaching children as sub-issues.
+This change owns the predicate that decides whether a candidate *is* an epic
+(type, then legacy label, then body marker); `epic-sub-issues` calls it. The
+`type:slice` label lookup stays as a legacy fallback until slices are sub-issues.
+
 ## Detection and caching
 
 One type lookup per container per run, cached beside the label cache. A failed
