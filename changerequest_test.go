@@ -162,6 +162,20 @@ func TestGitHubChangeRequests_GatewayTimeoutFallsBackWithoutChecks(t *testing.T)
 	}
 }
 
+func TestIsGatewayFailure(t *testing.T) {
+	for msg, want := range map[string]bool{
+		"HTTP 502: Bad Gateway (https://api.github.com/graphql)": true,
+		"HTTP 504: 504 Gateway Timeout":                          true,
+		"GraphQL: Something went wrong while executing your query. This may be the result of a timeout, or it could be a GitHub bug.": true,
+		"HTTP 401: Bad credentials": false,
+		"gh: not logged in":         false,
+	} {
+		if got := isGatewayFailure(errors.New(msg)); got != want {
+			t.Errorf("isGatewayFailure(%q) = %v, want %v", msg, got, want)
+		}
+	}
+}
+
 func TestGitHubChangeRequests_OtherErrorsDoNotRetry(t *testing.T) {
 	n := 0
 	p := NewGitHubProviderFuncWithRepo("acme/portal", func(context.Context, ...string) (string, error) {

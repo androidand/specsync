@@ -99,11 +99,13 @@ func (p *GitHubProvider) ChangeRequests(ctx context.Context) (ChangeRequestSet, 
 	return set.withThreads(ctx, p), nil
 }
 
-// isGatewayFailure reports a GitHub 502/503/504, which a heavy GraphQL query
-// on a busy repo produces instead of an answer.
+// isGatewayFailure reports a GitHub 502/503/504, or the GraphQL error GitHub
+// answers with HTTP 200 when a query times out, which a heavy query on a busy
+// repo produces instead of an answer.
 func isGatewayFailure(err error) bool {
 	msg := err.Error()
-	return strings.Contains(msg, "HTTP 502") || strings.Contains(msg, "HTTP 503") || strings.Contains(msg, "HTTP 504")
+	return strings.Contains(msg, "HTTP 502") || strings.Contains(msg, "HTTP 503") || strings.Contains(msg, "HTTP 504") ||
+		strings.Contains(msg, "may be the result of a timeout")
 }
 
 // listChangeRequests runs one `gh pr list` for the given state.
