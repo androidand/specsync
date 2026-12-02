@@ -1,3 +1,7 @@
+## 0. Provider capability
+- [ ] 0.1 Optional `WorkProvider` capability: list a container's type names; set and read an item's type. Providers without it keep labels
+- [ ] 0.2 Neutral kind → ordered preferred type names, resolved against what the container offers; provider-specific fallback (label, or default type where types are mandatory)
+
 ## 1. Detection
 - [ ] 1.1 Query `repository.issueTypes` once per repo per run; cache with the label cache; error or empty → unavailable
 - [ ] 1.2 Config: per-repo kind → type-name map (defaults Epic/Bug/Task), fallback label names, `none` to opt out, and a switch to keep the legacy label alongside the type

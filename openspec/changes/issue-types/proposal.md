@@ -53,4 +53,6 @@ Labels that are not classification (`specsync`, `spec:archived`,
 - A bulk `specsync migrate-types` over existing issues.
 - Setting a type on the change's own main issue (it is neither epic nor bug;
   decide later whether `Feature`/`Task` fits).
-- Non-GitHub providers (they keep labels until they gain an equivalent).
+- Building GitLab or Jira providers. This change defines the provider capability
+  (list types, set/read type) and the neutral kind mapping so they slot in; see
+  `design.md` for how each tracker maps.
