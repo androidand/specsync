@@ -9,56 +9,61 @@ has native **issue types**. Where a team has set them up, types are what boards,
 filters and the sub-issue UI use, so a label is a second, weaker copy of the same
 fact, and teams that adopted types expect tools to set them.
 
-Issue types are configured per owner, not globally: one organization may offer
-`Task, Bug, Epic`, another `Task, Bug, Feature`, a personal account or an older
-setup none at all, and every team names and uses them its own way. Labels are per
-repository too. specsync is used across many teams' workflows, so it cannot
-assume either exists or what a team calls its types: it looks, applies a sensible
-default mapping, lets each repository override it, and falls back to labels.
+Issue types are configured per owner, not globally: one owner may offer
+`Task, Bug, Epic`, another `Task, Bug, Feature`, and type names mean different
+things to different teams (an `Epic` may carry GitHub's stock *Feature*
+description). Labels are per repository too. specsync is used across many teams'
+workflows, so it cannot assume a type exists or guess what a team's type means:
+it looks for the exact type a kind maps to, uses it when present, and otherwise
+leaves classification to the explicit label opt-in.
 
 ## What Changes
 
 - **Detect** the repository's issue types once per run (GraphQL
   `repository.issueTypes { name isEnabled }`) and cache them alongside the label
   cache. Treat a query error or an empty list as "types unavailable".
-- **Classify by type first.** Each specsync issue kind maps to a type name:
-  epic → `Epic`, bug → `Bug`, task and follow-up → `Task`. When the repository
-  offers that type (case-insensitive name match, enabled), set it on create and
-  do **not** add the matching `type:*` / `kind:*` label. When it does not, fall
-  back to today's label exactly as now.
-- **Respect the label opt-in everywhere.** `desiredLabels()` returns a caller's
-  `item.Labels` unchanged, which skips the managed-labels opt-in (`-labels`).
-  Epic creation always passes `specsync, type:epic` and slice creation
-  `specsync, type:slice`, so those labels come back on every sync even where a
-  team has not opted in. Every push path goes through the same gate: the
-  `specsync` label only when labels are opted in, and a kind label only as the
-  type fallback described above.
-- **Read either.** "Is this an epic?" (and any other kind check) is true when the
-  issue's type matches, it carries the legacy label, or its body has specsync's
-  `specsync:change=epic:` marker, so issues created before this change, or in
-  repos without types, keep working.
-- **Never fail on a missing type or label.** A type that cannot be set (not
-  offered, disabled, insufficient permission) degrades to the label with a
-  one-line notice; a label that cannot be created degrades to no classification
-  with a notice. Sync never aborts for classification alone.
-- **Migrate on touch.** When specsync updates an issue whose repo now offers the
-  type, it sets the type and removes the now-redundant legacy label. No bulk
-  migration command in this change.
-- **Override, per repository.** specsync config may map any kind to a different
-  type name (e.g. epic → `Feature` where the owner has no `Epic`, bug → `Defect`),
-  change the fallback label names, or set `none` to keep label-only behaviour.
-  The defaults (`Epic`, `Bug`, `Task`) follow GitHub's built-in type names, so a
-  repository with a standard setup needs no config; a team with its own
-  conventions configures them instead of patching specsync.
-- **Keep labels opt-in where teams rely on them.** A config switch keeps adding
-  the legacy label alongside the type, for teams whose automation or saved
-  filters still read labels.
+- **Exact mapping, no substitutes.** Each specsync kind maps to one type name:
+  epic → `Epic`, bug → `Bug`, task and follow-up → `Task`. specsync sets the type
+  only when the repository offers a type with exactly that name (case-insensitive,
+  enabled). It never falls back to another type: a repository without `Epic` does
+  not get `Feature` for an epic unless its config maps epic → `Feature`
+  explicitly.
+- **Kind labels are opt-in too.** A kind label (`type:epic`, `kind:*`) is a
+  managed label: it is added only with `-labels`, and then only when the mapped
+  type is missing. For an epic:
 
-Labels that are not classification (`specsync`, `spec:archived`,
-`stage:intake`) are unchanged. Slices have no native type, but on GitHub they are
-already native sub-issues of their change, so the relation identifies them: a new
-slice gets `type:slice` only when labels are opted in. Finding slices by that
-label stays as a read fallback for slices created before this change.
+  | Epic type offered | `-labels` | Result |
+  |---|---|---|
+  | yes | no | type Epic, no labels |
+  | yes | yes | type Epic, label `specsync` |
+  | no | no | no type, no labels |
+  | no | yes | labels `specsync`, `type:epic` |
+
+  Spin-offs follow the same table with `Bug` / `Task` and `kind:*`. Without a type
+  or label an epic is still identified by its `specsync:change=epic:` body marker
+  and its native sub-issues.
+- **Read any signal.** "Is this an epic?" (and any other kind check) is true when
+  the issue's type matches, it carries the legacy label, or its body has the
+  specsync marker, so issues created before this change, or in repos without
+  types, keep working.
+- **Never fail on classification.** A type that cannot be set (disabled,
+  insufficient permission) is skipped with a one-line notice, and the label is
+  added only if `-labels` is on. Sync never aborts for classification alone.
+- **Migrate on touch.** When specsync updates an issue whose repo now offers the
+  mapped type, it sets the type and removes the now-redundant legacy label. No
+  bulk migration command in this change.
+- **Override, per repository.** specsync config may map any kind to another type
+  name (epic → `Feature`, bug → `Defect`), rename the kind labels, or set `none`
+  to never set types. The defaults follow GitHub's built-in type names, so a
+  standard setup needs no config; a team with its own conventions configures
+  them instead of patching specsync.
+
+Slices have no native type; on GitHub they are already native sub-issues of
+their change, so the relation identifies them, and `type:slice` follows the same
+label opt-in. Finding slices by that label stays as a read fallback.
+
+Depends on `labels-opt-in-on-every-push`, which routes every push path (epic and
+slice creation included) through the managed-label gate.
 
 ### Out of scope
 - A bulk `specsync migrate-types` over existing issues.

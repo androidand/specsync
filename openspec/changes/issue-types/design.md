@@ -6,15 +6,18 @@ Trackers that have both converge on one rule: the **type** is the single,
 exclusive answer to "what kind of work is this?", and **labels** carry every
 other, multi-valued dimension (area, priority, status, team). A type is set once
 per item and drives hierarchy, forms and boards; labels are free tagging. specsync
-follows that rule: it puts its *kind* in the type when the tracker offers a
-fitting one and keeps labels for what is not a kind (`specsync`, `spec:archived`,
-`stage:*`, `type:slice`).
+follows that rule: it puts its *kind* in the type when the tracker offers the
+exactly mapped one, and keeps labels for what is not a kind (`specsync`,
+`spec:archived`, `stage:*`).
 
-Two consequences:
+Consequences:
 
-- A label is only a **fallback** for a kind, never a second copy, unless a team
-  turns on keeping both (some teams' automation and saved searches read labels;
-  types were adopted later and are org-wide, so not everyone switches at once).
+- A type is never guessed. Type names carry each team's own meaning (an `Epic`
+  type may be described as a *Feature*), so specsync matches the mapped name
+  exactly and uses another type only when config says so.
+- A kind label is a managed label like any other: added only under the
+  `-labels` opt-in, and then only when the type is missing. Never a second copy
+  of a type.
 - Change requests (pull/merge requests) have no type on GitHub, so their
   classification stays on labels.
 
@@ -33,14 +36,14 @@ A provider without the capability keeps today's label behaviour unchanged.
 
 | Tracker | Types | Where they are defined | Discover | Fallback when no fitting type |
 |---|---|---|---|---|
-| GitHub | Issue types, e.g. Task, Bug, Feature, Epic; one per issue; issues only, not PRs | Organization (none on personal accounts) | GraphQL `repository.issueTypes` | Repository label, e.g. `type:epic` |
+| GitHub | Issue types, e.g. Task, Bug, Feature, Epic; one per issue; issues only, not PRs | Owner (organization or personal account; sets differ, e.g. Task/Bug/Feature without Epic) | GraphQL `repository.issueTypes` | Repository label `type:epic`, under the label opt-in |
 | GitLab | Work item types: Issue, Task, Incident, Epic (paid tiers), custom types on newer versions | Instance/top-level group | GraphQL work item types for the namespace; create with `workItemTypeId` | Scoped label `type::epic` (scoped labels are mutually exclusive, the closest label equivalent to a type) |
 | Jira | Issue (work) types are **mandatory**: Epic, Story, Task, Bug, Sub-task by default; per-project schemes | Project (issue type scheme) | `GET /rest/api/{2,3}/issue/createmeta/{project}/issuetypes` | None needed for the kind; a type must always be chosen, so the mapping falls back to the project's default type |
 | Beads | `issue_type` field (already used for epics) | Local | n/a | n/a |
 
-So the mapping is: kind → *preferred type names in order* → first one the
-container offers → else the provider's fallback (label, or default type where a
-type is mandatory). Defaults: epic → `Epic`; bug → `Bug`; task, followup →
+So the mapping is: kind → *one* type name → set it if the container offers it
+→ else the provider's fallback (label under the opt-in, or the project's default
+type where a type is mandatory). Defaults: epic → `Epic`; bug → `Bug`; task, followup →
 `Task`. Teams override per repository or project in specsync config (e.g. epic →
 `Feature`, or bug → `Defect`, or Jira task → `Story`), so their way of working is
 configured, not patched in.
@@ -65,7 +68,7 @@ that capability for epics.
 
 One type lookup per container per run, cached beside the label cache. A failed
 or empty lookup means "no types" for that run; specsync prints a single notice
-and continues on labels.
+and continues (with kind labels only if `-labels` is on).
 
 ## References
 

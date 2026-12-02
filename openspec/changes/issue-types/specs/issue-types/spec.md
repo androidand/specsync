@@ -9,25 +9,44 @@ specsync SHALL look up the issue types a GitHub repository offers before classif
 
 #### Scenario: Lookup fails
 - **WHEN** the issue-type query errors or returns no types
-- **THEN** specsync classifies issues in that repository with labels only and continues
+- **THEN** specsync sets no types in that repository and continues
 
-### Requirement: Classify with the issue type when offered
-specsync SHALL set the issue type mapped to an issue's kind (epic → Epic, bug → Bug, task and follow-up → Task, or the configured override) when the repository offers it, and SHALL NOT add the matching legacy `type:*` or `kind:*` label in that case.
+### Requirement: Set only the exactly mapped issue type
+specsync SHALL set the issue type mapped to an issue's kind (epic → Epic, bug → Bug, task and follow-up → Task, or the configured override) only when the repository offers a type with that name, and SHALL NOT substitute another type.
 
 #### Scenario: Epic in a repository with an Epic type
-- **WHEN** specsync creates an epic in a repository that offers Epic
-- **THEN** the issue has type Epic and no `type:epic` label
+- **WHEN** specsync creates an epic in a repository that offers Epic, without `-labels`
+- **THEN** the issue has type Epic and no labels
 
-#### Scenario: Epic in a repository without an Epic type
+#### Scenario: No substitute type
 - **WHEN** specsync creates an epic in a repository that offers Task, Bug and Feature but not Epic, with no override
-- **THEN** the issue gets the `type:epic` label and no type
+- **THEN** the issue gets no type
+
+#### Scenario: Explicit override
+- **WHEN** the repository's config maps epic → Feature and the repository offers Feature
+- **THEN** specsync creates the epic with type Feature
 
 #### Scenario: Setting the type is refused
 - **WHEN** the repository offers the type but setting it fails
-- **THEN** specsync adds the legacy label instead, prints one notice, and the sync succeeds
+- **THEN** specsync prints one notice and the sync succeeds
 
-### Requirement: Recognise a kind by type or legacy label
-specsync SHALL treat an issue as being of a kind when its issue type matches that kind's type or it carries that kind's legacy label.
+### Requirement: Kind labels only under the label opt-in
+specsync SHALL add a kind label (`type:epic`, `kind:*`) only when labels are opted in and the mapped type is not offered.
+
+#### Scenario: No Epic type, no opt-in
+- **WHEN** specsync creates an epic in a repository without an Epic type, without `-labels`
+- **THEN** the issue has no type and no labels
+
+#### Scenario: No Epic type, opted in
+- **WHEN** specsync creates an epic in a repository without an Epic type, with `-labels`
+- **THEN** the issue has the labels `specsync` and `type:epic`
+
+#### Scenario: Epic type, opted in
+- **WHEN** specsync creates an epic in a repository that offers Epic, with `-labels`
+- **THEN** the issue has type Epic and the label `specsync`, and no `type:epic`
+
+### Requirement: Recognise a kind by type, legacy label or marker
+specsync SHALL treat an issue as being of a kind when its issue type matches that kind's type, it carries that kind's legacy label, or its body carries specsync's marker for that kind.
 
 #### Scenario: Legacy epic
 - **WHEN** an issue has the `type:epic` label and no type
@@ -37,16 +56,9 @@ specsync SHALL treat an issue as being of a kind when its issue type matches tha
 - **WHEN** an issue has type Epic and no labels
 - **THEN** specsync treats it as an epic
 
-### Requirement: Labels only through the opt-in gate
-specsync SHALL add the `specsync` label and any other managed label only when labels are opted in, on every push path including epic and slice creation; a kind label used as the type fallback is the only exception.
-
-#### Scenario: Epic without the label opt-in
-- **WHEN** specsync creates an epic in a repository that offers Epic and labels are not opted in
-- **THEN** the issue has type Epic and no labels
-
-#### Scenario: Epic re-synced
-- **WHEN** an epic that had its labels removed is synced again without the opt-in
-- **THEN** specsync does not add `specsync` or `type:epic` back
+#### Scenario: Marker-only epic
+- **WHEN** an issue has no type and no labels but its body has the `specsync:change=epic:` marker
+- **THEN** specsync treats it as an epic
 
 ### Requirement: Replace the legacy label when the type becomes available
 When specsync updates an issue whose repository now offers the mapped type, it SHALL set that type and remove the redundant legacy label.
