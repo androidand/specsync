@@ -11,8 +11,12 @@ every sync, and a label a team removed comes back on the next run.
 ## What Changes
 
 - `desiredLabels()` applies the opt-in to every label it returns, including those
-  a caller passes in: without `ManagedLabels` an item gets no managed labels
-  (`specsync`, `stage:*`, `type:*`, `kind:*`).
+  a caller asks to add: without `ManagedLabels` an item gets no managed labels
+  (`specsync`, `stage:*`, and the exact kind labels `type:epic`, `type:slice`,
+  `kind:bug`, `kind:task`, `kind:followup`). Only those exact names count as
+  managed, so a team's own `type:feature` or `type:docs` is never removed. A
+  caller that only preserves an issue's labels (the Related edit on a child)
+  leaves them untouched.
 - Epic and slice creation pass their labels through that gate instead of around
   it.
 - Readers that depend on these labels keep working without them: epic detection
