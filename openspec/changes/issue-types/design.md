@@ -20,8 +20,10 @@ Two consequences:
 
 ## Tracker model
 
-specsync's kinds are provider-neutral: `epic`, `task`, `bug`, `followup`
-(`slice` stays a label). Each provider answers two questions through an optional
+specsync's kinds are provider-neutral: `epic`, `task`, `bug`, `followup`.
+A slice is identified by its sub-issue relation to its change, not by a kind; its
+`type:slice` label is written only under the label opt-in and read as a legacy
+fallback. Each provider answers two questions through an optional
 capability on `WorkProvider`:
 
 1. Which work-item types does this container (repository, project) offer, by name?
@@ -55,7 +57,9 @@ answer "which types" and "set/read type". Neither provider is built here.
 `parent`, then the legacy Related scan) and attaching children as sub-issues.
 This change owns the predicate that decides whether a candidate *is* an epic
 (type, then legacy label, then body marker); `epic-sub-issues` calls it. The
-`type:slice` label lookup stays as a legacy fallback until slices are sub-issues.
+`type:slice` label lookup stays as a legacy read fallback; slices are already
+native sub-issues (`SliceProjector.LinkSubIssue`), and `epic-sub-issues` reuses
+that capability for epics.
 
 ## Detection and caching
 

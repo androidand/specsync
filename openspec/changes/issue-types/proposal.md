@@ -55,7 +55,10 @@ default mapping, lets each repository override it, and falls back to labels.
   filters still read labels.
 
 Labels that are not classification (`specsync`, `spec:archived`,
-`stage:intake`, `type:slice`) are unchanged: slices have no native type.
+`stage:intake`) are unchanged. Slices have no native type, but on GitHub they are
+already native sub-issues of their change, so the relation identifies them: a new
+slice gets `type:slice` only when labels are opted in. Finding slices by that
+label stays as a read fallback for slices created before this change.
 
 ### Out of scope
 - A bulk `specsync migrate-types` over existing issues.
