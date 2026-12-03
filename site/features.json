@@ -109,7 +109,7 @@
     "group": "collaborate",
     "icon": "idempotent",
     "title": "Cross-repo epic scaffolding",
-    "body": "<code>specsync epic \"Feature X\" --repo org/planning --child org/backend#12 --child frontend-slug</code> mints a coordination issue and wires every child — local change or existing issue, any repo — to it, idempotently."
+    "body": "<code>specsync epic \"Feature X\" --repo org/planning --child org/backend#12 --child frontend-slug</code> mints a coordination issue and wires every child — local change or existing issue, any repo — to it, idempotently. Labels stay opt-in here too: a new epic gets <code>type:epic</code> only with <code>-labels</code>, and an existing epic's or child's labels are left as they are."
   },
   {
     "group": "collaborate",

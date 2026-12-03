@@ -17,7 +17,6 @@ type SpinoffOptions struct {
 	Text        string // discovery text (free text mode)
 	Slug        string // child change slug; derived from text when empty
 	Repo        string // target repo as owner/name; "" = same as parent
-	Kind        string // "bug", "followup", or "task" — maps to issue label
 	DryRun      bool
 }
 
@@ -31,7 +30,6 @@ type SpinoffResult struct {
 	ParentTask  string // the task text that was moved
 	ParentTaskN int    // the 1-based task index that was moved
 	Linked      bool   // whether parent↔child links were recorded
-	Label       string // the issue label derived from -kind
 }
 
 // Spinoff spawns a new linked change from a discovery or task in an existing
@@ -111,9 +109,6 @@ func Spinoff(ctx context.Context, opts SpinoffOptions) (SpinoffResult, error) {
 	// Seed the proposal.
 	proposal := seedProposal(taskText, opts.Parent, parentURL)
 
-	// Derive label from -kind.
-	label := kindLabel(opts.Kind)
-
 	res := SpinoffResult{
 		ParentSlug:  opts.Parent,
 		ParentURL:   parentURL,
@@ -122,7 +117,6 @@ func Spinoff(ctx context.Context, opts SpinoffOptions) (SpinoffResult, error) {
 		Proposal:    proposal,
 		ParentTask:  taskText,
 		ParentTaskN: taskN,
-		Label:       label,
 	}
 
 	if opts.DryRun {
@@ -205,18 +199,4 @@ func seedProposal(text, parentSlug, parentURL string) string {
 	sb.WriteString("## What\n\n")
 	sb.WriteString(text + "\n")
 	return sb.String()
-}
-
-// kindLabel maps a -kind value to a GitHub issue label.
-func kindLabel(kind string) string {
-	switch strings.ToLower(kind) {
-	case "bug":
-		return "kind:bug"
-	case "followup":
-		return "kind:followup"
-	case "task":
-		return "kind:task"
-	default:
-		return ""
-	}
 }

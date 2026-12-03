@@ -2,6 +2,7 @@ package specsync
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -526,8 +527,9 @@ func BuildTopology(ctx context.Context, opts TopologyOptions) (*Topology, error)
 			// An unresolved related URL might be the change's coordination
 			// epic (specsync epic never writes a local link back to the
 			// child, only a remote "## Related" edit — see epic.go). Confirm
-			// via the epic's "type:epic" label rather than guessing from
-			// text, since a sibling link renders identically.
+			// via the epic's identity marker (or its legacy "type:epic"
+			// label) rather than guessing from text, since a sibling link
+			// renders identically.
 			if ref == nil || ref.ID == "" || ref.Provider == "" {
 				continue
 			}
@@ -535,7 +537,7 @@ func BuildTopology(ctx context.Context, opts TopologyOptions) (*Topology, error)
 			isEpic, cached := epicLabel[cacheKey]
 			if !cached {
 				var err error
-				isEpic, err = issueHasLabel(ctx, opts.run, repoFromKey(ref.Provider), ref.ID, "type:epic")
+				isEpic, err = issueIsEpic(ctx, opts.run, repoFromKey(ref.Provider), ref.ID)
 				if err != nil {
 					ghDown = true
 					addStatus("gh unavailable: issue state omitted")
@@ -591,18 +593,46 @@ func fetchIssueState(ctx context.Context, run func(context.Context, ...string) (
 	return strings.ToLower(strings.TrimSpace(out)), nil
 }
 
-// issueHasLabel reports whether an issue carries the given label, via gh.
-func issueHasLabel(ctx context.Context, run func(context.Context, ...string) (string, error), repo, id, label string) (bool, error) {
-	out, err := run(ctx, "issue", "view", id, "-R", repo, "--json", "labels", "-q", ".labels[].name")
+// issueIsEpic reports whether an issue is a specsync epic, via gh: its body
+// carries the "specsync:change=epic:" identity marker, or (for epics created
+// while labels were always added) it has the type:epic label. Labels are
+// opt-in, so the marker is the signal every epic has.
+func issueIsEpic(ctx context.Context, run func(context.Context, ...string) (string, error), repo, id string) (bool, error) {
+	out, err := run(ctx, "issue", "view", id, "-R", repo, "--json", "labels,body")
 	if err != nil {
 		return false, err
 	}
-	for _, l := range strings.Split(out, "\n") {
-		if strings.TrimSpace(l) == label {
+	var v struct {
+		Body   string `json:"body"`
+		Labels []struct {
+			Name string `json:"name"`
+		} `json:"labels"`
+	}
+	if err := json.Unmarshal([]byte(out), &v); err != nil {
+		return false, fmt.Errorf("parse gh issue view: %w", err)
+	}
+	if hasEpicMarker(v.Body) {
+		return true, nil
+	}
+	for _, l := range v.Labels {
+		if l.Name == "type:epic" {
 			return true, nil
 		}
 	}
 	return false, nil
+}
+
+// epicMarkerPrefix is how every epic body starts: renderBody prepends the
+// identity marker marker("epic:<slug>") as an HTML comment. Derived from
+// marker() so the two cannot drift.
+var epicMarkerPrefix = strings.TrimSuffix(marker("epic:"), " -->")
+
+// hasEpicMarker reports whether body starts with an epic identity marker.
+// Only the leading comment counts: an issue that mentions the marker text in
+// prose or a code span is not an epic. specsync regenerates the whole epic
+// body on every run, so the marker is always first.
+func hasEpicMarker(body string) bool {
+	return strings.HasPrefix(strings.TrimSpace(body), epicMarkerPrefix)
 }
 
 // worktreeEntry is one entry from `git worktree list --porcelain`.

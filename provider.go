@@ -54,6 +54,11 @@ type WorkItem struct {
 
 	Labels []string // explicit labels (when non-nil, overrides Stage/Priority)
 
+	// KeepLabels leaves an existing issue's labels exactly as they are: Labels
+	// apply only when the push creates the issue. Epics and slices set it, as
+	// does the Related edit on an epic's child.
+	KeepLabels bool
+
 	// Force overrides a provider's stale-ref guards (e.g. GitHubProvider's
 	// refusal to write to a closed issue). Off by default: those guards exist
 	// specifically to stop a write that would otherwise silently "succeed"

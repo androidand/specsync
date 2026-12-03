@@ -51,7 +51,7 @@ func (cm *spinoffCmd) Flags(fs *flag.FlagSet) {
 	cm.from = fs.String("from", "", "parent change slug (required)")
 	cm.task = fs.String("task", "", "task index to spin off (1-based); omit for free text mode")
 	cm.repo = fs.String("repo", "", "target repo as owner/name (default: same as parent)")
-	cm.kind = fs.String("kind", "", "issue kind: bug, followup, or task (sets label)")
+	cm.kind = fs.String("kind", "", "ignored; kept so existing scripts still parse")
 	cm.change = fs.String("change", "", "child change slug (default: derived from text)")
 	cm.text = fs.String("text", "", "discovery text (required when -task is not set)")
 	cm.dryRun = fs.Bool("dry-run", false, "show what would be written without modifying files")
@@ -64,7 +64,7 @@ func (cm *spinoffCmd) Run(_ context.Context, args []string) error {
 
 func (cm *spinoffCmd) run(args []string) {
 	fs := flagSetFor(cm)
-	openspec, storeFlag, from, task, repo, kind, change, text, dryRun := cm.openspec, cm.storeFlag, cm.from, cm.task, cm.repo, cm.kind, cm.change, cm.text, cm.dryRun
+	openspec, storeFlag, from, task, repo, change, text, dryRun := cm.openspec, cm.storeFlag, cm.from, cm.task, cm.repo, cm.change, cm.text, cm.dryRun
 	if err := fs.Parse(args); err != nil {
 		fail(err)
 	}
@@ -103,7 +103,6 @@ func (cm *spinoffCmd) run(args []string) {
 		Text:        *text,
 		Slug:        *change,
 		Repo:        *repo,
-		Kind:        *kind,
 		DryRun:      *dryRun,
 	})
 	if err != nil {
@@ -123,9 +122,6 @@ func (cm *spinoffCmd) run(args []string) {
 		if res.ParentTaskN > 0 {
 			fmt.Printf("\n  would mark parent task %d as: - [>] moved: %s\n", res.ParentTaskN, res.ChildSlug)
 		}
-		if res.Label != "" {
-			fmt.Printf("\n  child issue label: %s\n", res.Label)
-		}
 		if res.Linked {
 			fmt.Printf("\n  would link %s ↔ %s\n", res.ParentSlug, res.ChildSlug)
 		}
@@ -140,8 +136,5 @@ func (cm *spinoffCmd) run(args []string) {
 	}
 	if res.Linked {
 		fmt.Printf("  linked %s ↔ %s\n", res.ParentSlug, res.ChildSlug)
-	}
-	if res.Label != "" {
-		fmt.Printf("  label: %s\n", res.Label)
 	}
 }

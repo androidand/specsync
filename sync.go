@@ -374,7 +374,7 @@ func Sync(ctx context.Context, opts Options) (Result, error) {
 			}
 
 			if opts.Slices {
-				proj, _ := ProjectSlices(ctx, c, ref, prov, opts.DryRun)
+				proj, _ := ProjectSlices(ctx, c, ref, prov, opts.DryRun, opts.Labels)
 				sliceActions = append(sliceActions, proj.Actions...)
 				sliceFailed = append(sliceFailed, proj.Failed...)
 			}

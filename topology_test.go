@@ -340,27 +340,45 @@ func TestBuildTopology_LinksResolveToLocalSiblingSlugs(t *testing.T) {
 	}
 }
 
-func TestBuildTopology_EpicResolvedViaLabelOnUnresolvedRelatedLink(t *testing.T) {
-	root := t.TempDir()
-	mustWrite(t, filepath.Join(root, "changes", "child-part", "proposal.md"), "# Child part\n")
-	mustWrite(t, filepath.Join(root, "changes", "child-part", "links.md"), "- https://github.com/acme/planning/issues/88\n")
-
-	opts := TopologyOptions{
-		OpenSpecDir:      root,
-		readCoordination: func(context.Context) (*Coordination, error) { return nil, nil },
-		gitWorktreeList:  fakeGitWorktreeList(map[string]string{root: ""}, nil),
-		gitRemoteOrigin:  fakeGitRemoteOrigin(map[string]string{root: "acme/portal"}),
-		run: func(_ context.Context, args ...string) (string, error) {
-			return "type:epic\nspecsync", nil // -q .labels[].name
-		},
+func TestBuildTopology_EpicResolvedOnUnresolvedRelatedLink(t *testing.T) {
+	const epicURL = "https://github.com/acme/planning/issues/88"
+	cases := []struct {
+		name   string
+		view   string // gh issue view --json labels,body
+		isEpic bool
+	}{
+		{"marker without labels", `{"body":"<!-- specsync:change=epic:q3-auth -->\n\nx","labels":[]}`, true},
+		{"legacy type:epic label", `{"body":"no marker","labels":[{"name":"type:epic"},{"name":"specsync"}]}`, true},
+		{"a sibling change's issue", `{"body":"<!-- specsync:change=other -->","labels":[{"name":"type:docs"}]}`, false},
 	}
-
-	topo, err := BuildTopology(context.Background(), opts)
-	if err != nil {
-		t.Fatalf("BuildTopology: %v", err)
-	}
-	if len(topo.Changes) != 1 || topo.Changes[0].Epic != "https://github.com/acme/planning/issues/88" {
-		t.Fatalf("expected the related link to resolve as Epic, got %+v", topo.Changes)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			mustWrite(t, filepath.Join(root, "changes", "child-part", "proposal.md"), "# Child part\n")
+			mustWrite(t, filepath.Join(root, "changes", "child-part", "links.md"), "- "+epicURL+"\n")
+			opts := TopologyOptions{
+				OpenSpecDir:      root,
+				readCoordination: func(context.Context) (*Coordination, error) { return nil, nil },
+				gitWorktreeList:  fakeGitWorktreeList(map[string]string{root: ""}, nil),
+				gitRemoteOrigin:  fakeGitRemoteOrigin(map[string]string{root: "acme/portal"}),
+				run: func(_ context.Context, args ...string) (string, error) {
+					if strings.Contains(strings.Join(args, " "), "--json labels,body") {
+						return tc.view, nil
+					}
+					return "", nil
+				},
+			}
+			topo, err := BuildTopology(context.Background(), opts)
+			if err != nil {
+				t.Fatalf("BuildTopology: %v", err)
+			}
+			if len(topo.Changes) != 1 {
+				t.Fatalf("changes = %+v", topo.Changes)
+			}
+			if got := topo.Changes[0].Epic == epicURL; got != tc.isEpic {
+				t.Fatalf("epic = %q, want epic %v", topo.Changes[0].Epic, tc.isEpic)
+			}
+		})
 	}
 }
 

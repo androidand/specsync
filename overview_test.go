@@ -59,11 +59,12 @@ func newEpicWorkspace(t *testing.T) *epicWorkspace {
 				if a == "--json" && args[i+1] == "state" {
 					return "OPEN", nil
 				}
-				if a == "--json" && args[i+1] == "labels" {
+				if a == "--json" && args[i+1] == "labels,body" {
 					if args[2] == "1" {
-						return "type:epic", nil
+						// An unlabelled epic: found by its identity marker alone.
+						return `{"body":"<!-- specsync:change=epic:company-scope -->\n\nx","labels":[]}`, nil
 					}
-					return "", nil
+					return `{"body":"","labels":[]}`, nil
 				}
 			}
 		}

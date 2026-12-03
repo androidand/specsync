@@ -697,6 +697,13 @@
           "description": "print what would happen without creating or editing any issue"
         },
         {
+          "name": "labels",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "description": "add the specsync and type:epic labels when the epic is created (off by default); a later run never adds or removes an existing epic's labels"
+        },
+        {
           "name": "openspec",
           "type": "string",
           "required": false,
@@ -2537,7 +2544,7 @@
           "type": "string",
           "required": false,
           "default": "",
-          "description": "issue kind: bug, followup, or task (sets label)"
+          "description": "ignored; kept so existing scripts still parse"
         },
         {
           "name": "openspec",

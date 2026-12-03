@@ -21,6 +21,7 @@ type epicCmd struct {
 	repo      *string
 	children  stringSlice
 	dryRun    *bool
+	labels    *bool
 }
 
 func init() { Register(&epicCmd{}) }
@@ -48,6 +49,7 @@ func (cm *epicCmd) Flags(fs *flag.FlagSet) {
 	cm.repo = fs.String("repo", "", "target repo for the epic issue, as owner/name (default: auto-detect from git remote)")
 	fs.Var(&cm.children, "child", "a child to attach: local change slug, owner/repo#N, bare #N (resolved against --repo), or issue URL (repeatable)")
 	cm.dryRun = fs.Bool("dry-run", false, "print what would happen without creating or editing any issue")
+	cm.labels = fs.Bool("labels", false, "add the specsync and type:epic labels when the epic is created (off by default); a later run never adds or removes an existing epic's labels")
 }
 
 func (cm *epicCmd) Run(_ context.Context, args []string) error {
@@ -105,6 +107,7 @@ func (cm *epicCmd) run(args []string) {
 		Repo:             targetRepo,
 		Children:         children,
 		DryRun:           *dryRun,
+		Labels:           *cm.labels,
 		EpicProvider:     epicProvider,
 		ChildProviderFor: childProviderFor,
 	})
@@ -122,6 +125,9 @@ func (cm *epicCmd) run(args []string) {
 		verb = "created"
 	}
 	fmt.Printf("epic     %-8s %s\n", verb, res.Ref.URL)
+	if len(res.Labels) > 0 {
+		fmt.Printf("  labels   %s\n", strings.Join(res.Labels, ", "))
+	}
 	for _, c := range res.Children {
 		note := ""
 		if c.Synced {
