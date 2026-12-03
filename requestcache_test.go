@@ -146,3 +146,15 @@ func TestBuildTopology_LocalOnlyNeverTouchesTheCache(t *testing.T) {
 		t.Fatal("-state=off shows no request state, not even a cached one")
 	}
 }
+
+// GitHub repository names are case-insensitive: every spelling of one shares
+// its reviewer cache file.
+func TestFileReviewerCache_RepoCaseSharesAFile(t *testing.T) {
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	c := &FileReviewerCache{*newTestCache(t, &now)}
+	c.Put("Acme/Portal", map[int]RequestReviewers{1: {Requested: []string{"bob"}}})
+	got, ok := c.Get("acme/portal")
+	if !ok || got[1].Requested[0] != "bob" {
+		t.Errorf("get by another spelling = %+v, %v", got, ok)
+	}
+}

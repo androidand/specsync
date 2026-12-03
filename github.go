@@ -1,9 +1,11 @@
 package specsync
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os/exec"
 	"strings"
 	"sync"
@@ -65,12 +67,44 @@ func NewGitHubProviderFuncWithRepo(repo string, run func(ctx context.Context, ar
 	return &GitHubProvider{explicit: repo, run: run}
 }
 
+// GHError is a failed gh run. Stdout is kept apart from the combined output
+// because some failures still carry a usable answer: `gh api graphql` exits
+// non-zero when the response holds any error, even beside partial data.
+type GHError struct {
+	Args   []string
+	Err    error
+	Stdout string // what gh wrote to standard output
+	Output string // standard output and error, interleaved
+}
+
+func (e *GHError) Error() string {
+	return fmt.Sprintf("gh %s: %v\n%s", strings.Join(e.Args, " "), e.Err, e.Output)
+}
+
+func (e *GHError) Unwrap() error { return e.Err }
+
+// lockedWriter lets standard output and error share one buffer safely.
+type lockedWriter struct {
+	mu  *sync.Mutex
+	buf *bytes.Buffer
+}
+
+func (w lockedWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.Write(p)
+}
+
 func runGH(ctx context.Context, args ...string) (string, error) {
-	out, err := exec.CommandContext(ctx, "gh", args...).CombinedOutput()
-	if err != nil {
-		return "", fmt.Errorf("gh %s: %w\n%s", strings.Join(args, " "), err, out)
+	var mu sync.Mutex
+	var combined, stdout bytes.Buffer
+	cmd := exec.CommandContext(ctx, "gh", args...)
+	cmd.Stdout = io.MultiWriter(&stdout, lockedWriter{&mu, &combined})
+	cmd.Stderr = lockedWriter{&mu, &combined}
+	if err := cmd.Run(); err != nil {
+		return "", &GHError{Args: args, Err: err, Stdout: stdout.String(), Output: combined.String()}
 	}
-	return strings.TrimSpace(string(out)), nil
+	return strings.TrimSpace(combined.String()), nil
 }
 
 // Name is the ref-cache key. It resolves the concrete target repo — from -repo
