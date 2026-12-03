@@ -14,15 +14,20 @@ and `type:slice` are added on every sync, and a label a team removed comes back 
 - Change pushes keep their label behaviour: `specsync`, `stage:*` and `priority:*` are reconciled; `type:*`,
   `kind:*` and a team's own labels are never added or removed.
 - Editing a child's `## Related` list leaves the child's labels untouched.
-- Epics are recognised by specsync's leading body marker as well as the old label. A slice is found under the
-  change's issue the run already holds (its native sub-issues), then through listings that do not depend on the
-  search index, so a child whose nesting failed is found and nested on the next run instead of being created twice.
-  A failed sub-issue read stops that slice rather than risk a duplicate.
+- A push to an existing epic, slice or Related child no longer runs `gh label create --force`, which on `main`
+  re-created a team's label definitions on every Related edit.
+- Epics are recognised by specsync's leading body marker as well as the old label. A slice is found by the marker
+  search, then among the native sub-issues of the change's issue the run already holds, then in the legacy
+  `type:slice` list. A failed sub-issue read stops that slice rather than risk a duplicate; a parent without an
+  issue URL skips the sub-issue step.
+- `spinoff -kind` is accepted but has no effect: the label it derived was never applied.
 
 ## Out of scope
 
 - Setting GitHub issue types (`issue-types`, which builds on this fix).
 - Removing or changing labels on epics and slices that already exist.
+- One narrow duplicate case is accepted: a slice child whose nesting failed, re-run without `-labels` before the
+  search index shows it, is not found and is created again.
 
 ## Release note
 

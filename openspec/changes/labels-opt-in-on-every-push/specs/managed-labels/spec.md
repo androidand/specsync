@@ -38,6 +38,6 @@ specsync SHALL identify an epic by its leading `specsync:change=epic:` body mark
 - **WHEN** a slice issue has no `type:slice` label but is a sub-issue of its change's issue
 - **THEN** specsync finds it as that change's slice, using the change's issue it already holds
 
-#### Scenario: Failed nest is not duplicated
-- **WHEN** a run created a slice child but failed to nest it, and the search index does not show the child yet
+#### Scenario: Failed nest is healed
+- **WHEN** a run created a slice child but failed to nest it, and the search index shows the child
 - **THEN** the next run finds the child, nests it, and creates no second child
