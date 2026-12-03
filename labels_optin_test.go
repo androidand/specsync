@@ -415,8 +415,8 @@ func TestATeamsOwnTypeLabelSurvivesASync(t *testing.T) {
 					t.Fatalf("team label %s removed: %v (removed %v)", own, got, gh.removed)
 				}
 			}
-			if !labels && containsStr2(got, "specsync") {
-				t.Fatalf("without -labels the managed specsync label is removed: %v", got)
+			if !containsStr2(got, "specsync") {
+				t.Fatalf("the specsync label is removed: %v", got)
 			}
 		})
 	}

@@ -70,7 +70,7 @@ func (cm *syncCmd) Flags(fs *flag.FlagSet) {
 	cm.slices = fs.Bool("slices", false, "project each declared slice as a child issue of the change's issue, blocked by the slices it comes after; list them in the issue body when the provider cannot nest issues")
 	cm.reconcile = fs.Bool("reconcile", true, "merge external task state back into tasks.md before pushing")
 	cm.closeCompleted = fs.Bool("close-completed", false, "close the tracker item once every task in a change is checked")
-	cm.labels = fs.Bool("labels", false, "add specsync/stage:<stage> labels to synced issues (off by default: neither is read back by specsync; a sync without this flag also removes them from issues that already carry them)")
+	cm.labels = fs.Bool("labels", false, "add and reconcile specsync/stage:<stage> labels on synced issues (off by default: neither is read back by specsync; without this flag a sync adds and removes neither, and only priority:<n> follows the change)")
 	cm.force = fs.Bool("force", false, "write to a closed issue instead of refusing (a closed issue is the strongest signal a cached ref is stale; an ambiguous marker match is never overridden here — use `specsync adopt` to disambiguate)")
 	cm.project = fs.String("project", "", "target GitHub Projects board as owner/number (default: openspec/specsync.yml board; unset = no board)")
 	cm.assignee = fs.String("assignee", "", "board assignee login (default: the acting viewer, \"me\")")

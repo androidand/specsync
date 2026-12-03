@@ -848,8 +848,8 @@ explicit mutation flag that moves shipped+complete changes into
 ### `archive` — close, label, and retire a completed change
 
 `specsync archive` runs the full close-out lifecycle for one change: final
-sync, close the issue, label it, then apply a retention policy to the local
-folder.
+sync, close the issue, then apply a retention policy to the local folder.
+With `-labels` it also adds the `spec:archived` label.
 
 ```bash
 specsync archive -change my-feature                    # move or prune, per policy
@@ -857,6 +857,7 @@ specsync archive -change my-feature -retain move        # force keep in git
 specsync archive -change my-feature -retain prune       # force delete the local folder
 specsync archive -change my-feature -force              # override unchecked-task refusal
 specsync archive -change my-feature -dry-run            # print the plan, mutate nothing
+specsync archive -change my-feature -labels             # also add spec:archived
 specsync archive -dry-run                               # inside the change's worktree
 ```
 
@@ -877,7 +878,7 @@ specsync note "retry needs a backoff cap"
 ```
 
 Steps: **(1)** final push so the issue reflects current scope and task state;
-**(2)** close the issue and add the `spec:archived` label; **(3)** apply
+**(2)** close the issue (and, with `-labels`, add the `spec:archived` label); **(3)** apply
 retention to `openspec/changes/<slug>/` — `move` relocates it to
 `openspec/changes/archive/<slug>/` (kept in git), `prune` deletes it (the
 closed issue is the record).
@@ -1055,7 +1056,8 @@ Both paths are first-class:
 
 OpenSpec natively gives active/archived lifecycle via folder location.
 Optionally add `<change>/.status` for richer workflow stages. `specsync` maps
-that value to a `stage:<name>` label on the projected issue.
+that value to a `stage:<name>` label on the projected issue when you sync with
+`-labels`.
 
 ### Check-in policy (intentional and contextual)
 
@@ -1135,16 +1137,18 @@ WorkItem                          ->  issue       (via a pluggable provider)
   new unchecked work reopens it. Write a richer stage name into
   `<change>/.status` to override the derived value; an explicit `complete`
   closes with the flag, while any other explicit stage remains open.
-- **Managed labels are opt-in, off by default** — `specsync` and
-  `stage:<stage>` are not added unless you pass `-labels`. Neither is read
-  back by specsync itself: issue identity is the body marker, and stage for
-  board users is the Projects Status field, so adding them unconditionally
-  was pure noise in a repo where every issue is already specsync's.
-  `priority:<n>` is unaffected — it's always added when a priority is set.
+- **Managed labels are opt-in, off by default** — without `-labels`, a sync
+  adds and removes no `specsync` or `stage:*` labels, and `archive` adds no
+  `spec:archived`. Neither is read back by specsync itself: issue identity is
+  the body marker, and stage for board users is the Projects Status field.
   Pass `-labels` for a mixed-source repo where native-label filtering
-  ("show me only the specsync issues") is actually useful. Turning it off
-  after having it on cleans up: the next sync removes `specsync`/`stage:*`
-  from issues that already carry them, not just stops adding more.
+  ("show me only the specsync issues") is actually useful. Labels an earlier
+  run added stay until you remove them. `priority:<n>` follows the change
+  with or without `-labels`: when the change sets a priority, the issue gets
+  `priority:<n>` in place of any other `priority:*`; when it sets none, a
+  `priority:*` on the issue (one set by hand, say) is left alone.
+  The intake flow keeps its labels: `idea` creates its issue with
+  `stage:intake`, and `pull` moves it to `stage:active`.
   The same opt-in covers epics (`type:epic`), slices (`type:slice`) and
   spin-offs: a new one gets no managed label without `-labels`. Epic and slice
   labels are set only at creation; an existing epic's or slice's labels are

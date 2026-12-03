@@ -200,6 +200,13 @@
           "description": "archive even when tasks are unchecked"
         },
         {
+          "name": "labels",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "description": "add the spec:archived label to the closed issue, and reconcile specsync/stage:\u003cstage\u003e in the final sync (off by default)"
+        },
+        {
           "name": "openspec",
           "type": "string",
           "required": false,
@@ -2868,7 +2875,7 @@
           "type": "boolean",
           "required": false,
           "default": false,
-          "description": "add specsync/stage:\u003cstage\u003e labels to synced issues (off by default: neither is read back by specsync; a sync without this flag also removes them from issues that already carry them)"
+          "description": "add and reconcile specsync/stage:\u003cstage\u003e labels on synced issues (off by default: neither is read back by specsync; without this flag a sync adds and removes neither, and only priority:\u003cn\u003e follows the change)"
         },
         {
           "name": "mcp-config",

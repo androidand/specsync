@@ -171,7 +171,8 @@ When all work is done:
    ```bash
    openspec archive my-change -y
    ```
-   Moves to `changes/archive/` and issues get `stage:archived` label.
+   Moves to `changes/archive/` and closes the issue. With `-labels` (`archive -labels`), the issue also gets `spec:archived`;
+   without it, specsync adds and removes no labels on the issue except `priority:<n>`.
 
 ## Cross-Linking Changes
 

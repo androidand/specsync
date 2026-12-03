@@ -457,7 +457,7 @@ func (p *GitHubProvider) Push(ctx context.Context, item WorkItem, existing *Ref)
 	// Look up label/state before touching anything else, so the closed-issue
 	// guard below runs ahead of every write (title, body, labels, design
 	// comment) rather than just the last one.
-	add, remove, currentlyClosed, err := p.labelDelta(ctx, num, labels)
+	add, remove, currentlyClosed, err := p.labelDelta(ctx, num, labels, func(name string) bool { return reconciledLabel(item, name) })
 	if err != nil {
 		return Ref{}, err
 	}
@@ -836,9 +836,9 @@ func (p *GitHubProvider) EnsureLabels(ctx context.Context, labels []string) erro
 	return nil
 }
 
-// labelDelta computes which managed labels to add/remove so the issue ends up
-// with exactly the desired set. Labels outside our namespace are left alone.
-func (p *GitHubProvider) labelDelta(ctx context.Context, num string, desired []string) (add, remove []string, closed bool, err error) {
+// labelDelta computes which labels to add, and which labels reconciled accepts
+// to remove, so the issue ends up with the desired set. Others are left alone.
+func (p *GitHubProvider) labelDelta(ctx context.Context, num string, desired []string, reconciled func(string) bool) (add, remove []string, closed bool, err error) {
 	args := append([]string{"issue", "view", num}, p.repoFlag()...)
 	args = append(args, "--json", "labels,state")
 	out, err := p.run(ctx, args...)
@@ -866,7 +866,7 @@ func (p *GitHubProvider) labelDelta(ctx context.Context, num string, desired []s
 		}
 	}
 	for name := range current {
-		if !want[name] && managedLabel(name) {
+		if !want[name] && reconciled(name) {
 			remove = append(remove, name)
 		}
 	}
@@ -913,6 +913,19 @@ func managedLabel(name string) bool {
 	return name == "specsync" ||
 		strings.HasPrefix(name, "stage:") ||
 		strings.HasPrefix(name, "priority:")
+}
+
+// reconciledLabel reports whether a push may remove name from an existing
+// issue. Without the -labels opt-in only priority:* is reconciled, and only
+// when the change sets a priority; specsync and stage:* are left alone.
+func reconciledLabel(item WorkItem, name string) bool {
+	if item.Labels != nil {
+		return managedLabel(name)
+	}
+	if strings.HasPrefix(name, "priority:") {
+		return item.Priority > 0
+	}
+	return item.ManagedLabels && managedLabel(name)
 }
 
 func numberFromURL(url string) string {

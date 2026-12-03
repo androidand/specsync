@@ -71,7 +71,8 @@ type WorkItem struct {
 	// board users comes from the Projects Status field), so unconditionally
 	// adding them is pure noise in a repo where every issue is already
 	// specsync's. Set via Options.Labels / the -labels flag for repos that
-	// want native-label triage. priority:<n> is unaffected either way.
+	// want native-label triage. Without it a push to an existing issue adds
+	// and removes neither. priority:<n> is unaffected either way.
 	ManagedLabels bool
 
 	// DesignNotes is design.md's raw content, already folded into Body's
