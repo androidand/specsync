@@ -735,7 +735,7 @@ func (p *MCPProvider) Push(ctx context.Context, item WorkItem, existing *Ref) (R
 	if item.Priority != 0 {
 		payload["priority"] = item.Priority
 	}
-	if labels := requestedLabels(item); len(labels) > 0 {
+	if labels := requestedLabels(item); len(labels) > 0 && (existing == nil || !item.KeepLabels) {
 		payload["labels"] = labels
 	}
 	if item.ManageClosed {

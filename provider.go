@@ -57,15 +57,14 @@ type WorkItem struct {
 	// and KindLabel) are still subject to ManagedLabels.
 	Labels []string
 
-	// KindLabel is the one kind label this push path owns: "type:epic" on an
-	// epic push, "type:slice" on a slice push, "" on a change push. It is
-	// managed for this item only: an epic push adds or removes type:epic, while
-	// a change push never touches a type:epic (or any kind:*) someone put on it.
+	// KindLabel is the kind label among Labels ("type:epic" on an epic,
+	// "type:slice" on a slice) that, like specsync, is dropped without
+	// ManagedLabels. It is never removed from an issue.
 	KindLabel string
 
-	// KeepLabels leaves the issue's labels exactly as they are: no label is
-	// added or removed. For a caller that only edits the body of an issue it
-	// does not own the labels of (the Related edit on an epic's child).
+	// KeepLabels leaves an existing issue's labels exactly as they are: Labels
+	// apply only when the push creates the issue. Epics and slices set it, as
+	// does the Related edit on an epic's child.
 	KeepLabels bool
 
 	// Force overrides a provider's stale-ref guards (e.g. GitHubProvider's

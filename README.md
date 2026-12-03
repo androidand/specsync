@@ -658,9 +658,10 @@ and links the two.
 
 Mints a coordination issue and attaches all children as `## Related`
 cross-references (the children's labels are left as they are). Pass `-labels`
-to give the epic the `specsync` and `type:epic` labels; without it the epic is
-found by its body marker alone. `-dry-run` prints the labels the run would add
-and remove. Idempotent — re-running with the same title finds the existing
+to give a new epic the `specsync` and `type:epic` labels; without it the epic is
+found by its body marker alone. Labels are set only when the epic is created: a
+later run, with or without `-labels`, leaves an existing epic's labels as they
+are. Idempotent — re-running with the same title finds the existing
 epic instead of duplicating. Children can be local change slugs (synced first if
 needed), issue refs (`#N`, `owner/repo#N`), or full URLs.
 
@@ -1144,12 +1145,11 @@ WorkItem                          ->  issue       (via a pluggable provider)
   ("show me only the specsync issues") is actually useful. Turning it off
   after having it on cleans up: the next sync removes `specsync`/`stage:*`
   from issues that already carry them, not just stops adding more.
-  The same opt-in covers every push path: epics (`type:epic`), slices
-  (`type:slice`) and spin-offs get no managed label without `-labels`, and a
-  label someone removed stays removed. `type:epic` is managed only on an epic
-  push and `type:slice` only on a slice push, so a change sync never removes
-  either; `kind:*` and a team's own `type:docs` or `type:feature` are never
-  touched.
+  The same opt-in covers epics (`type:epic`), slices (`type:slice`) and
+  spin-offs: a new one gets no managed label without `-labels`. Epic and slice
+  labels are set only at creation; an existing epic's or slice's labels are
+  left as they are on every later run. `type:*` and `kind:*` labels are never
+  removed by any sync.
 - **Local cache** — projection ids live in a gitignored `<change>/.specsync/`
   directory, never in git.
 

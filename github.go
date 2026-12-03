@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
-	"sort"
 	"strings"
 	"sync"
 )
@@ -453,7 +452,12 @@ func (p *GitHubProvider) Push(ctx context.Context, item WorkItem, existing *Ref)
 	// Look up label/state before touching anything else, so the closed-issue
 	// guard below runs ahead of every write (title, body, labels, design
 	// comment) rather than just the last one.
-	add, remove, currentlyClosed, err := p.labelDelta(ctx, num, item)
+	// KeepLabels: an existing issue's labels are left exactly as they are.
+	desired := labels
+	if item.KeepLabels {
+		desired = nil
+	}
+	add, remove, currentlyClosed, err := p.labelDelta(ctx, num, desired)
 	if err != nil {
 		return Ref{}, err
 	}
@@ -842,12 +846,10 @@ func (p *GitHubProvider) EnsureLabels(ctx context.Context, labels []string) erro
 	return nil
 }
 
-// labelDelta computes which labels to add/remove so the issue ends up with
-// item's desired set. Only labels this push manages (managedBy) are removed;
-// every other label is left alone. A nil desired set (KeepLabels) leaves every
-// label as it is; the issue state is still read.
-func (p *GitHubProvider) labelDelta(ctx context.Context, num string, item WorkItem) (add, remove []string, closed bool, err error) {
-	desired := desiredLabels(item)
+// labelDelta computes which managed labels to add/remove so the issue ends up
+// with exactly the desired set. Labels outside our namespace are left alone.
+// A nil desired set leaves every label as it is; the issue state is still read.
+func (p *GitHubProvider) labelDelta(ctx context.Context, num string, desired []string) (add, remove []string, closed bool, err error) {
 	args := append([]string{"issue", "view", num}, p.repoFlag()...)
 	args = append(args, "--json", "labels,state")
 	out, err := p.run(ctx, args...)
@@ -878,11 +880,10 @@ func (p *GitHubProvider) labelDelta(ctx context.Context, num string, item WorkIt
 		}
 	}
 	for name := range current {
-		if !want[name] && managedBy(item, name) {
+		if !want[name] && managedLabel(name) {
 			remove = append(remove, name)
 		}
 	}
-	sort.Strings(remove)
 	return add, remove, strings.EqualFold(v.State, "closed"), nil
 }
 
@@ -906,18 +907,13 @@ func (p *GitHubProvider) ApplyLabelDelta(ctx context.Context, num string, add, r
 }
 
 // desiredLabels returns the labels an issue should end up with after a push.
-// nil means "leave the issue's labels as they are" (KeepLabels): Push then skips
-// the label reconcile entirely. A non-nil empty set means "no managed labels",
-// so labelDelta removes any label this push manages that the issue still
-// carries.
+// It is never nil: an empty set means "no managed labels", so labelDelta
+// removes any managed label the issue still carries (unless KeepLabels).
 //
-// The ManagedLabels opt-in applies to specsync, stage:* and the item's own
+// The ManagedLabels opt-in applies to specsync, stage:* and the item's
 // KindLabel, including when a caller asks for them in Labels: without it they
 // are dropped. priority:<n> is unaffected either way.
 func desiredLabels(item WorkItem) []string {
-	if item.KeepLabels {
-		return nil
-	}
 	labels := []string{}
 	if item.Labels != nil {
 		return append(labels, requestedLabels(item)...)
@@ -933,15 +929,14 @@ func desiredLabels(item WorkItem) []string {
 
 // requestedLabels is item.Labels with the opt-in applied: specsync, stage:*
 // and the item's KindLabel are kept only under ManagedLabels; priority:* and
-// any other label pass through. With KeepLabels the list is returned as is,
-// since it only carries the issue's current labels.
+// any other label pass through.
 func requestedLabels(item WorkItem) []string {
-	if item.KeepLabels || item.ManagedLabels {
+	if item.ManagedLabels {
 		return item.Labels
 	}
 	var out []string
 	for _, l := range item.Labels {
-		if optInLabel(l) || (item.KindLabel != "" && l == item.KindLabel) {
+		if l == "specsync" || strings.HasPrefix(l, "stage:") || (item.KindLabel != "" && l == item.KindLabel) {
 			continue
 		}
 		out = append(out, l)
@@ -949,37 +944,12 @@ func requestedLabels(item WorkItem) []string {
 	return out
 }
 
-// optInLabel reports whether a label is one specsync adds only under -labels.
-func optInLabel(name string) bool {
-	return name == "specsync" || strings.HasPrefix(name, "stage:")
-}
-
-// managedLabel reports whether a label is owned by specsync on every push and
-// therefore safe to reconcile (add/remove): specsync, stage:* and priority:*.
-// A kind label (type:epic, type:slice) is managed only on the push path that
-// writes it (see managedBy); kind:* and a team's own type:docs never are.
+// managedLabel reports whether a label is owned by specsync and therefore safe
+// to reconcile (add/remove) on updates.
 func managedLabel(name string) bool {
-	return optInLabel(name) || strings.HasPrefix(name, "priority:")
-}
-
-// managedBy reports whether a push of item may add or remove label name.
-func managedBy(item WorkItem, name string) bool {
-	return managedLabel(name) || (item.KindLabel != "" && name == item.KindLabel)
-}
-
-// PlanLabels reports the labels a push of item would add to and remove from
-// existing (nil: a new issue, which gets every desired label). A KeepLabels
-// item changes nothing. It only reads, so a dry run can show the delta.
-func (p *GitHubProvider) PlanLabels(ctx context.Context, item WorkItem, existing *Ref) (add, remove []string, err error) {
-	desired := desiredLabels(item)
-	if desired == nil {
-		return nil, nil, nil
-	}
-	if existing == nil {
-		return desired, nil, nil
-	}
-	add, remove, _, err = p.labelDelta(ctx, existing.ID, item)
-	return add, remove, err
+	return name == "specsync" ||
+		strings.HasPrefix(name, "stage:") ||
+		strings.HasPrefix(name, "priority:")
 }
 
 func numberFromURL(url string) string {

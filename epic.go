@@ -22,8 +22,9 @@ type EpicOptions struct {
 	// there, the same way runSync/runArchive do.
 	DryRun bool
 
-	// Labels is the -labels opt-in: the epic gets its specsync and type:epic
+	// Labels is the -labels opt-in: a new epic gets its specsync and type:epic
 	// labels only when it is set, and an unsynced slug child is synced with it.
+	// An existing epic's labels are left as they are either way.
 	Labels bool
 
 	// EpicProvider projects the epic issue itself, already targeting Repo (or
@@ -55,11 +56,9 @@ type EpicResult struct {
 	Created  bool
 	Children []EpicChildResult
 
-	// LabelsAdd and LabelsRemove are the epic's label delta, set on a dry run:
-	// what the push adds and, on an existing epic, removes (without -labels, the
-	// specsync and type:epic labels it carries).
-	LabelsAdd    []string
-	LabelsRemove []string
+	// Labels are the labels a new epic is (or, on a dry run, would be)
+	// created with. An existing epic's labels are left as they are.
+	Labels []string
 }
 
 // SubIssueAttacher is an optional, type-asserted provider capability for
@@ -138,23 +137,17 @@ func Epic(ctx context.Context, opts EpicOptions) (*EpicResult, error) {
 		Labels:        []string{"specsync", "type:epic"},
 		KindLabel:     "type:epic",
 		ManagedLabels: opts.Labels,
-	}
-	var labelsAdd, labelsRemove []string
-	if opts.DryRun {
-		if lp, ok := opts.EpicProvider.(LabelPlanner); ok {
-			if labelsAdd, labelsRemove, err = lp.PlanLabels(ctx, epicItem, epicRef); err != nil {
-				return nil, fmt.Errorf("plan epic labels: %w", err)
-			}
-		} else {
-			labelsAdd = desiredLabels(epicItem)
-		}
+		KeepLabels:    true,
 	}
 	pushedRef, err := opts.EpicProvider.Push(ctx, epicItem, epicRef)
 	if err != nil {
 		return nil, fmt.Errorf("push epic issue: %w", err)
 	}
 
-	result := &EpicResult{Ref: pushedRef, Created: epicRef == nil, Children: children, LabelsAdd: labelsAdd, LabelsRemove: labelsRemove}
+	result := &EpicResult{Ref: pushedRef, Created: epicRef == nil, Children: children}
+	if result.Created {
+		result.Labels = desiredLabels(epicItem)
+	}
 
 	// Wire each child back to the epic: native sub-issues once a provider
 	// implements SubIssueAttacher (epic-and-subissue-projection), degrading

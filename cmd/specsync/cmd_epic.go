@@ -34,7 +34,7 @@ func (*epicCmd) Spec() Spec {
 		Mutates:  true,
 		Workflow: AgentCommandWorkflow{Position: "plan", RelatedBefore: []string{"changes"}, RelatedAfter: []string{"sync"}},
 		Safety: []string{
-			"Use -dry-run to preview before creating or editing issues; it prints the epic's labels to add and remove",
+			"Use -dry-run to preview before creating or editing issues",
 			"Re-running with the same title converges onto the existing epic instead of duplicating it",
 		},
 		Examples: []string{
@@ -49,7 +49,7 @@ func (cm *epicCmd) Flags(fs *flag.FlagSet) {
 	cm.repo = fs.String("repo", "", "target repo for the epic issue, as owner/name (default: auto-detect from git remote)")
 	fs.Var(&cm.children, "child", "a child to attach: local change slug, owner/repo#N, bare #N (resolved against --repo), or issue URL (repeatable)")
 	cm.dryRun = fs.Bool("dry-run", false, "print what would happen without creating or editing any issue")
-	cm.labels = fs.Bool("labels", false, "add the specsync and type:epic labels to the epic (off by default; without it a run also removes them); -dry-run prints the labels it would add and remove")
+	cm.labels = fs.Bool("labels", false, "add the specsync and type:epic labels when the epic is created (off by default); a later run never adds or removes an existing epic's labels")
 }
 
 func (cm *epicCmd) Run(_ context.Context, args []string) error {
@@ -125,8 +125,8 @@ func (cm *epicCmd) run(args []string) {
 		verb = "created"
 	}
 	fmt.Printf("epic     %-8s %s\n", verb, res.Ref.URL)
-	if *dryRun {
-		fmt.Printf("  labels add: %s; remove: %s\n", labelList(res.LabelsAdd), labelList(res.LabelsRemove))
+	if len(res.Labels) > 0 {
+		fmt.Printf("  labels   %s\n", strings.Join(res.Labels, ", "))
 	}
 	for _, c := range res.Children {
 		note := ""
@@ -136,12 +136,4 @@ func (cm *epicCmd) run(args []string) {
 		fmt.Printf("  child  %s%s\n", c.Ref.URL, note)
 	}
 	fmt.Printf("specsync epic: %d children wired\n", len(res.Children))
-}
-
-// labelList renders a label list for a dry-run line, "none" when empty.
-func labelList(labels []string) string {
-	if len(labels) == 0 {
-		return "none"
-	}
-	return strings.Join(labels, ", ")
 }
