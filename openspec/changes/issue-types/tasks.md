@@ -9,8 +9,7 @@
 ## 2. Write path
 - [ ] 2.1 Epic creation (`epic.go`): type `Epic` when offered; `type:epic` only with `-labels` and no Epic type
 - [ ] 2.2 Spin-off (`spinoff.go`): bug → `Bug`, task/follow-up → `Task`; `kind:*` only with `-labels` and no matching type
-- [ ] 2.3 Set the type via REST `type` on create / GraphQL `updateIssueIssueType` on update; on failure skip with a notice
-- [ ] 2.4 On update of an issue in a repo that offers the mapped type: set it and drop the redundant legacy label
+- [ ] 2.3 Set the type via REST `type` on create; on failure skip with a notice. Existing issues are not changed
 
 ## 3. Read path
 - [ ] 3.1 Epic predicate (`topology.go`): add the issue-type check to the label and marker checks from `labels-opt-in-on-every-push` (where a child's candidate parent comes from is `epic-sub-issues`)

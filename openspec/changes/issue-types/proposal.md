@@ -49,9 +49,8 @@ leaves classification to the explicit label opt-in.
 - **Never fail on classification.** A type that cannot be set (disabled,
   insufficient permission) is skipped with a one-line notice, and the label is
   added only if `-labels` is on. Sync never aborts for classification alone.
-- **Migrate on touch.** When specsync updates an issue whose repo now offers the
-  mapped type, it sets the type and removes the now-redundant legacy label. No
-  bulk migration command in this change.
+- **New issues only.** Types are set when specsync creates an issue. Existing
+  issues keep their labels and type; nothing is migrated.
 - **Override, per repository.** specsync config may map any kind to another type
   name (epic → `Feature`, bug → `Defect`), rename the kind labels, or set `none`
   to never set types. The defaults follow GitHub's built-in type names, so a
@@ -66,7 +65,7 @@ Depends on `labels-opt-in-on-every-push`, which routes every push path (epic and
 slice creation included) through the managed-label gate.
 
 ### Out of scope
-- A bulk `specsync migrate-types` over existing issues.
+- Setting types on, or removing labels from, issues that already exist.
 - Setting a type on the change's own main issue (it is neither epic nor bug;
   decide later whether `Feature`/`Task` fits).
 - Building GitLab or Jira providers. This change defines the provider capability
