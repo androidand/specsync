@@ -1,6 +1,7 @@
 ## 1. Change sync
-- [ ] 1.1 Without `ManagedLabels`, an update of an existing change issue skips the label reconcile (labels untouched); a create adds no managed labels; with `ManagedLabels`, today's add/remove
-- [ ] 1.2 Tests: existing issue with `specsync`, `stage:active` and a hand-set `priority:1` keeps all three after a plain sync; with `-labels` the reconcile runs as today
+- [ ] 1.1 Without `ManagedLabels`, a change sync adds and removes no `specsync` / `stage:*`; with it, today's add/remove
+- [ ] 1.2 `priority:*` with or without `ManagedLabels`: the change's priority replaces any other `priority:*`; no priority in the change → `priority:*` untouched
+- [ ] 1.3 Tests: plain sync keeps `specsync`, `stage:active` and a hand-set `priority:1` when the change has no priority; change priority 2 over `priority:1` → `priority:2`; with `-labels` the reconcile runs as today
 
 ## 2. Archive
 - [ ] 2.1 `archive -labels` flag; `spec:archived` is applied only with it
