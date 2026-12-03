@@ -16,11 +16,11 @@ When the provider supports sub-issues, `specsync epic` SHALL attach each child a
 - **THEN** specsync leaves it there and reports it
 
 ### Requirement: No Related list duplicates the sub-issues
-When sub-issues are used, specsync SHALL NOT write a `## Related` section on the epic or a `## Related` backlink to the epic on its attached children, and SHALL remove such sections that earlier runs wrote.
+When sub-issues are used, specsync SHALL NOT write a `## Related` section on the epic or a `## Related` backlink to the epic on its attached children. A child's existing `## Related` section is left as it is.
 
-#### Scenario: Converge an epic made by an earlier version
-- **WHEN** an epic has a `## Related` list of its children and the children are now attached as sub-issues
-- **THEN** the epic's `## Related` section is removed, and only the epic's entry is removed from each child's `## Related` list
+#### Scenario: Epic re-synced with sub-issues
+- **WHEN** an epic whose children are attached as sub-issues is synced
+- **THEN** its regenerated body has no `## Related` section, and no child's body is edited
 
 ### Requirement: Related list as fallback
 specsync SHALL keep the `## Related` list for a provider without sub-issues and for a child the tracker refuses to nest, SHALL add the epic to a child's existing `## Related` list rather than replace it, and SHALL report which children fell back.
