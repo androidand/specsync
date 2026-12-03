@@ -120,6 +120,12 @@ type Ref struct {
 	// instead of creating one, so a run with no cached ref still reports an
 	// update as an update. Transient, like ClosedDeferred.
 	Adopted bool `json:"-"`
+
+	// ItemType and KindLabel report how a push classified the item it
+	// created: the type it actually set, and the kind label it added (in place
+	// of a missing or refused type). Transient, like Adopted.
+	ItemType  string `json:"-"`
+	KindLabel string `json:"-"`
 }
 
 // WorkProvider projects WorkItems outward. Implementations must be idempotent:

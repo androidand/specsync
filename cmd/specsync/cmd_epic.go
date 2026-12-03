@@ -108,6 +108,7 @@ func (cm *epicCmd) run(args []string) {
 		Children:         children,
 		DryRun:           *dryRun,
 		Labels:           *cm.labels,
+		Kinds:            kindConfig(),
 		EpicProvider:     epicProvider,
 		ChildProviderFor: childProviderFor,
 	})

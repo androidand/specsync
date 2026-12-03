@@ -3,6 +3,7 @@ package specsync
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -27,6 +28,10 @@ type EpicOptions struct {
 	// unsynced slug child is synced with it. An existing epic's labels are
 	// left as they are either way.
 	Labels bool
+
+	// Kinds names the epic's kind label for a provider without issue types
+	// (zero = defaults); a GitHub provider carries its own.
+	Kinds KindConfig
 
 	// EpicProvider projects the epic issue itself, already targeting Repo (or
 	// its auto-detected default) — built by the caller the same way every
@@ -61,8 +66,8 @@ type EpicResult struct {
 	// created with. An existing epic's labels are left as they are.
 	Labels []string
 
-	// Type is the issue type a new epic is (or would be) created with; "" when
-	// the repo does not offer the mapped type.
+	// Type is the issue type a new epic was (or, on a dry run, would be)
+	// given; "" when the repo does not offer the mapped type or refused it.
 	Type string
 }
 
@@ -135,24 +140,17 @@ func Epic(ctx context.Context, opts EpicOptions) (*EpicResult, error) {
 	}
 
 	body := UpsertRelatedSection(epicBaseBody(opts.Title), childRefs)
-	// A new epic gets the Epic type where the repo offers it; type:epic only
-	// under the -labels opt-in and without the type. A provider without
-	// types keeps the label.
+	// A new epic gets the Epic type where the repo offers it; its kind label
+	// only under the -labels opt-in and without the type. A provider with the
+	// KindTyper capability decides both when it creates the epic; one without
+	// it keeps the label.
 	labels := []string{}
 	if opts.Labels {
 		labels = []string{"specsync"}
 	}
-	var itemType string
-	if typer, ok := opts.EpicProvider.(KindTyper); ok {
-		if epicRef == nil {
-			var kindLabel string
-			itemType, kindLabel = typer.ClassifyKind(ctx, KindEpic, opts.Labels)
-			if kindLabel != "" {
-				labels = append(labels, kindLabel)
-			}
-		}
-	} else if opts.Labels {
-		labels = append(labels, "type:epic")
+	_, typed := opts.EpicProvider.(KindTyper)
+	if !typed && opts.Labels {
+		labels = append(labels, opts.Kinds.LabelFor(KindEpic))
 	}
 	pushedRef, err := opts.EpicProvider.Push(ctx, WorkItem{
 		Slug:          epicSlug,
@@ -170,7 +168,10 @@ func Epic(ctx context.Context, opts EpicOptions) (*EpicResult, error) {
 	result := &EpicResult{Ref: pushedRef, Created: epicRef == nil, Children: children}
 	if result.Created {
 		result.Labels = labels
-		result.Type = itemType
+		if pushedRef.KindLabel != "" && !slices.Contains(labels, pushedRef.KindLabel) {
+			result.Labels = append(result.Labels, pushedRef.KindLabel)
+		}
+		result.Type = pushedRef.ItemType
 	}
 
 	// Wire each child back to the epic: native sub-issues once a provider

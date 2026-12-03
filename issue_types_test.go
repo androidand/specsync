@@ -36,6 +36,14 @@ func spinoffIn(t *testing.T, gh *fakeGH, kind string, labels bool) Ref {
 	return syncChange(t, gh, root, res.ChildSlug, labels)
 }
 
+// untyped is a provider without the KindTyper capability: it ignores Kind.
+type untyped struct{ WorkProvider }
+
+func (u untyped) Push(ctx context.Context, item WorkItem, existing *Ref) (Ref, error) {
+	item.Kind = ""
+	return u.WorkProvider.Push(ctx, item, existing)
+}
+
 func (f *fakeGH) typeOf(ref Ref) string {
 	for n, iss := range f.issues {
 		if f.url(n) == ref.URL {
@@ -140,8 +148,8 @@ func TestRefusedTypeIsANoticeNotAFailure(t *testing.T) {
 		gh.issueTypes = []string{"Bug"}
 		gh.failSetType = true
 		ref := spinoffIn(t, gh, "bug", labels)
-		if got := strings.Count(gh.notices.String(), "could not set issue type Bug"); got != 1 {
-			t.Fatalf("labels=%v: %d notices, want 1: %q", labels, got, gh.notices.String())
+		if got := strings.Count(gh.notices.String(), "specsync: notice:"); got != 1 || !strings.Contains(gh.notices.String(), "could not set issue type Bug") {
+			t.Fatalf("labels=%v: want one notice: %q", labels, gh.notices.String())
 		}
 		hasKind := strings.Contains(strings.Join(gh.labelsOf(ref), ","), "kind:bug")
 		if hasKind != labels {
@@ -195,7 +203,7 @@ func TestExistingIssueIsNotTyped(t *testing.T) {
 func TestProviderWithoutTypesKeepsTheLabel(t *testing.T) {
 	gh := newFakeGH()
 	gh.issueTypes = []string{"Epic"}
-	plain := struct{ WorkProvider }{gh.provider()}
+	plain := untyped{gh.provider()}
 	res, err := Epic(context.Background(), EpicOptions{
 		OpenSpecDir: t.TempDir(), Title: "Q3 auth rework", Repo: "o/r", Labels: true,
 		EpicProvider: plain, ChildProviderFor: func(string) WorkProvider { return plain },
@@ -227,12 +235,25 @@ func TestSpinoffRecordsKind(t *testing.T) {
 	if got := WorkItemFor(*c, false).Kind; got != KindBug {
 		t.Fatalf("work item kind = %q", got)
 	}
-	if err := WriteChangeTargets(res.ChildDir, []string{"github:o/r"}); err != nil || ChangeKind(res.ChildDir) != KindBug {
-		t.Fatalf("writing targets lost the kind: %v", err)
+	if err := WriteChangeTargets(res.ChildDir, []string{"github:o/r"}); err != nil {
+		t.Fatal(err)
 	}
-	mustWrite(t, filepath.Join(res.ChildDir, ChangeConfigPath), "kind: epic\n")
-	if got := ChangeKind(res.ChildDir); got != "" {
-		t.Fatalf("a change's own issue read as kind %q", got)
+	if got, err := ChangeKind(res.ChildDir); got != KindBug || err != nil {
+		t.Fatalf("writing targets lost the kind: %q %v", got, err)
+	}
+	mustWrite(t, filepath.Join(res.ChildDir, ChangeConfigPath), "kind: bug  # crash on empty input\n")
+	if got, err := ChangeKind(res.ChildDir); got != KindBug || err != nil {
+		t.Fatalf("a trailing comment broke the kind: %q %v", got, err)
+	}
+	for _, bad := range []string{"kind: epic\n", "kind: story # ours\n"} {
+		mustWrite(t, filepath.Join(res.ChildDir, ChangeConfigPath), bad)
+		if got, err := ChangeKind(res.ChildDir); got != "" || err == nil {
+			t.Fatalf("%q read as %q, err %v; want none with an error", bad, got, err)
+		}
+		v := ValidateChanges(root)
+		if v.Total == 0 || v.Issues[0].Field != ChangeConfigPath {
+			t.Fatalf("%q: validate did not report it: %+v", bad, v.Issues)
+		}
 	}
 	for _, bad := range []string{"epic", "story"} {
 		if _, err := Spinoff(context.Background(), SpinoffOptions{OpenSpecDir: root, Parent: "parent-change", Text: "x " + bad, Kind: bad}); err == nil {
@@ -269,12 +290,13 @@ func TestEpicPredicate(t *testing.T) {
 			gh.failTypeView = c.typeView
 			ref := gh.seed(c.body, c.labels...)
 			gh.issues[1].issueType = c.issueType
-			got, err := issueIsEpic(context.Background(), gh.run, "o/r", ref.ID, c.kinds)
+			r := &epicReader{run: gh.run, kinds: c.kinds}
+			got, err := r.isEpic(context.Background(), "o/r", ref.ID)
 			if err != nil {
-				t.Fatalf("issueIsEpic: %v", err)
+				t.Fatalf("isEpic: %v", err)
 			}
 			if got != c.want {
-				t.Fatalf("issueIsEpic = %v, want %v", got, c.want)
+				t.Fatalf("isEpic = %v, want %v", got, c.want)
 			}
 		})
 	}
@@ -298,5 +320,78 @@ func TestKindConfigParse(t *testing.T) {
 		if _, issues := ParseWays([]byte(bad)); len(issues) == 0 {
 			t.Fatalf("%q: no issue reported", bad)
 		}
+	}
+}
+
+// An older gh rejects the issueType field: one failing read per run, then
+// labels and body only; with types off the field is never asked for.
+func TestEpicReaderAsksOldGHForTheTypeOnce(t *testing.T) {
+	gh := newFakeGH()
+	gh.failTypeView = true
+	var refs []Ref
+	for i := 0; i < 3; i++ {
+		refs = append(refs, gh.seed("plain"))
+	}
+	refs = append(refs, gh.seed(marker("epic:q3")+"\n\nx"))
+	r := &epicReader{run: gh.run}
+	for i, ref := range refs {
+		got, err := r.isEpic(context.Background(), "o/r", ref.ID)
+		if err != nil || got != (i == 3) {
+			t.Fatalf("issue %s: isEpic = %v, %v", ref.ID, got, err)
+		}
+	}
+	if gh.typeViewFails != 1 {
+		t.Fatalf("issueType rejected %d times, want once per run", gh.typeViewFails)
+	}
+	off := &epicReader{run: gh.run, kinds: KindConfig{NoTypes: true}}
+	if _, err := off.isEpic(context.Background(), "o/r", refs[0].ID); err != nil || gh.typeViewFails != 1 {
+		t.Fatalf("types off still asked for issueType: %v", err)
+	}
+}
+
+// A refused type is not reported as set; with -labels the epic reports the
+// kind label it got instead.
+func TestEpicReportsOnlyTheTypeItSet(t *testing.T) {
+	for _, labels := range []bool{false, true} {
+		gh := newFakeGH()
+		gh.issueTypes = []string{"Epic"}
+		gh.failSetType = true
+		res, _ := epicIn(t, gh, labels, KindConfig{})
+		if res.Type != "" {
+			t.Fatalf("labels=%v: reported type %q after a refusal", labels, res.Type)
+		}
+		want := ""
+		if labels {
+			want = "specsync,type:epic"
+		}
+		if got := strings.Join(res.Labels, ","); got != want {
+			t.Fatalf("labels=%v: reported labels %q, want %q", labels, got, want)
+		}
+	}
+	gh := newFakeGH()
+	gh.issueTypes = []string{"Epic"}
+	if res, _ := epicIn(t, gh, true, KindConfig{}); res.Type != "Epic" || strings.Join(res.Labels, ",") != "specsync" {
+		t.Fatalf("set type reported as %q, labels %v", res.Type, res.Labels)
+	}
+}
+
+// A provider without types uses the configured epic label, the one the read
+// side looks for.
+func TestProviderWithoutTypesUsesTheConfiguredEpicLabel(t *testing.T) {
+	gh := newFakeGH()
+	plain := untyped{gh.provider()}
+	kinds := KindConfig{Labels: map[string]string{KindEpic: "epic"}}
+	res, err := Epic(context.Background(), EpicOptions{
+		OpenSpecDir: t.TempDir(), Title: "Q3 auth rework", Repo: "o/r", Labels: true, Kinds: kinds,
+		EpicProvider: plain, ChildProviderFor: func(string) WorkProvider { return plain },
+	})
+	if err != nil {
+		t.Fatalf("Epic: %v", err)
+	}
+	if got := strings.Join(gh.labelsOf(res.Ref), ","); got != "epic,specsync" {
+		t.Fatalf("labels = %q", got)
+	}
+	if !kinds.IsKind(KindEpic, "", gh.labelsOf(res.Ref), "") {
+		t.Fatalf("the read side does not recognise the label written")
 	}
 }

@@ -32,7 +32,8 @@ type fakeGH struct {
 	disabledTypes  []string // types that exist but are disabled
 	failTypeLookup bool     // the issueTypes query errors
 	failSetType    bool     // every type PATCH is refused
-	failTypeView   bool     // gh issue view --json issueType errors (old gh, GHES)
+	failTypeView   bool     // gh issue view --json ...issueType errors (old gh, GHES)
+	typeViewFails  int      // issue views rejected for the issueType field
 	typeLookups    int      // issueTypes queries made
 	typesSet       []string // every type set, as "<number>=<type>"
 	notices        strings.Builder
@@ -139,7 +140,8 @@ func (f *fakeGH) run(_ context.Context, args ...string) (string, error) {
 		f.typesSet = append(f.typesSet, fmt.Sprintf("%d=%s", n, t))
 		return "{}", nil
 	case args[0] == "issue" && args[1] == "view":
-		if f.failTypeView && one("--json") == "issueType" {
+		if f.failTypeView && strings.Contains(one("--json"), "issueType") {
+			f.typeViewFails++
 			return "", fmt.Errorf("Unknown JSON field: \"issueType\"")
 		}
 		n, _ := strconv.Atoi(args[2])

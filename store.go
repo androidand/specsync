@@ -284,23 +284,33 @@ func WriteChangeTargets(changeDir string, targets []string) error {
 }
 
 // ChangeKind returns the kind a change's committed specsync.yml declares
-// (`kind: bug`, written by spinoff -kind), or "" for none or an unknown kind.
-// A change's own issue is never an epic, so epic reads as none.
-func ChangeKind(changeDir string) string {
+// (`kind: bug`, written by spinoff -kind), or "" for none. A trailing comment
+// is ignored. An unknown kind, or epic (a change's own issue is never an
+// epic), reads as none with an error saying so.
+func ChangeKind(changeDir string) (string, error) {
 	data, err := os.ReadFile(filepath.Join(changeDir, ChangeConfigPath))
 	if err != nil {
-		return ""
+		return "", nil
 	}
 	for _, line := range strings.Split(string(data), "\n") {
-		if v, ok := strings.CutPrefix(line, "kind:"); ok {
-			kind, err := ParseKind(strings.Trim(strings.TrimSpace(v), `"'`))
-			if err != nil || kind == KindEpic {
-				return ""
-			}
-			return kind
+		v, ok := strings.CutPrefix(line, "kind:")
+		if !ok {
+			continue
 		}
+		if i := strings.Index(v, " #"); i >= 0 {
+			v = v[:i]
+		}
+		v = strings.Trim(strings.TrimSpace(v), `"'`)
+		kind, err := ParseKind(v)
+		if err == nil && kind == KindEpic {
+			err = fmt.Errorf("kind epic is for epics, not a change's own issue")
+		}
+		if err != nil {
+			return "", fmt.Errorf("%s: %w; use bug, task or followup", ChangeConfigPath, err)
+		}
+		return kind, nil
 	}
-	return ""
+	return "", nil
 }
 
 // WriteChangeKind records a change's kind, preserving the file's other keys.

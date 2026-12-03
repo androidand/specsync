@@ -73,27 +73,35 @@ func (p *GitHubProvider) issueTypes(ctx context.Context) []string {
 	return p.types
 }
 
-// setIssueType sets a new issue's type through the REST API. Classification
-// never fails a sync: a refusal (permission, a disabled type) is one notice,
-// and the issue gets fallbackLabel instead when it is not "" (the -labels
-// opt-in).
-func (p *GitHubProvider) setIssueType(ctx context.Context, num, name, fallbackLabel string) {
+// setIssueType sets a new issue's type through the REST API and returns the
+// type it set and the label it added instead. Classification never fails a
+// sync: a refusal (permission, a disabled type) is one notice, and the issue
+// gets fallbackLabel instead when it is not "" (the -labels opt-in).
+func (p *GitHubProvider) setIssueType(ctx context.Context, num, name, fallbackLabel string) (setType, addedLabel string) {
 	repo, _ := p.resolveRepo(ctx)
-	_, err := p.run(ctx, "api", "-X", "PATCH", fmt.Sprintf("repos/%s/issues/%s", repo, num), "-f", "type="+name)
+	var err error
+	if repo == "" {
+		err = fmt.Errorf("no repository resolved")
+	} else {
+		_, err = p.run(ctx, "api", "-X", "PATCH", fmt.Sprintf("repos/%s/issues/%s", repo, num), "-f", "type="+name)
+	}
 	if err == nil {
-		return
+		return name, ""
 	}
 	if fallbackLabel == "" {
 		p.notice("could not set issue type %s on %s#%s (%v); left without a type", name, repo, num, err)
-		return
+		return "", ""
 	}
 	p.notice("could not set issue type %s on %s#%s (%v); labelled %s instead", name, repo, num, err, fallbackLabel)
-	if err := p.EnsureLabels(ctx, []string{fallbackLabel}); err == nil {
+	err = p.EnsureLabels(ctx, []string{fallbackLabel})
+	if err == nil {
 		err = p.ApplyLabelDelta(ctx, num, []string{fallbackLabel}, nil)
 	}
 	if err != nil {
 		p.notice("could not label %s#%s %s (%v)", repo, num, fallbackLabel, err)
+		return "", ""
 	}
+	return "", fallbackLabel
 }
 
 func (p *GitHubProvider) notice(format string, a ...any) {

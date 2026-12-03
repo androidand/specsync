@@ -573,17 +573,34 @@ func makeProvider(repo string, dryRun bool, provider string, mcpConfigPath strin
 	}
 }
 
-// kindConfig is the repository's issue_types: and kind_labels: config, read
-// once per run. A problem in the file leaves the defaults; doctor config
-// reports it.
-var kindConfig = sync.OnceValue(func() specsync.KindConfig {
-	cwd, err := os.Getwd()
-	if err != nil {
+// specRootDir is the openspec/ directory this run resolved (resolveRoot
+// records it); "" before that, when the current directory's repo applies.
+var specRootDir string
+
+var kindConfigs sync.Map // config root → specsync.KindConfig
+
+// kindConfig is the issue_types: and kind_labels: config of the repository
+// that owns this run's openspec/ directory (an explicit -openspec in another
+// repo included), else of the current directory's repository. A problem in
+// the file leaves the defaults; doctor config reports it.
+func kindConfig() specsync.KindConfig {
+	dir := ""
+	if specRootDir != "" {
+		dir = filepath.Dir(specRootDir)
+	} else if cwd, err := os.Getwd(); err == nil {
+		dir = cwd
+	}
+	if dir == "" {
 		return specsync.KindConfig{}
 	}
-	ways, _ := specsync.LoadWays(specsync.RepoConfigRoot(context.Background(), cwd))
+	root := specsync.RepoConfigRoot(context.Background(), dir)
+	if k, ok := kindConfigs.Load(root); ok {
+		return k.(specsync.KindConfig)
+	}
+	ways, _ := specsync.LoadWays(root)
+	kindConfigs.Store(root, ways.Kinds)
 	return ways.Kinds
-})
+}
 
 // makeSpecSource returns a SpecSource for the given name.
 // Supported values: "openspec" (default), "beads" (placeholder).

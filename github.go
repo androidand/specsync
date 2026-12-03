@@ -460,9 +460,8 @@ func (p *GitHubProvider) Push(ctx context.Context, item WorkItem, existing *Ref)
 
 	// A new item of a kind gets its type when the repo offers it, else its
 	// kind label under the -labels opt-in.
-	var itemType string
+	var itemType, kindLabel string
 	if existing == nil && item.Kind != "" {
-		var kindLabel string
 		itemType, kindLabel = p.ClassifyKind(ctx, item.Kind, item.ManagedLabels)
 		if kindLabel != "" && !slices.Contains(labels, kindLabel) {
 			labels = append(labels, kindLabel)
@@ -487,13 +486,13 @@ func (p *GitHubProvider) Push(ctx context.Context, item WorkItem, existing *Ref)
 		if err != nil {
 			return Ref{}, err
 		}
-		ref := Ref{Provider: p.Name(), ID: numberFromURL(url), URL: url}
+		ref := Ref{Provider: p.Name(), ID: numberFromURL(url), URL: url, KindLabel: kindLabel}
 		if itemType != "" {
 			fallback := ""
 			if item.ManagedLabels {
 				fallback = p.Kinds.LabelFor(item.Kind)
 			}
-			p.setIssueType(ctx, ref.ID, itemType, fallback)
+			ref.ItemType, ref.KindLabel = p.setIssueType(ctx, ref.ID, itemType, fallback)
 		}
 		if designOverflow {
 			if err := p.syncDesignComment(ctx, ref.ID, item, &body); err != nil {
