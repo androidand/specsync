@@ -21,10 +21,10 @@ and `type:slice` are added on every sync, and a label a team removed comes back 
   and the slice dry-run names each child's labels to add and remove (or, when it cannot read the child, that a run
   without `-labels` removes `specsync` and `type:slice`).
 
+## Out of scope
+
+- Setting GitHub issue types (`issue-types`, which builds on this fix).
+
 ## Release note
 
 Epic and slice issues get specsync's labels only with `-labels`, and labels a team removed stay removed.
-
-### Out of scope
-
-- Setting GitHub issue types (`issue-types`, which builds on this fix).
