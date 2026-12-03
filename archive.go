@@ -215,12 +215,12 @@ func readConfigRetain(changeDir string) RetentionPolicy {
 
 // closeAndLabel resolves the change's issue ref and, with labels (the -labels
 // opt-in), ensures the spec:archived label exists and attaches it. The close
-// itself already happened via the "final push" step in Archive (Sync with CloseCompleted: true,
-// which renders a real WorkItem via WorkItemFor) — a second push here must
-// not reconstruct one from scratch: a bare WorkItem{Slug, Closed,
-// ManageClosed} has no Title, and GitHubProvider.Push has no "partial
-// update" mode — it always edits the full issue, so an empty title is
-// rejected by the tracker outright. EnsureLabels only makes the label
+// itself already happened via the "final push" step in Archive (Sync with
+// CloseCompleted: true, which renders a real WorkItem via WorkItemFor) — a
+// second push here must not reconstruct one from scratch: a bare
+// WorkItem{Slug, Closed, ManageClosed} has no Title, and GitHubProvider.Push
+// has no "partial update" mode — it always edits the full issue, so an empty
+// title is rejected by the tracker outright. EnsureLabels only makes the label
 // *definition* exist in the repo (`gh label create`); actually attaching it
 // to the issue needs the separate LabelApplier capability.
 func closeAndLabel(ctx context.Context, provider WorkProvider, slug string, dryRun, labels bool) (Ref, error) {
