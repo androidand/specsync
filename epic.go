@@ -23,8 +23,9 @@ type EpicOptions struct {
 	DryRun bool
 
 	// Labels is the -labels opt-in: a new epic gets its specsync label (and
-	// type:epic, when the repo has no Epic type) only when it is set, and an unsynced slug child is synced with it.
-	// An existing epic's labels are left as they are either way.
+	// type:epic, when the repo has no Epic type) only when it is set, and an
+	// unsynced slug child is synced with it. An existing epic's labels are
+	// left as they are either way.
 	Labels bool
 
 	// EpicProvider projects the epic issue itself, already targeting Repo (or

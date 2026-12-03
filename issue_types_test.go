@@ -230,6 +230,10 @@ func TestSpinoffRecordsKind(t *testing.T) {
 	if err := WriteChangeTargets(res.ChildDir, []string{"github:o/r"}); err != nil || ChangeKind(res.ChildDir) != KindBug {
 		t.Fatalf("writing targets lost the kind: %v", err)
 	}
+	mustWrite(t, filepath.Join(res.ChildDir, ChangeConfigPath), "kind: epic\n")
+	if got := ChangeKind(res.ChildDir); got != "" {
+		t.Fatalf("a change's own issue read as kind %q", got)
+	}
 	for _, bad := range []string{"epic", "story"} {
 		if _, err := Spinoff(context.Background(), SpinoffOptions{OpenSpecDir: root, Parent: "parent-change", Text: "x " + bad, Kind: bad}); err == nil {
 			t.Fatalf("-kind %s accepted", bad)

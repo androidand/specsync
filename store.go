@@ -285,6 +285,7 @@ func WriteChangeTargets(changeDir string, targets []string) error {
 
 // ChangeKind returns the kind a change's committed specsync.yml declares
 // (`kind: bug`, written by spinoff -kind), or "" for none or an unknown kind.
+// A change's own issue is never an epic, so epic reads as none.
 func ChangeKind(changeDir string) string {
 	data, err := os.ReadFile(filepath.Join(changeDir, ChangeConfigPath))
 	if err != nil {
@@ -293,7 +294,7 @@ func ChangeKind(changeDir string) string {
 	for _, line := range strings.Split(string(data), "\n") {
 		if v, ok := strings.CutPrefix(line, "kind:"); ok {
 			kind, err := ParseKind(strings.Trim(strings.TrimSpace(v), `"'`))
-			if err != nil {
+			if err != nil || kind == KindEpic {
 				return ""
 			}
 			return kind
