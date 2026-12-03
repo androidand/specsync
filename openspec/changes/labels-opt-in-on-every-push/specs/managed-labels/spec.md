@@ -1,45 +1,37 @@
 ## ADDED Requirements
 
-### Requirement: Managed labels only under the opt-in on every push path
-specsync SHALL add managed labels (`specsync`, `stage:*`, and the push path's own kind label: `type:epic` on an epic push, `type:slice` on a slice push) to an issue only when labels are opted in, on every push path including epic, slice and spin-off creation. A push SHALL add or remove only `specsync`, `stage:*`, `priority:*` and its own kind label; `kind:*` labels and a team's own labels are never added or removed.
+### Requirement: Epic and slice labels only under the opt-in, at creation
+specsync SHALL add `specsync` and `type:epic` to a new epic, and `specsync` and `type:slice` to a new slice, only when labels are opted in with `-labels`. specsync SHALL leave the labels of an existing epic or slice issue exactly as they are, with or without `-labels`. A change push SHALL never add or remove `type:*` or `kind:*` labels or a team's own labels.
 
-#### Scenario: Epic without opt-in
-- **WHEN** specsync creates or updates an epic without `-labels`
-- **THEN** the issue gets no `specsync` or `type:epic` label
+#### Scenario: New epic without opt-in
+- **WHEN** specsync creates an epic or a slice without `-labels`
+- **THEN** the issue gets no labels from specsync
 
-#### Scenario: Removed label stays removed
-- **WHEN** someone removed `type:slice` from a slice and specsync syncs again without `-labels`
-- **THEN** the label is not added back
-
-#### Scenario: Opted in
+#### Scenario: New epic with opt-in
 - **WHEN** specsync creates an epic with `-labels`
-- **THEN** the issue gets `specsync` and `type:epic` as today
+- **THEN** the issue gets `specsync` and `type:epic`
 
-#### Scenario: A team's own type label
-- **WHEN** an issue carries `type:docs`, added by the team, and specsync syncs it
-- **THEN** `type:docs` is kept
+#### Scenario: Existing epic or slice
+- **WHEN** an epic or slice issue already exists and specsync pushes it again, with or without `-labels`
+- **THEN** its labels are left as they are: none added, none removed
 
-#### Scenario: A change sync keeps kind labels
-- **WHEN** a change issue carries `kind:bug` and `type:epic`, and specsync syncs the change with or without `-labels`
-- **THEN** both labels are kept
+#### Scenario: A change sync keeps kind and type labels
+- **WHEN** a change issue carries `kind:bug`, `type:epic` or `type:docs`, and specsync syncs the change with or without `-labels`
+- **THEN** those labels are kept
 
-#### Scenario: Epic push removes only its own labels
-- **WHEN** an epic carries `specsync`, `type:epic` and `kind:bug`, and specsync pushes it without `-labels`
-- **THEN** `specsync` and `type:epic` are removed and `kind:bug` is kept
-
-#### Scenario: Dry run shows the label delta
-- **WHEN** `specsync epic -dry-run` or a slice dry-run previews an existing issue
-- **THEN** it names the labels the push would add and remove
+#### Scenario: Dry run names a new issue's labels
+- **WHEN** `specsync epic -dry-run` or a slice dry-run previews a new issue with `-labels`
+- **THEN** it names the labels the issue would be created with
 
 #### Scenario: Related edit keeps a child's labels
 - **WHEN** specsync adds an epic to a child issue's Related list
 - **THEN** the child's labels are left as they were
 
 ### Requirement: Epics and slices are found without labels
-specsync SHALL identify an epic by its `specsync:change=epic:` body marker and find a slice through its native sub-issue relation when the legacy label is absent.
+specsync SHALL identify an epic by its leading `specsync:change=epic:` body marker and find a slice through its native sub-issue relation when the legacy label is absent.
 
 #### Scenario: Unlabelled epic
-- **WHEN** an epic issue has no labels but carries the epic marker
+- **WHEN** an epic issue has no labels but its body starts with the epic marker
 - **THEN** specsync treats it as an epic
 
 #### Scenario: Unlabelled slice
