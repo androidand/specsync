@@ -611,7 +611,7 @@ func issueIsEpic(ctx context.Context, run func(context.Context, ...string) (stri
 	if err := json.Unmarshal([]byte(out), &v); err != nil {
 		return false, fmt.Errorf("parse gh issue view: %w", err)
 	}
-	if strings.Contains(v.Body, epicMarkerToken) {
+	if hasEpicMarker(v.Body) {
 		return true, nil
 	}
 	for _, l := range v.Labels {
@@ -622,9 +622,17 @@ func issueIsEpic(ctx context.Context, run func(context.Context, ...string) (stri
 	return false, nil
 }
 
-// epicMarkerToken is the start of every epic's identity marker: Epic writes its
-// issue under the "epic:"-prefixed slug namespace.
-const epicMarkerToken = "specsync:change=epic:"
+// epicMarkerPrefix is how every epic body starts: renderBody prepends the
+// identity marker marker("epic:<slug>") as an HTML comment. Derived from
+// marker() so the two cannot drift.
+var epicMarkerPrefix = strings.TrimSuffix(marker("epic:"), " -->")
+
+// hasEpicMarker reports whether body starts with an epic identity marker.
+// Only the leading comment counts: an issue that mentions the marker text in
+// prose or a code span is not an epic.
+func hasEpicMarker(body string) bool {
+	return strings.HasPrefix(strings.TrimSpace(body), epicMarkerPrefix)
+}
 
 // worktreeEntry is one entry from `git worktree list --porcelain`.
 type worktreeEntry struct {

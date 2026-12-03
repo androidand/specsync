@@ -123,9 +123,6 @@ func (cm *spinoffCmd) run(args []string) {
 		if res.ParentTaskN > 0 {
 			fmt.Printf("\n  would mark parent task %d as: - [>] moved: %s\n", res.ParentTaskN, res.ChildSlug)
 		}
-		if res.Label != "" {
-			fmt.Printf("\n  child issue label: %s\n", res.Label)
-		}
 		if res.Linked {
 			fmt.Printf("\n  would link %s ↔ %s\n", res.ParentSlug, res.ChildSlug)
 		}
@@ -140,8 +137,5 @@ func (cm *spinoffCmd) run(args []string) {
 	}
 	if res.Linked {
 		fmt.Printf("  linked %s ↔ %s\n", res.ParentSlug, res.ChildSlug)
-	}
-	if res.Label != "" {
-		fmt.Printf("  label: %s\n", res.Label)
 	}
 }
