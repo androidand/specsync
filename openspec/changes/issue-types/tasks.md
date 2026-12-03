@@ -8,7 +8,7 @@
 
 ## 2. Write path
 - [ ] 2.1 Epic creation (`epic.go`): type `Epic` when offered; `type:epic` only with `-labels` and no Epic type
-- [ ] 2.2 Spin-off (`spinoff.go`): bug → `Bug`, task/follow-up → `Task`; `kind:*` only with `-labels` and no matching type
+- [ ] 2.2 Spin-off (`spinoff.go`): read `-kind` again (a no-op since #263); bug → `Bug`, task/follow-up → `Task`; `kind:*` only with `-labels` and no matching type
 - [ ] 2.3 Set the type via REST `type` on create; on failure skip with a notice. Existing issues are not changed
 
 ## 3. Read path
