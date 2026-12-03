@@ -2544,7 +2544,7 @@
           "type": "string",
           "required": false,
           "default": "",
-          "description": "issue kind: bug, followup, or task"
+          "description": "ignored; kept so existing scripts still parse"
         },
         {
           "name": "openspec",

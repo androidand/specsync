@@ -397,9 +397,6 @@ func (p *GitHubProvider) Push(ctx context.Context, item WorkItem, existing *Ref)
 	}
 
 	labels := desiredLabels(item)
-	if err := p.EnsureLabels(ctx, labels); err != nil {
-		return Ref{}, err
-	}
 
 	// Defend against duplicates: if we have no cached ref, look one up by
 	// marker, retrying briefly in case a very-recently-created issue (by
@@ -414,6 +411,14 @@ func (p *GitHubProvider) Push(ctx context.Context, item WorkItem, existing *Ref)
 			found.Adopted = true
 		}
 		existing = found
+	}
+
+	// KeepLabels: an existing issue's labels are left exactly as they are, and
+	// its repo's label definitions are not touched either.
+	if existing == nil || !item.KeepLabels {
+		if err := p.EnsureLabels(ctx, labels); err != nil {
+			return Ref{}, err
+		}
 	}
 
 	if existing == nil {
@@ -452,14 +457,12 @@ func (p *GitHubProvider) Push(ctx context.Context, item WorkItem, existing *Ref)
 	// Look up label/state before touching anything else, so the closed-issue
 	// guard below runs ahead of every write (title, body, labels, design
 	// comment) rather than just the last one.
-	// KeepLabels: an existing issue's labels are left exactly as they are.
-	desired := labels
-	if item.KeepLabels {
-		desired = nil
-	}
-	add, remove, currentlyClosed, err := p.labelDelta(ctx, num, desired)
+	add, remove, currentlyClosed, err := p.labelDelta(ctx, num, labels)
 	if err != nil {
 		return Ref{}, err
+	}
+	if item.KeepLabels {
+		add, remove = nil, nil
 	}
 
 	// Refuse to write to a closed issue without -force — but only when this
@@ -586,7 +589,7 @@ func (p *GitHubProvider) Find(ctx context.Context, slug string) (*Ref, error) {
 		return nil, err
 	}
 	if len(matches) == 0 && sliceMarkerSlug.MatchString(slug) {
-		if matches, err = p.findSliceUnindexed(ctx, slug); err != nil {
+		if matches, err = p.findLegacySlice(ctx, slug); err != nil {
 			return nil, err
 		}
 	}
@@ -594,23 +597,22 @@ func (p *GitHubProvider) Find(ctx context.Context, slug string) (*Ref, error) {
 }
 
 // FindSlice finds a slice child issue under its known parent: the marker
-// search first, then the parent's native sub-issues, then listings that do not
-// go through the search index. The parent is the change's issue the caller
-// already holds, so it is never searched for again. A failed sub-issue read is
-// returned as an error rather than skipped, so a run cannot miss an existing
-// child and create a second one.
+// search, then the parent's native sub-issues (a child the search index does
+// not show yet), then the legacy type:slice listing. A parent without a GitHub
+// issue URL skips the sub-issue step. A failed sub-issue read is an error, not
+// a miss, so a run cannot create a second child.
 func (p *GitHubProvider) FindSlice(ctx context.Context, parent Ref, slug string) (*Ref, error) {
 	matches, err := p.findBySearch(ctx, slug)
 	if err != nil {
 		return nil, err
 	}
-	if len(matches) == 0 {
-		if matches, err = p.subIssueMarkers(ctx, parent, slug); err != nil {
+	if owner, repo, number, perr := parseIssueURL(parent.URL); len(matches) == 0 && perr == nil {
+		if matches, err = p.subIssueMarkers(ctx, owner, repo, number, slug); err != nil {
 			return nil, fmt.Errorf("read sub-issues of %s: %w", parent.URL, err)
 		}
 	}
 	if len(matches) == 0 {
-		if matches, err = p.findSliceUnindexed(ctx, slug); err != nil {
+		if matches, err = p.findLegacySlice(ctx, slug); err != nil {
 			return nil, err
 		}
 	}
@@ -642,30 +644,18 @@ func (p *GitHubProvider) findBySearch(ctx context.Context, slug string) ([]Ref, 
 	return p.findMarker(ctx, args, slug)
 }
 
-// findSliceUnindexed looks for a slice child without the search index, which
-// can lag behind a just-created issue: first the legacy type:slice listing
-// (slices created while the label was always added), then the newest issues
-// regardless of labels, where a child created by a recent run (one whose
-// nesting failed, say) still is.
-func (p *GitHubProvider) findSliceUnindexed(ctx context.Context, slug string) ([]Ref, error) {
+// findLegacySlice lists type:slice issues, for slices created while the label
+// was always added.
+func (p *GitHubProvider) findLegacySlice(ctx context.Context, slug string) ([]Ref, error) {
 	args := append([]string{"issue", "list"}, p.repoFlag()...)
 	args = append(args, "--state", "all", "--label", "type:slice", "--json", "number,url,body", "--limit", "200")
-	matches, err := p.findMarker(ctx, args, slug)
-	if err != nil || len(matches) > 0 {
-		return matches, err
-	}
-	args = append([]string{"issue", "list"}, p.repoFlag()...)
-	args = append(args, "--state", "all", "--json", "number,url,body", "--limit", "200")
 	return p.findMarker(ctx, args, slug)
 }
 
-// subIssueMarkers returns the sub-issues of parent whose body carries slug's
-// identity marker.
-func (p *GitHubProvider) subIssueMarkers(ctx context.Context, parent Ref, slug string) ([]Ref, error) {
-	owner, repo, number, err := parseIssueURL(parent.URL)
-	if err != nil {
-		return nil, err
-	}
+// subIssueMarkers returns the sub-issues of an issue whose body carries slug's
+// identity marker. It reads the first 100 sub-issues, GitHub's page size and
+// far more slices than a change declares.
+func (p *GitHubProvider) subIssueMarkers(ctx context.Context, owner, repo string, number int, slug string) ([]Ref, error) {
 	query := `
 		query($owner: String!, $repo: String!, $number: Int!) {
 			repository(owner: $owner, name: $repo) {
@@ -848,7 +838,6 @@ func (p *GitHubProvider) EnsureLabels(ctx context.Context, labels []string) erro
 
 // labelDelta computes which managed labels to add/remove so the issue ends up
 // with exactly the desired set. Labels outside our namespace are left alone.
-// A nil desired set leaves every label as it is; the issue state is still read.
 func (p *GitHubProvider) labelDelta(ctx context.Context, num string, desired []string) (add, remove []string, closed bool, err error) {
 	args := append([]string{"issue", "view", num}, p.repoFlag()...)
 	args = append(args, "--json", "labels,state")
@@ -864,9 +853,6 @@ func (p *GitHubProvider) labelDelta(ctx context.Context, num string, desired []s
 	}
 	if err := json.Unmarshal([]byte(out), &v); err != nil {
 		return nil, nil, false, fmt.Errorf("parse labels: %w", err)
-	}
-	if desired == nil {
-		return nil, nil, strings.EqualFold(v.State, "closed"), nil
 	}
 	current := map[string]bool{}
 	for _, l := range v.Labels {
@@ -907,17 +893,11 @@ func (p *GitHubProvider) ApplyLabelDelta(ctx context.Context, num string, add, r
 }
 
 // desiredLabels returns the labels an issue should end up with after a push.
-// It is never nil: an empty set means "no managed labels", so labelDelta
-// removes any managed label the issue still carries (unless KeepLabels).
-//
-// The ManagedLabels opt-in applies to specsync, stage:* and the item's
-// KindLabel, including when a caller asks for them in Labels: without it they
-// are dropped. priority:<n> is unaffected either way.
 func desiredLabels(item WorkItem) []string {
-	labels := []string{}
 	if item.Labels != nil {
-		return append(labels, requestedLabels(item)...)
+		return item.Labels
 	}
+	var labels []string
 	if item.ManagedLabels {
 		labels = append(labels, "specsync", "stage:"+string(item.Stage))
 	}
@@ -925,23 +905,6 @@ func desiredLabels(item WorkItem) []string {
 		labels = append(labels, fmt.Sprintf("priority:%d", item.Priority))
 	}
 	return labels
-}
-
-// requestedLabels is item.Labels with the opt-in applied: specsync, stage:*
-// and the item's KindLabel are kept only under ManagedLabels; priority:* and
-// any other label pass through.
-func requestedLabels(item WorkItem) []string {
-	if item.ManagedLabels {
-		return item.Labels
-	}
-	var out []string
-	for _, l := range item.Labels {
-		if l == "specsync" || strings.HasPrefix(l, "stage:") || (item.KindLabel != "" && l == item.KindLabel) {
-			continue
-		}
-		out = append(out, l)
-	}
-	return out
 }
 
 // managedLabel reports whether a label is owned by specsync and therefore safe

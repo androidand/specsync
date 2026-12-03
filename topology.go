@@ -629,7 +629,8 @@ var epicMarkerPrefix = strings.TrimSuffix(marker("epic:"), " -->")
 
 // hasEpicMarker reports whether body starts with an epic identity marker.
 // Only the leading comment counts: an issue that mentions the marker text in
-// prose or a code span is not an epic.
+// prose or a code span is not an epic. specsync regenerates the whole epic
+// body on every run, so the marker is always first.
 func hasEpicMarker(body string) bool {
 	return strings.HasPrefix(strings.TrimSpace(body), epicMarkerPrefix)
 }

@@ -22,10 +22,6 @@ func (p *sliceProjProvider) Find(ctx context.Context, slug string) (*Ref, error)
 	return p.fakeEpicProvider.Find(ctx, slug)
 }
 
-func (p *sliceProjProvider) FindSlice(ctx context.Context, _ Ref, slug string) (*Ref, error) {
-	return p.Find(ctx, slug)
-}
-
 func (p *sliceProjProvider) LinkSubIssue(_ context.Context, parent, child Ref) error {
 	if p.failLinks > 0 {
 		p.failLinks--
@@ -292,7 +288,7 @@ func TestGitHubProvider_FindQuotesColonSlugsAndFallsBackToTheSliceLabelList(t *t
 	if err != nil || ref == nil || ref.ID != "12" {
 		t.Fatalf("a search miss must fall back to the label list: %+v %v", ref, err)
 	}
-	if len(searches) == 0 || !strings.Contains(searches[0], `"specsync:change=big:slice-1" in:body`) {
+	if len(searches) != 1 || !strings.Contains(searches[0], `"specsync:change=big:slice-1" in:body`) {
 		t.Fatalf("the colon-qualified marker must be quoted: %v", searches)
 	}
 	if miss, err := p.Find(context.Background(), "big:slice-9"); err != nil || miss != nil {

@@ -124,6 +124,7 @@ func TestEpic_CreatesEpicAndWiresIssueRefChildren(t *testing.T) {
 		Title:            "Feature X: cross-repo widgets",
 		Repo:             "org/planning",
 		Children:         []string{"org/backend#12"},
+		Labels:           true,
 		EpicProvider:     planning,
 		ChildProviderFor: providerFor,
 	})
@@ -145,7 +146,7 @@ func TestEpic_CreatesEpicAndWiresIssueRefChildren(t *testing.T) {
 	if !strings.Contains(epicIssue.body, "## Related") || !strings.Contains(epicIssue.body, "org/backend#12") {
 		t.Errorf("epic body missing Related child:\n%s", epicIssue.body)
 	}
-	// Epic issue must carry the type:epic + specsync labels.
+	// With -labels, the epic issue carries the type:epic + specsync labels.
 	if !containsStr2(epicIssue.labels, "type:epic") || !containsStr2(epicIssue.labels, "specsync") {
 		t.Errorf("epic labels = %v, want type:epic and specsync", epicIssue.labels)
 	}

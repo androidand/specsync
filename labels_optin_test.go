@@ -277,7 +277,7 @@ var pushPaths = []pushPath{
 		name: "spin-off",
 		run: func(t *testing.T, gh *fakeGH, labels bool) Ref {
 			root := changeDir(t, "parent-change", "- [ ] 1.1 found a bug in X\n")
-			res, err := Spinoff(context.Background(), SpinoffOptions{OpenSpecDir: root, Parent: "parent-change", TaskIndex: 1, Kind: "bug"})
+			res, err := Spinoff(context.Background(), SpinoffOptions{OpenSpecDir: root, Parent: "parent-change", TaskIndex: 1})
 			if err != nil {
 				t.Fatalf("Spinoff: %v", err)
 			}
@@ -357,8 +357,8 @@ func TestExistingEpicAndSliceLabelsAreLeftAlone(t *testing.T) {
 				if got := runSlice(t, gh, parent, labels); got.ID != child.ID {
 					t.Fatalf("slice not converged: %v vs %v", got, child)
 				}
-				if len(gh.added) != 0 || len(gh.removed) != 0 {
-					t.Fatalf("labels changed on existing issues: added=%v removed=%v", gh.added, gh.removed)
+				if len(gh.added) != 0 || len(gh.removed) != 0 || len(gh.created) != 0 {
+					t.Fatalf("labels changed on existing issues: added=%v removed=%v created=%v", gh.added, gh.removed, gh.created)
 				}
 				want := strings.Join(seeded, ",")
 				if got := strings.Join(gh.labelsOf(epic), ","); got != want {
@@ -400,15 +400,17 @@ func TestRelatedEditLeavesTheChildsLabelsUntouched(t *testing.T) {
 	}
 }
 
+// A change push never touches a team's own labels, kind labels or a type:epic
+// someone put on a change issue, with or without -labels.
 func TestATeamsOwnTypeLabelSurvivesASync(t *testing.T) {
 	for _, labels := range []bool{false, true} {
 		t.Run(fmt.Sprintf("labels=%v", labels), func(t *testing.T) {
 			gh := newFakeGH()
-			gh.seed(marker("do-thing")+"\n\nold body", "type:docs", "type:feature", "kind:chore", "specsync")
+			gh.seed(marker("do-thing")+"\n\nold body", "type:docs", "type:feature", "kind:chore", "kind:bug", "type:epic", "type:slice", "specsync")
 			root := changeDir(t, "do-thing", "## 1. Work\n- [ ] 1.1 a\n")
 			ref := syncChange(t, gh, root, "do-thing", labels)
 			got := gh.labelsOf(ref)
-			for _, own := range []string{"type:docs", "type:feature", "kind:chore"} {
+			for _, own := range []string{"type:docs", "type:feature", "kind:chore", "kind:bug", "type:epic", "type:slice"} {
 				if !containsStr2(got, own) {
 					t.Fatalf("team label %s removed: %v (removed %v)", own, got, gh.removed)
 				}
@@ -417,43 +419,6 @@ func TestATeamsOwnTypeLabelSurvivesASync(t *testing.T) {
 				t.Fatalf("without -labels the managed specsync label is removed: %v", got)
 			}
 		})
-	}
-}
-
-func TestDesiredLabels(t *testing.T) {
-	cases := []struct {
-		name string
-		item WorkItem
-		want []string
-	}{
-		{"default, no opt-in", WorkItem{Stage: "active"}, []string{}},
-		{"default, opt-in", WorkItem{Stage: "active", ManagedLabels: true}, []string{"specsync", "stage:active"}},
-		{"priority without opt-in", WorkItem{Stage: "active", Priority: 2}, []string{"priority:2"}},
-		{"epic, no opt-in", WorkItem{Labels: []string{"specsync", "type:epic"}, KindLabel: "type:epic"}, []string{}},
-		{"epic, opt-in", WorkItem{Labels: []string{"specsync", "type:epic"}, KindLabel: "type:epic", ManagedLabels: true}, []string{"specsync", "type:epic"}},
-		{"unmanaged requested labels pass", WorkItem{Labels: []string{"type:docs", "kind:bug", "type:slice"}, KindLabel: "type:epic"}, []string{"type:docs", "kind:bug", "type:slice"}},
-		{"requested priority without opt-in", WorkItem{Labels: []string{"specsync", "stage:active", "priority:2"}}, []string{"priority:2"}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got := desiredLabels(tc.item)
-			if got == nil || strings.Join(got, ",") != strings.Join(tc.want, ",") {
-				t.Fatalf("desiredLabels = %#v, want %#v", got, tc.want)
-			}
-		})
-	}
-}
-
-func TestManagedLabelIsExactNamesOnly(t *testing.T) {
-	cases := map[string]bool{
-		"specsync": true, "stage:active": true, "priority:1": true,
-		"type:epic": false, "type:slice": false, "kind:bug": false, "kind:task": false, "kind:followup": false,
-		"type:docs": false, "type:feature": false, "kind:chore": false, "bug": false, "specsync-x": false,
-	}
-	for name, want := range cases {
-		if got := managedLabel(name); got != want {
-			t.Errorf("managedLabel(%q) = %v, want %v", name, got, want)
-		}
 	}
 }
 
@@ -472,25 +437,6 @@ func TestProjectSlicesDryRunNamesCreateLabels(t *testing.T) {
 	}
 	if len(gh.issues) != 1 || len(gh.added) != 0 {
 		t.Fatalf("a dry run wrote: issues=%d added=%v", len(gh.issues), gh.added)
-	}
-}
-
-// A change push never touches a kind label: a team's kind:bug, or a type:epic
-// someone put on a change issue, survives with and without -labels.
-func TestChangeSyncKeepsKindAndTypeEpicLabels(t *testing.T) {
-	for _, labels := range []bool{false, true} {
-		t.Run(fmt.Sprintf("labels=%v", labels), func(t *testing.T) {
-			gh := newFakeGH()
-			gh.seed(marker("do-thing")+"\n\nold body", "kind:bug", "type:epic", "type:slice")
-			root := changeDir(t, "do-thing", "## 1. Work\n- [ ] 1.1 a\n")
-			ref := syncChange(t, gh, root, "do-thing", labels)
-			got := gh.labelsOf(ref)
-			for _, own := range []string{"kind:bug", "type:epic", "type:slice"} {
-				if !containsStr2(got, own) {
-					t.Fatalf("%s removed by a change sync: %v (removed %v)", own, got, gh.removed)
-				}
-			}
-		})
 	}
 }
 
@@ -525,38 +471,6 @@ func TestEpicReportsCreateLabels(t *testing.T) {
 	}
 }
 
-// Run 1 creates a slice child but fails to nest it; run 2, with the search
-// index not yet showing the child, must find it and nest it rather than create
-// a second one.
-func TestSliceChildIsNotDuplicatedAfterAFailedNest(t *testing.T) {
-	gh := newFakeGH()
-	parent := gh.seed(marker("big") + "\n\nparent")
-	c := Change{Slug: "big", Title: "Big", TasksMarkdown: "## Slice 1: Parser\ncontract: parse\n- [ ] a\n"}
-
-	gh.failLinks = 1
-	first, err := ProjectSlices(context.Background(), c, parent, gh.provider(), false, false)
-	if err == nil || len(first.Failed) != 1 || !strings.Contains(first.Failed[0], "the next run finds it") {
-		t.Fatalf("run 1 must report the failed nest: err=%v failed=%v", err, first.Failed)
-	}
-	child := first.Children[1]
-	issues := len(gh.issues)
-
-	gh.searchMisses = true
-	second, err := ProjectSlices(context.Background(), c, parent, gh.provider(), false, false)
-	if err != nil {
-		t.Fatalf("run 2: %v %v", err, second.Failed)
-	}
-	if len(gh.issues) != issues || second.Children[1].ID != child.ID {
-		t.Fatalf("run 2 created a second child: issues %d -> %d, child %v vs %v", issues, len(gh.issues), second.Children[1], child)
-	}
-	if gh.parent[mustAtoi(child.ID)] != mustAtoi(parent.ID) {
-		t.Fatalf("run 2 did not nest the child: %v", gh.parent)
-	}
-	if !strings.Contains(strings.Join(second.Actions, "\n"), "slice 1: nested under") {
-		t.Fatalf("run 2 must report the nest it healed: %v", second.Actions)
-	}
-}
-
 // A sub-issue read that fails must stop the slice, not fall through to a create.
 func TestSliceLookupFailsLoudlyRatherThanDuplicate(t *testing.T) {
 	gh := newFakeGH()
@@ -572,16 +486,46 @@ func TestSliceLookupFailsLoudlyRatherThanDuplicate(t *testing.T) {
 	}
 }
 
-// FindSlice uses the parent it is given: a nested child is found through the
-// parent's sub-issues without searching for the parent's issue again.
-func TestFindSliceUsesTheKnownParent(t *testing.T) {
+// Run 1 creates a slice child but fails to nest it; run 2 finds it by its
+// marker and nests it; run 3, with the search index missing the child, finds
+// it through the parent's sub-issues. No run creates a second child.
+func TestSliceChildIsNotDuplicatedAfterAFailedNest(t *testing.T) {
 	gh := newFakeGH()
-	parent := gh.seed("no marker: a parent search would miss this issue")
-	child := gh.seed(marker("big:slice-1") + "\n\nchild")
-	gh.parent[mustAtoi(child.ID)] = mustAtoi(parent.ID)
-	gh.searchMisses = true
-	got, err := gh.provider().FindSlice(context.Background(), parent, "big:slice-1")
-	if err != nil || got == nil || got.ID != child.ID {
-		t.Fatalf("FindSlice = %v, %v; want %v", got, err, child)
+	parent := gh.seed(marker("big") + "\n\nparent")
+	c := Change{Slug: "big", Title: "Big", TasksMarkdown: "## Slice 1: Parser\ncontract: parse\n- [ ] a\n"}
+
+	gh.failLinks = 1
+	first, err := ProjectSlices(context.Background(), c, parent, gh.provider(), false, false)
+	if err == nil || len(first.Failed) != 1 || !strings.Contains(first.Failed[0], "nest under") {
+		t.Fatalf("run 1 must report the failed nest: err=%v failed=%v", err, first.Failed)
+	}
+	child := first.Children[1]
+	issues := len(gh.issues)
+
+	for run, searchMisses := range []bool{false, true} {
+		gh.searchMisses = searchMisses
+		res, err := ProjectSlices(context.Background(), c, parent, gh.provider(), false, false)
+		if err != nil {
+			t.Fatalf("run %d: %v %v", run+2, err, res.Failed)
+		}
+		if len(gh.issues) != issues || res.Children[1].ID != child.ID {
+			t.Fatalf("run %d created a second child: issues %d -> %d", run+2, issues, len(gh.issues))
+		}
+		if gh.parent[mustAtoi(child.ID)] != mustAtoi(parent.ID) {
+			t.Fatalf("run %d: child not nested: %v", run+2, gh.parent)
+		}
+	}
+}
+
+// A parent without a GitHub issue URL skips the sub-issue lookup: the slices
+// still project instead of failing the find.
+func TestSliceLookupWithoutParentURLFallsThrough(t *testing.T) {
+	gh := newFakeGH()
+	parent := gh.seed(marker("big") + "\n\nparent")
+	parent.URL = ""
+	c := Change{Slug: "big", Title: "Big", TasksMarkdown: "## Slice 1: Parser\ncontract: parse\n- [ ] a\n"}
+	res, _ := ProjectSlices(context.Background(), c, parent, gh.provider(), false, false)
+	if strings.Contains(strings.Join(res.Failed, "\n"), "find child issue") || res.Children[1].ID == "" {
+		t.Fatalf("slices must still project: children=%v failed=%v", res.Children, res.Failed)
 	}
 }

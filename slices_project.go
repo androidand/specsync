@@ -10,16 +10,19 @@ import (
 // another as a sub-issue, record that one issue is blocked by another, and read
 // both back so a run can skip what already exists. A provider without it gets
 // the slices listed in the change's issue body.
-//
-// FindSlice finds a slice child by its slug marker under the parent the caller
-// already holds (the change's issue), so the lookup never depends on finding
-// the parent again; it returns an error rather than nil when it cannot tell.
 type SliceProjector interface {
-	FindSlice(ctx context.Context, parent Ref, slug string) (*Ref, error)
 	LinkSubIssue(ctx context.Context, parent, child Ref) error
 	IsSubIssue(ctx context.Context, parent, child Ref) (bool, error)
 	AddBlockedByRef(ctx context.Context, issue, blocker Ref) error
 	BlockedByRefs(ctx context.Context, issue Ref) ([]Ref, error)
+}
+
+// SliceFinder is an optional provider capability: find a slice child by its
+// slug marker under the parent the caller already holds (the change's issue),
+// so a child the search index does not show yet is still found. A provider
+// without it is asked to Find the slug.
+type SliceFinder interface {
+	FindSlice(ctx context.Context, parent Ref, slug string) (*Ref, error)
 }
 
 // SliceProjection reports what projecting a change's slices did, or on a dry
@@ -32,21 +35,6 @@ type SliceProjection struct {
 	// Fallback is true when the provider cannot nest issues; the slices belong
 	// in the change's issue body instead (see SlicesSection).
 	Fallback bool
-}
-
-// sliceChildItem is the work item for one slice's child issue. A new child
-// gets the specsync and type:slice labels only with the -labels opt-in; an
-// existing child's labels are left as they are.
-func sliceChildItem(c Change, s Slice, parent Ref, labels bool) WorkItem {
-	return WorkItem{
-		Slug:          sliceChildSlug(c.Slug, s.N),
-		Title:         sliceChildTitle(c, s),
-		Body:          sliceChildBody(c, s, parent),
-		Labels:        []string{"specsync", "type:slice"},
-		KindLabel:     "type:slice",
-		ManagedLabels: labels,
-		KeepLabels:    true,
-	}
 }
 
 func sliceChildSlug(changeSlug string, n int) string {
@@ -123,12 +111,31 @@ func ProjectSlices(ctx context.Context, c Change, parent Ref, prov WorkProvider,
 		res.Failed = append(res.Failed, fmt.Sprintf(format, args...))
 	}
 	for _, s := range plan.Slices {
-		existing, err := proj.FindSlice(ctx, parent, sliceChildSlug(c.Slug, s.N))
+		slug := sliceChildSlug(c.Slug, s.N)
+		var existing *Ref
+		var err error
+		if finder, ok := prov.(SliceFinder); ok {
+			existing, err = finder.FindSlice(ctx, parent, slug)
+		} else {
+			existing, err = prov.Find(ctx, slug)
+		}
 		if err != nil {
 			fail("slice %d: find child issue: %v", s.N, err)
 			continue
 		}
-		ref, err := prov.Push(ctx, sliceChildItem(c, s, parent, labels), existing)
+		// A new child gets labels only with the -labels opt-in; an existing
+		// child's labels are left as they are.
+		childLabels := []string{}
+		if labels {
+			childLabels = []string{"specsync", "type:slice"}
+		}
+		ref, err := prov.Push(ctx, WorkItem{
+			Slug:       slug,
+			Title:      sliceChildTitle(c, s),
+			Body:       sliceChildBody(c, s, parent),
+			Labels:     childLabels,
+			KeepLabels: true,
+		}, existing)
 		if err != nil {
 			fail("slice %d: push child issue: %v", s.N, err)
 			continue
@@ -150,7 +157,7 @@ func ProjectSlices(ctx context.Context, c Change, parent Ref, prov WorkProvider,
 			fail("slice %d: read whether it is nested under %s: %v", s.N, parent.URL, err)
 		} else if !nested {
 			if err := proj.LinkSubIssue(ctx, parent, child); err != nil {
-				fail("slice %d: nest %s under %s: %v (the child exists; the next run finds it by its marker and nests it)", s.N, child.URL, parent.URL, err)
+				fail("slice %d: nest under %s: %v", s.N, parent.URL, err)
 			} else {
 				res.Actions = append(res.Actions, fmt.Sprintf("slice %d: nested under %s", s.N, parent.URL))
 			}

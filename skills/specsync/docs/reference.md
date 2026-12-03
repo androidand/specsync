@@ -154,7 +154,7 @@ Scans open PRs and warns if missing issue references.
 Spin off emergent work from a discovery.
 
 ```
-specsync spinoff -from <slug> -task <N> [-kind bug|followup|task] [-change <slug>]
+specsync spinoff -from <slug> -task <N> [-change <slug>]
 specsync spinoff -from <slug> -text "<discovery>" [same flags]
 ```
 

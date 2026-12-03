@@ -239,30 +239,6 @@ func TestSpinoffWithParentURL(t *testing.T) {
 	}
 }
 
-func TestKindLabel(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		kind string
-		want string
-	}{
-		{"bug", "kind:bug"},
-		{"followup", "kind:followup"},
-		{"task", "kind:task"},
-		{"Bug", "kind:bug"},
-		{"", ""},
-		{"unknown", ""},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.kind, func(t *testing.T) {
-			if got := kindLabel(tc.kind); got != tc.want {
-				t.Errorf("kindLabel(%q) = %q; want %q", tc.kind, got, tc.want)
-			}
-		})
-	}
-}
-
 func TestSpinoffNoParent(t *testing.T) {
 	t.Parallel()
 

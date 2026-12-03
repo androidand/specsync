@@ -130,23 +130,24 @@ func Epic(ctx context.Context, opts EpicOptions) (*EpicResult, error) {
 	}
 
 	body := UpsertRelatedSection(epicBaseBody(opts.Title), childRefs)
-	epicItem := WorkItem{
-		Slug:          epicSlug,
-		Title:         opts.Title,
-		Body:          body,
-		Labels:        []string{"specsync", "type:epic"},
-		KindLabel:     "type:epic",
-		ManagedLabels: opts.Labels,
-		KeepLabels:    true,
+	labels := []string{}
+	if opts.Labels {
+		labels = []string{"specsync", "type:epic"}
 	}
-	pushedRef, err := opts.EpicProvider.Push(ctx, epicItem, epicRef)
+	pushedRef, err := opts.EpicProvider.Push(ctx, WorkItem{
+		Slug:       epicSlug,
+		Title:      opts.Title,
+		Body:       body,
+		Labels:     labels,
+		KeepLabels: true,
+	}, epicRef)
 	if err != nil {
 		return nil, fmt.Errorf("push epic issue: %w", err)
 	}
 
 	result := &EpicResult{Ref: pushedRef, Created: epicRef == nil, Children: children}
 	if result.Created {
-		result.Labels = desiredLabels(epicItem)
+		result.Labels = labels
 	}
 
 	// Wire each child back to the epic: native sub-issues once a provider
@@ -270,7 +271,6 @@ func PushRelatedEdit(ctx context.Context, provider WorkProvider, ref Ref, slug s
 		Slug:       slug,
 		Title:      item.Title,
 		Body:       edited,
-		Labels:     item.Labels,
 		KeepLabels: true,
 	}
 	return provider.Push(ctx, workItem, &ref)

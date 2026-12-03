@@ -646,7 +646,7 @@ When a discovery doesn't belong in the current change, spin it off into its own
 scoped change instead of scope-creep:
 
 ```bash
-specsync spinoff -from my-change -task 3 -kind bug       # from task 3
+specsync spinoff -from my-change -task 3                 # from task 3
 specsync spinoff -from my-change -text "fix X" -dry-run  # free text
 ```
 
