@@ -42,6 +42,7 @@ func (*spinoffCmd) Spec() Spec {
 		Examples: []string{
 			"specsync spinoff -from my-change -task 3",
 			"specsync spinoff -from my-change -text 'Found edge case in X'",
+			"specsync spinoff -from my-change -text 'Crash on empty input' -kind bug",
 		},
 	}
 }
@@ -51,7 +52,7 @@ func (cm *spinoffCmd) Flags(fs *flag.FlagSet) {
 	cm.from = fs.String("from", "", "parent change slug (required)")
 	cm.task = fs.String("task", "", "task index to spin off (1-based); omit for free text mode")
 	cm.repo = fs.String("repo", "", "target repo as owner/name (default: same as parent)")
-	cm.kind = fs.String("kind", "", "ignored; kept so existing scripts still parse")
+	cm.kind = fs.String("kind", "", "bug, task or followup: the child's issue gets the Bug or Task issue type when it is created and the repo offers it (kind:<kind> label instead only with sync -labels)")
 	cm.change = fs.String("change", "", "child change slug (default: derived from text)")
 	cm.text = fs.String("text", "", "discovery text (required when -task is not set)")
 	cm.dryRun = fs.Bool("dry-run", false, "show what would be written without modifying files")
@@ -64,7 +65,7 @@ func (cm *spinoffCmd) Run(_ context.Context, args []string) error {
 
 func (cm *spinoffCmd) run(args []string) {
 	fs := flagSetFor(cm)
-	openspec, storeFlag, from, task, repo, change, text, dryRun := cm.openspec, cm.storeFlag, cm.from, cm.task, cm.repo, cm.change, cm.text, cm.dryRun
+	openspec, storeFlag, from, task, repo, kind, change, text, dryRun := cm.openspec, cm.storeFlag, cm.from, cm.task, cm.repo, cm.kind, cm.change, cm.text, cm.dryRun
 	if err := fs.Parse(args); err != nil {
 		fail(err)
 	}
@@ -103,6 +104,7 @@ func (cm *spinoffCmd) run(args []string) {
 		Text:        *text,
 		Slug:        *change,
 		Repo:        *repo,
+		Kind:        *kind,
 		DryRun:      *dryRun,
 	})
 	if err != nil {
@@ -119,6 +121,9 @@ func (cm *spinoffCmd) run(args []string) {
 			fmt.Println("  │ " + line)
 		}
 		fmt.Println("  └───────────────────────────")
+		if res.Kind != "" {
+			fmt.Printf("\n  would record kind: %s in specsync.yml\n", res.Kind)
+		}
 		if res.ParentTaskN > 0 {
 			fmt.Printf("\n  would mark parent task %d as: - [>] moved: %s\n", res.ParentTaskN, res.ChildSlug)
 		}
@@ -131,6 +136,9 @@ func (cm *spinoffCmd) run(args []string) {
 	fmt.Printf("specsync spinoff: %s -> %s\n", *from, res.ChildSlug)
 	fmt.Println("  + proposal.md")
 	fmt.Println("  + tasks.md")
+	if res.Kind != "" {
+		fmt.Printf("  + specsync.yml (kind: %s)\n", res.Kind)
+	}
 	if res.ParentTaskN > 0 {
 		fmt.Printf("  parent task %d marked as moved\n", res.ParentTaskN)
 	}

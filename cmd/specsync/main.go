@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/androidand/specsync"
 )
@@ -555,18 +556,34 @@ func makeProvider(repo string, dryRun bool, provider string, mcpConfigPath strin
 		}
 		return specsync.NewMCPProvider(cfg)
 	case "", "github":
-		if dryRun {
-			return specsync.NewGitHubProviderFuncWithRepo(repo, dryRunner)
+		var p *specsync.GitHubProvider
+		switch {
+		case dryRun:
+			p = specsync.NewGitHubProviderFuncWithRepo(repo, dryRunner)
+		case repo != "":
+			p = specsync.NewGitHubProviderWithRepo(repo)
+		default:
+			p = specsync.NewGitHubProvider()
 		}
-		if repo != "" {
-			return specsync.NewGitHubProviderWithRepo(repo)
-		}
-		return specsync.NewGitHubProvider()
+		p.Kinds = kindConfig()
+		return p
 	default:
 		fail(fmt.Errorf("unknown provider %q: use github, beads, or mcp", provider))
 		return nil // unreachable: fail exits
 	}
 }
+
+// kindConfig is the repository's issue_types: and kind_labels: config, read
+// once per run. A problem in the file leaves the defaults; doctor config
+// reports it.
+var kindConfig = sync.OnceValue(func() specsync.KindConfig {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return specsync.KindConfig{}
+	}
+	ways, _ := specsync.LoadWays(specsync.RepoConfigRoot(context.Background(), cwd))
+	return ways.Kinds
+})
 
 // makeSpecSource returns a SpecSource for the given name.
 // Supported values: "openspec" (default), "beads" (placeholder).
@@ -707,6 +724,16 @@ func dryRunner(ctx context.Context, args ...string) (string, error) {
 		out, err := exec.CommandContext(ctx, "gh", args...).Output()
 		if err != nil {
 			return "", nil
+		}
+		return strings.TrimSpace(string(out)), nil
+	}
+
+	// The issue-type lookup is read-only too, so a dry run previews the type
+	// a real run would set. A failure means no types, same as a real run.
+	if len(args) >= 2 && args[0] == "api" && args[1] == "graphql" && strings.Contains(strings.Join(args, " "), "issueTypes") {
+		out, err := exec.CommandContext(ctx, "gh", args...).Output()
+		if err != nil {
+			return "", err
 		}
 		return strings.TrimSpace(string(out)), nil
 	}

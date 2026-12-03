@@ -519,6 +519,7 @@ func WorkItemFor(c Change, closeCompleted bool) WorkItem {
 		Priority:     priority,
 		Closed:       c.Archived || (closeCompleted && c.Stage == StageComplete),
 		ManageClosed: c.Archived || closeCompleted,
+		Kind:         c.Kind,
 	}
 }
 

@@ -283,6 +283,43 @@ func WriteChangeTargets(changeDir string, targets []string) error {
 	return os.WriteFile(path, []byte(b.String()), 0o644)
 }
 
+// ChangeKind returns the kind a change's committed specsync.yml declares
+// (`kind: bug`, written by spinoff -kind), or "" for none or an unknown kind.
+func ChangeKind(changeDir string) string {
+	data, err := os.ReadFile(filepath.Join(changeDir, ChangeConfigPath))
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if v, ok := strings.CutPrefix(line, "kind:"); ok {
+			kind, err := ParseKind(strings.Trim(strings.TrimSpace(v), `"'`))
+			if err != nil {
+				return ""
+			}
+			return kind
+		}
+	}
+	return ""
+}
+
+// WriteChangeKind records a change's kind, preserving the file's other keys.
+func WriteChangeKind(changeDir, kind string) error {
+	if kind == "" {
+		return nil
+	}
+	path := filepath.Join(changeDir, ChangeConfigPath)
+	var b strings.Builder
+	if data, err := os.ReadFile(path); err == nil {
+		for _, line := range strings.Split(strings.TrimRight(string(data), "\n"), "\n") {
+			if line != "" && !strings.HasPrefix(line, "kind:") {
+				b.WriteString(line + "\n")
+			}
+		}
+	}
+	b.WriteString("kind: " + kind + "\n")
+	return os.WriteFile(path, []byte(b.String()), 0o644)
+}
+
 // RepoFromProviderKey extracts "owner/name" from a "github:owner/name" key.
 // Keys for other providers, and bare keys, yield "".
 func RepoFromProviderKey(key string) string {

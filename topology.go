@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -141,6 +142,9 @@ type TopologyOptions struct {
 	// row with NoChange set. Outside a git worktree everything is returned.
 	Dir        string
 	gitCurrent func(ctx context.Context, dir string) (toplevel, branch string, err error)
+
+	// Kinds maps the epic kind to its issue type and label (zero = defaults).
+	Kinds KindConfig
 
 	// LocalOnly (-state=off) skips every gh call and the provider: local git
 	// facts only, instant and offline.
@@ -553,7 +557,7 @@ func BuildTopology(ctx context.Context, opts TopologyOptions) (*Topology, error)
 			isEpic, cached := epicLabel[cacheKey]
 			if !cached {
 				var err error
-				isEpic, err = issueIsEpic(ctx, opts.run, repoFromKey(ref.Provider), ref.ID)
+				isEpic, err = issueIsEpic(ctx, opts.run, repoFromKey(ref.Provider), ref.ID, opts.Kinds)
 				if err != nil {
 					ghDown = true
 					addStatus("gh unavailable: issue state omitted")
@@ -610,10 +614,10 @@ func fetchIssueState(ctx context.Context, run func(context.Context, ...string) (
 }
 
 // issueIsEpic reports whether an issue is a specsync epic, via gh: its body
-// carries the "specsync:change=epic:" identity marker, or (for epics created
-// while labels were always added) it has the type:epic label. Labels are
-// opt-in, so the marker is the signal every epic has.
-func issueIsEpic(ctx context.Context, run func(context.Context, ...string) (string, error), repo, id string) (bool, error) {
+// starts with the "specsync:change=epic:" identity marker, it has the epic
+// kind label (type:epic, from before types or under the label opt-in), or its
+// issue type is the one epic maps to.
+func issueIsEpic(ctx context.Context, run func(context.Context, ...string) (string, error), repo, id string, kinds KindConfig) (bool, error) {
 	out, err := run(ctx, "issue", "view", id, "-R", repo, "--json", "labels,body")
 	if err != nil {
 		return false, err
@@ -627,15 +631,31 @@ func issueIsEpic(ctx context.Context, run func(context.Context, ...string) (stri
 	if err := json.Unmarshal([]byte(out), &v); err != nil {
 		return false, fmt.Errorf("parse gh issue view: %w", err)
 	}
-	if hasEpicMarker(v.Body) {
+	labels := make([]string, 0, len(v.Labels))
+	for _, l := range v.Labels {
+		labels = append(labels, l.Name)
+	}
+	if kinds.IsKind(KindEpic, "", labels, v.Body) || slices.Contains(labels, "type:epic") {
 		return true, nil
 	}
-	for _, l := range v.Labels {
-		if l.Name == "type:epic" {
-			return true, nil
-		}
+	if kinds.TypeFor(KindEpic) == "" {
+		return false, nil
 	}
-	return false, nil
+	// The type is read on its own: an older gh, or a GitHub Enterprise without
+	// issue types, rejects the field, and that only means "no type".
+	out, err = run(ctx, "issue", "view", id, "-R", repo, "--json", "issueType")
+	if err != nil {
+		return false, nil
+	}
+	var t struct {
+		IssueType *struct {
+			Name string `json:"name"`
+		} `json:"issueType"`
+	}
+	if json.Unmarshal([]byte(out), &t) != nil || t.IssueType == nil {
+		return false, nil
+	}
+	return kinds.IsKind(KindEpic, t.IssueType.Name, nil, ""), nil
 }
 
 // epicMarkerPrefix is how every epic body starts: renderBody prepends the

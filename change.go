@@ -153,6 +153,7 @@ type Change struct {
 	DesignNotes   string      // design.md contents, may be ""
 	Deltas        []SpecDelta // specs/**/spec.md behaviour contracts, may be empty
 	Targets       []string    // provider keys from the committed specsync.yml
+	Kind          string      // kind from the committed specsync.yml (spinoff -kind); "" = none
 	Archived      bool
 	Significant   bool         // true when the change has a significant marker, design.md, or >5 tasks
 	Progress      TaskProgress // what the task checklist says
@@ -255,6 +256,7 @@ func LoadChange(dir string, archived bool, openspecDir string) (*Change, error) 
 	}
 	c.Deltas = deltas
 	c.Targets = ChangeTargets(dir)
+	c.Kind = ChangeKind(dir)
 	// Load baseline task count from metadata.json (set on pull).
 	if meta, err := LoadChangeMetadata(dir); err == nil && meta != nil && meta.BaselineTaskCount != nil {
 		c.BaselineTasks = meta.BaselineTaskCount
