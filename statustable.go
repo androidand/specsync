@@ -211,17 +211,22 @@ func rowIssues(r ChangeTopology) []rowIssue {
 				closed = append(closed, rowIssue{repo: repo, id: id})
 			}
 		}
-		// Closes and ClosesRefs are not index-aligned: the request names a
-		// repository only for some. A number a reference already placed is not
-		// placed again in this repository.
-		named := map[string]bool{}
+		// Closes and ClosesRefs are not index-aligned: Closes holds every
+		// closed issue's number, ClosesRefs only those the provider named a
+		// repository for. Each reference accounts for one occurrence of its
+		// number in Closes, so the same number in two repositories (other#5
+		// named, this repository's #5 not) keeps both, and a named issue is not
+		// placed a second time in this repository.
+		named := map[string]int{}
 		for _, c := range closed {
-			named[c.id] = true
+			named[c.id]++
 		}
 		for _, id := range pr.Closes {
-			if !named[id] {
-				closed = append(closed, rowIssue{repo: r.Repo, id: id})
+			if named[id] > 0 {
+				named[id]--
+				continue
 			}
+			closed = append(closed, rowIssue{repo: r.Repo, id: id})
 		}
 		sort.SliceStable(closed, func(i, j int) bool {
 			if closed[i].repo != closed[j].repo {
@@ -342,6 +347,9 @@ func tableState(r ChangeTopology) string {
 	if pr == nil {
 		state := "Local"
 		if r.Branch == "" && r.Local == nil {
+			if r.RequestsUnknown {
+				return "Unknown" // a request may exist for the issue, but was not looked up
+			}
 			return "No branch" // a change nobody has started: nothing local to describe
 		}
 		if l := r.Local; l != nil {

@@ -180,12 +180,16 @@ const SessionsSkippedOffline = "session provider skipped with -state=off (offlin
 // maxShownText bounds any provider or repository text printed to a terminal.
 const maxShownText = 120
 
-// dropFormatRune reports format characters (Unicode Cf) that must not reach a
-// terminal: bidirectional overrides and isolates reorder a line, so a row can be
-// made to read as something else. The zero width joiners that emoji and some
-// scripts need are kept.
+// dropFormatRune reports the bidirectional controls that must not reach a
+// terminal: embeddings, overrides, isolates and marks reorder a line, so a row
+// can be made to read as something else. Other format characters, such as the
+// joiners emoji and some scripts need, are kept.
 func dropFormatRune(r rune) bool {
-	return unicode.Is(unicode.Cf, r) && r != 0x200D && r != 0x200C
+	switch {
+	case r >= 0x202A && r <= 0x202E, r >= 0x2066 && r <= 0x2069, r == 0x200E, r == 0x200F, r == 0x061C:
+		return true
+	}
+	return false
 }
 
 // SanitizeText makes text from a provider or a repository file safe to print:

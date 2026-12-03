@@ -88,7 +88,18 @@ func AttachReviewers(ctx context.Context, rows []ChangeTopology, opts ReviewerOp
 			sort.Ints(numbers)
 			results[i].by, results[i].err = src.Reviewers(ctx, numbers)
 			if results[i].err == nil && opts.Cache != nil {
-				opts.Cache.Put(repo, results[i].by)
+				// The fresh entries join the still valid cached ones, so a
+				// table showing other requests of the repo keeps its hits.
+				merged := map[int]RequestReviewers{}
+				if cached, ok := opts.Cache.Get(repo); ok {
+					for n, rr := range cached {
+						merged[n] = rr
+					}
+				}
+				for n, rr := range results[i].by {
+					merged[n] = rr
+				}
+				opts.Cache.Put(repo, merged)
 			}
 		}()
 	}

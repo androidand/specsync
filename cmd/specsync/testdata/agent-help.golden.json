@@ -1428,6 +1428,13 @@
           "description": "only work in this repository: owner/name or name"
         },
         {
+          "name": "reviewers",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "description": "with -json, also fetch each open pull request's requested reviewers and verdicts (the table always shows them)"
+        },
+        {
           "name": "root",
           "type": "string",
           "required": false,
@@ -2776,6 +2783,13 @@
           "required": false,
           "default": "openspec",
           "description": "path to the openspec/ directory"
+        },
+        {
+          "name": "reviewers",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "description": "with -json, also fetch each open pull request's requested reviewers and verdicts (the table always shows them)"
         },
         {
           "name": "sessions-cmd",

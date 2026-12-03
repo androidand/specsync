@@ -24,6 +24,7 @@ type statusCmd struct {
 	state            *string
 	everything       *bool
 	table, urls      *bool
+	reviewers        *bool
 	budget           *string
 	exclude          stringSlice
 	sessions         sessionFlags
@@ -58,6 +59,7 @@ func (cm *statusCmd) Flags(fs *flag.FlagSet) {
 	cm.asJSON = fs.Bool("json", false, "output as JSON")
 	cm.table = fs.Bool("table", false, "print the work, its related issues and their pull requests as one table with checks and review state")
 	cm.urls = fs.Bool("urls", false, "with -table, list the issue and pull request URLs under the table (the table links them itself on a terminal)")
+	cm.reviewers = fs.Bool("reviewers", false, "with -json, also fetch each open pull request's requested reviewers and verdicts (the table always shows them)")
 	cm.everything = fs.Bool("everything", false, "list every change instead of the current work")
 	cm.budget = fs.String("budget", "", "advisory size budget for the size flags, e.g. files=15,lines=400,commits=30 (default: the change's budget line, then $SPECSYNC_BUDGET, then built-in limits)")
 	fs.Var(&cm.exclude, "exclude", "glob of paths left out of the size counts (repeatable), e.g. go.sum")
@@ -82,6 +84,9 @@ func (cm *statusCmd) run(args []string) {
 	}
 	if *cm.table && *asJSON {
 		fail(fmt.Errorf("-table and -json can't be combined"))
+	}
+	if *cm.reviewers && !*asJSON {
+		fail(fmt.Errorf("-reviewers needs -json"))
 	}
 	if !validState(*state) {
 		fail(fmt.Errorf("-state must be on, fresh or off, got %q", *state))
@@ -131,7 +136,7 @@ func (cm *statusCmd) run(args []string) {
 		if related != nil {
 			shown = specsync.RelatedRows(topo.Changes[0], related)
 		}
-		topo.Status = append(topo.Status, attachReviewers(ctx, shown, *cm.table || *asJSON, *state)...)
+		topo.Status = append(topo.Status, attachReviewers(ctx, shown, reviewersWanted(*cm.table, *asJSON, *cm.reviewers), *state)...)
 	}
 
 	switch {
@@ -576,8 +581,15 @@ func reviewerCache() specsync.ReviewerCache {
 	return nil
 }
 
-// attachReviewers fills in reviewers for rows when the output needs them (the
-// table and JSON), under the same -state rule as the request listing: on reuses
+// reviewersWanted reports whether an output needs reviewers: the table always
+// shows them; JSON carries them only when -reviewers asks, since they cost a
+// GraphQL call per repository on every run.
+func reviewersWanted(table, asJSON, reviewers bool) bool {
+	return table || (asJSON && reviewers)
+}
+
+// attachReviewers fills in reviewers for rows when the output needs them (see
+// reviewersWanted), under the same -state rule as the request listing: on reuses
 // recent data, fresh refetches, off asks nobody. Both status and overview call
 // it, so they cannot disagree.
 func attachReviewers(ctx context.Context, rows []specsync.ChangeTopology, wanted bool, state string) []string {

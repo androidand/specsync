@@ -62,7 +62,7 @@ holds immediately regardless of indexing.
 **See where your work stands** (use this instead of hand-running `git status`, `git rev-list` and `gh pr view`):
 ```bash
 specsync status                # current worktree: PR, checks, review, unpushed/uncommitted, base moved
-specsync status -json          # same facts for agents; read `attention` and `sync`
+specsync status -json          # same facts for agents; read `attention` and `sync` (add -reviewers for reviewers)
 specsync status -everything    # every change; -state=off for local git facts only
 specsync status -table         # the work, its related issues and their PRs as one table: checks, requested reviewers, review state, size
 specsync status -table -urls   # plus a plain URL list for pasting; on a terminal the numbers are clickable links anyway

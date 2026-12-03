@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -129,8 +130,10 @@ func DefaultReviewerCache() *FileReviewerCache {
 	return &FileReviewerCache{*c}
 }
 
+// file is the cache file of repo. GitHub repository names are
+// case-insensitive, so every spelling of one shares a file.
 func (c *FileReviewerCache) file(repo string) string {
-	sum := sha256.Sum256([]byte(repo))
+	sum := sha256.Sum256([]byte(strings.ToLower(repo)))
 	return filepath.Join(c.Dir, "reviewers-"+hex.EncodeToString(sum[:8])+".json")
 }
 

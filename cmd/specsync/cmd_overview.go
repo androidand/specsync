@@ -15,7 +15,7 @@ import (
 type overviewCmd struct {
 	root, epic, repo, stage, state      *string
 	mine, attention, unattached, asJSON *bool
-	table, urls                         *bool
+	table, urls, reviewers              *bool
 	budget                              *string
 	exclude                             stringSlice
 	sessions                            sessionFlags
@@ -57,12 +57,13 @@ func (cm *overviewCmd) Flags(fs *flag.FlagSet) {
 	cm.asJSON = fs.Bool("json", false, "output as JSON")
 	cm.table = fs.Bool("table", false, "print all work as one table with checks and review state")
 	cm.urls = fs.Bool("urls", false, "with -table, list the issue and pull request URLs under the table")
+	cm.reviewers = fs.Bool("reviewers", false, "with -json, also fetch each open pull request's requested reviewers and verdicts (the table always shows them)")
 	cm.budget = fs.String("budget", "", "advisory size budget for the size flags, e.g. files=15,lines=400,commits=30 (default: each change's budget line, then $SPECSYNC_BUDGET, then built-in limits)")
 	fs.Var(&cm.exclude, "exclude", "glob of paths left out of the size counts (repeatable)")
 	cm.sessions = addSessionFlags(fs)
 }
 
-func (cm *overviewCmd) Run(_ context.Context, args []string) error {
+func (cm *overviewCmd) Run(ctx context.Context, args []string) error {
 	fs := flagSetFor(cm)
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -73,6 +74,9 @@ func (cm *overviewCmd) Run(_ context.Context, args []string) error {
 	}
 	if *cm.table && *cm.asJSON {
 		return fmt.Errorf("-table and -json can't be combined")
+	}
+	if *cm.reviewers && !*cm.asJSON {
+		return fmt.Errorf("-reviewers needs -json")
 	}
 	if !validState(*cm.state) {
 		return fmt.Errorf("-state must be on, fresh or off, got %q", *cm.state)
@@ -86,7 +90,7 @@ func (cm *overviewCmd) Run(_ context.Context, args []string) error {
 			roots = append(roots, r)
 		}
 	}
-	ov, err := specsync.BuildOverview(context.Background(), specsync.OverviewOptions{
+	ov, err := specsync.BuildOverview(ctx, specsync.OverviewOptions{
 		Workspace: specsync.WorkspaceOptions{Roots: roots},
 		Topology: specsync.TopologyOptions{
 			LocalOnly:       *cm.state == "off",
@@ -106,9 +110,7 @@ func (cm *overviewCmd) Run(_ context.Context, args []string) error {
 		return err
 	}
 	rows := overviewRows(ov)
-	if *cm.table || *cm.asJSON {
-		ov.Status = append(ov.Status, attachReviewers(context.Background(), rows, true, *cm.state)...)
-	}
+	ov.Status = append(ov.Status, attachReviewers(ctx, rows, reviewersWanted(*cm.table, *cm.asJSON, *cm.reviewers), *cm.state)...)
 	if *cm.asJSON {
 		emitJSON(ov)
 		return nil

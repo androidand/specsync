@@ -86,8 +86,8 @@ type RequestReviewers struct {
 
 // ReviewerSource is an optional provider capability: who reviews the given
 // requests of the repo, by request number. It is a separate call because the
-// data is large, and only the table and JSON output need it. A number the
-// provider does not know is absent from the result.
+// data is large, and only the table, and JSON with -reviewers, need it. A
+// number the provider does not know, or that erred, is absent from the result.
 type ReviewerSource interface {
 	Reviewers(ctx context.Context, numbers []int) (map[int]RequestReviewers, error)
 }

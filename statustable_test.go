@@ -345,6 +345,72 @@ func TestParseReviewers(t *testing.T) {
 	}
 }
 
+// gh returns data beside errors. An error under one request's alias (a team's
+// name without read:org, a number that is no request) leaves that request out,
+// as unknown; the others are still read.
+func TestParseReviewersScopesErrorsToTheirRequest(t *testing.T) {
+	const raw = `{"data":{"repository":{
+	  "pr1":{"number":1,"reviewRequests":{"totalCount":1,"nodes":[{"requestedReviewer":{"__typename":"Team","name":null,"slug":null}}]},"latestOpinionatedReviews":{"totalCount":0,"nodes":[]}},
+	  "pr2":{"number":2,"reviewRequests":{"totalCount":1,"nodes":[{"requestedReviewer":{"__typename":"User","login":"bob"}}]},"latestOpinionatedReviews":{"totalCount":0,"nodes":[]}},
+	  "pr3":null}},
+	 "errors":[
+	  {"type":"INSUFFICIENT_SCOPES","path":["repository","pr1","reviewRequests","nodes",0,"requestedReviewer","name"],"message":"Your token has not been granted the required scopes: read:org"},
+	  {"type":"NOT_FOUND","path":["repository","pr3"],"message":"Could not resolve to a PullRequest with the number of 3."}]}`
+	got, err := parseReviewers(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := got[1]; ok {
+		t.Errorf("a request whose team field erred was returned as known: %+v", got[1])
+	}
+	if _, ok := got[3]; ok {
+		t.Error("an unresolved request is in the result")
+	}
+	if r, ok := got[2]; !ok || len(r.Requested) != 1 || r.Requested[0] != "bob" {
+		t.Errorf("request 2 = %+v, %v; one request's error must not cost the others", r, ok)
+	}
+}
+
+// An error outside every request, with no repository, fails the response.
+func TestParseReviewersFailsOnARepositoryError(t *testing.T) {
+	const raw = `{"data":{"repository":null},"errors":[{"type":"NOT_FOUND","path":["repository"],"message":"Could not resolve to a Repository with the name 'acme/gone'."}]}`
+	if _, err := parseReviewers(raw); err == nil || !strings.Contains(err.Error(), "Could not resolve to a Repository") {
+		t.Errorf("err = %v, want the repository error", err)
+	}
+}
+
+// gh exits non-zero on any GraphQL error; Reviewers still reads the data it
+// printed, and fails only when gh printed none.
+func TestGitHubReviewersReadsDataBesideErrors(t *testing.T) {
+	const partial = `{"data":{"repository":{
+	  "pr1":{"number":1,"reviewRequests":{"totalCount":0,"nodes":[]},"latestOpinionatedReviews":{"totalCount":0,"nodes":[]}},
+	  "pr2":null}},"errors":[{"path":["repository","pr2"],"message":"Could not resolve to a PullRequest with the number of 2."}]}`
+	run := func(_ context.Context, args ...string) (string, error) {
+		return "", &GHError{Args: args, Err: errors.New("exit status 1"), Stdout: partial, Output: partial + "\ngh: Could not resolve"}
+	}
+	got, err := NewGitHubProviderFuncWithRepo("acme/portal", run).Reviewers(context.Background(), []int{1, 2})
+	if err != nil {
+		t.Fatalf("a partial answer failed the call: %v", err)
+	}
+	if _, ok := got[1]; !ok {
+		t.Errorf("request 1 is missing: %+v", got)
+	}
+	if _, ok := got[2]; ok {
+		t.Errorf("the unresolved request was returned: %+v", got)
+	}
+
+	for name, runErr := range map[string]error{
+		"no output":  &GHError{Err: errors.New("exit status 1"), Output: "gh: HTTP 502"},
+		"not gh":     errors.New("context canceled"),
+		"bad output": &GHError{Err: errors.New("exit status 1"), Stdout: "<html>"},
+	} {
+		run := func(context.Context, ...string) (string, error) { return "", runErr }
+		if _, err := NewGitHubProviderFuncWithRepo("acme/portal", run).Reviewers(context.Background(), []int{1}); err != runErr {
+			t.Errorf("%s: err = %v, want the run error %v", name, err, runErr)
+		}
+	}
+}
+
 // A list the provider cut short at its page size is said to be incomplete.
 func TestParseReviewersFlagsCutShortLists(t *testing.T) {
 	const raw = `{"data":{"repository":{"pr1":{"number":1,
@@ -463,6 +529,23 @@ func TestAttachReviewersFollowsTheRowsShown(t *testing.T) {
 	}
 	if merged.ReviewersKnown {
 		t.Error("a merged request was filled")
+	}
+}
+
+// A fetch for some requests joins what the cache holds for the repository's
+// others, so a later table showing those still hits the cache.
+func TestAttachReviewersMergesIntoTheCache(t *testing.T) {
+	cache := &memReviewerCache{m: map[string]map[int]RequestReviewers{
+		"acme/portal": {7: {Requested: []string{"old"}}},
+	}}
+	pr := &ChangeRequest{Number: 1, State: "open"}
+	source := func(string) ReviewerSource {
+		return fakeReviewers{by: map[int]RequestReviewers{1: {Requested: []string{"bob"}}}}
+	}
+	AttachReviewers(context.Background(), []ChangeTopology{{Repo: "acme/portal", PR: pr}}, ReviewerOptions{Source: source, Cache: cache})
+	got := cache.m["acme/portal"]
+	if len(got) != 2 || got[7].Requested[0] != "old" || got[1].Requested[0] != "bob" {
+		t.Errorf("cache = %+v, want request 7 kept and request 1 added", got)
 	}
 }
 
@@ -649,6 +732,16 @@ func TestPRCellIsUnknownWhenTheLookupDidNotHappen(t *testing.T) {
 	row.RequestsUnknown = true
 	if got := StatusTableRows([]ChangeTopology{row}, "")[0][2]; got != "Unknown" {
 		t.Errorf("PR cell = %q, want Unknown", got)
+	}
+}
+
+// The same number in two repositories, one named and one not, is two issues:
+// the named reference accounts for one occurrence of the number, not all.
+func TestClosesSameNumberInTwoRepositoriesKeepsBoth(t *testing.T) {
+	row := tableRow("1", "x", &ChangeRequest{Number: 3, State: "open", URL: "https://github.com/acme/portal/pull/3",
+		Closes: []string{"5", "5"}, ClosesRefs: []string{"acme/other#5"}})
+	if got := StatusTableRows([]ChangeTopology{row}, "")[0][0]; got != "#1 + other#5 + #5" {
+		t.Errorf("issue cell = %q, want %q", got, "#1 + other#5 + #5")
 	}
 }
 
@@ -867,16 +960,29 @@ func TestStatusTableNotes(t *testing.T) {
 // Bidirectional controls reorder a line: a row could be made to read as
 // something else. They are dropped; joiners that emoji need are kept.
 func TestCellsDropBidiAndFormatCharacters(t *testing.T) {
-	title := "safe\u202e\u2066reversed\u2069\u200f text\u00adend \U0001F468\u200d\U0001F469"
+	title := "safe\u202a\u202e\u2066reversed\u2069\u200e\u200f\u061c text\u00adend \U0001F468\u200d\U0001F469 a\u200bb\u2060c"
 	row := tableRow("1", title, &ChangeRequest{Number: 2, State: "open"})
 	cell := StatusTableRows([]ChangeTopology{row}, "")[0][1]
-	for _, bad := range []string{"\u202e", "\u2066", "\u2069", "\u200f", "\u00ad"} {
+	for _, bad := range []string{"\u202a", "\u202e", "\u2066", "\u2069", "\u200e", "\u200f", "\u061c"} {
 		if strings.Contains(cell, bad) {
 			t.Errorf("cell kept %U: %q", []rune(bad)[0], cell)
 		}
 	}
-	if !strings.Contains(cell, "\U0001F468\u200d\U0001F469") {
-		t.Errorf("the emoji joiner was dropped: %q", cell)
+	// Only bidi controls go: other format characters are text a title may
+	// carry on purpose, a soft hyphen or a word joiner among them.
+	for _, kept := range []string{"\U0001F468\u200d\U0001F469", "\u00ad", "a\u200bb\u2060c"} {
+		if !strings.Contains(cell, kept) {
+			t.Errorf("a format character that is not a bidi control was dropped (%+q): %q", kept, cell)
+		}
+	}
+}
+
+// A change with no branch whose request lookup was skipped or failed may well
+// have a request: its state is unknown, not "No branch".
+func TestNoBranchWithUnknownRequestsIsUnknown(t *testing.T) {
+	r := ChangeTopology{Slug: "x", Title: "Not started", RequestsUnknown: true}
+	if got := tableState(r); got != "Unknown" {
+		t.Errorf("state = %q, want Unknown", got)
 	}
 }
 

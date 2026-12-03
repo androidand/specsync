@@ -132,6 +132,52 @@ func TestBuildTopology_ChangeWithNoWorktreeStillReportedExitZero(t *testing.T) {
 	}
 }
 
+// An issue row with no branch is unknown only when the lookup was skipped or
+// failed, not when the provider cannot list requests or there is no remote.
+func TestBuildTopology_IssueRowRequestsUnknownOnlyWhenSkippedOrFailed(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		remote    string
+		localOnly bool
+		list      func(context.Context, string) (*ChangeRequestSet, error)
+		want      bool
+	}{
+		{"no capability", "acme/portal", false, func(context.Context, string) (*ChangeRequestSet, error) { return nil, nil }, false},
+		{"no remote", "", false, func(context.Context, string) (*ChangeRequestSet, error) { return &ChangeRequestSet{}, nil }, false},
+		{"failed", "acme/portal", false, func(context.Context, string) (*ChangeRequestSet, error) { return nil, errors.New("down") }, true},
+		{"-state=off", "acme/portal", true, nil, true},
+	} {
+		root := t.TempDir()
+		mustWrite(t, filepath.Join(root, "changes", "c1", "proposal.md"), "# C1\n")
+		mustWrite(t, filepath.Join(root, "changes", "c1", ".specsync", "refs.json"),
+			`{"github:acme/portal":{"provider":"github:acme/portal","id":"1","url":"https://github.com/acme/portal/issues/1"}}`)
+		porcelain := "worktree " + filepath.Dir(root) + "\nHEAD abc\nbranch refs/heads/main\n"
+		remotes := map[string]string{}
+		if c.remote != "" {
+			remotes[root], remotes[filepath.Dir(root)] = c.remote, c.remote
+		}
+		opts := TopologyOptions{
+			OpenSpecDir:      root,
+			LocalOnly:        c.localOnly,
+			readCoordination: func(context.Context) (*Coordination, error) { return nil, nil },
+			gitWorktreeList:  fakeGitWorktreeList(map[string]string{root: porcelain}, nil),
+			gitRemoteOrigin:  fakeGitRemoteOrigin(remotes),
+			run:              func(context.Context, ...string) (string, error) { return "open", nil },
+			changeRequests:   c.list,
+		}
+		topo, err := BuildTopology(context.Background(), opts)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if len(topo.Changes) != 1 || topo.Changes[0].Branch != "" {
+			t.Fatalf("%s: rows = %+v", c.name, topo.Changes)
+		}
+		if got := topo.Changes[0].RequestsUnknown; got != c.want {
+			t.Errorf("%s: RequestsUnknown = %v, want %v (repo %q, status %v)", c.name, got, c.want, topo.Changes[0].Repo, topo.Status)
+		}
+	}
+}
+
 func TestBuildTopology_GHUnauthenticatedOmitsStateNotesReason(t *testing.T) {
 	root := t.TempDir()
 	mustWrite(t, filepath.Join(root, "changes", "c1", "proposal.md"), "# C1\n")
@@ -555,6 +601,9 @@ func TestBuildTopology_ProviderWithoutCapabilityIsSilent(t *testing.T) {
 	if topo.Changes[0].PR != nil || topo.Changes[0].Local == nil {
 		t.Fatalf("rows carry local facts only: %+v", topo.Changes[0])
 	}
+	if topo.Changes[0].RequestsUnknown {
+		t.Error("a provider that cannot list requests made the row's requests unknown")
+	}
 	for _, s := range topo.Status {
 		if strings.Contains(s, "request") {
 			t.Fatalf("unexpected status %q", s)
@@ -575,6 +624,9 @@ func TestBuildTopology_RequestListingFailureNarrowsRows(t *testing.T) {
 	row := topo.Changes[0]
 	if row.PR != nil || row.Local == nil || row.Worktree == "" {
 		t.Fatalf("row should keep local facts: %+v", row)
+	}
+	if !row.RequestsUnknown {
+		t.Error("a failed listing left the row's requests known")
 	}
 	found := false
 	for _, s := range topo.Status {
@@ -620,6 +672,9 @@ func TestBuildTopology_LocalOnlyStartsNoGHAndNoListing(t *testing.T) {
 	row := topo.Changes[0]
 	if row.Local == nil || row.PR != nil || len(row.Attention) == 0 {
 		t.Fatalf("local facts and flags must remain: %+v", row)
+	}
+	if !row.RequestsUnknown {
+		t.Error("-state=off left the row's requests known")
 	}
 	if row.Issue == nil || row.Issue.State != "" {
 		t.Fatalf("the issue is kept but its live state is not fetched: %+v", row.Issue)

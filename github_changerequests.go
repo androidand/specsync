@@ -3,6 +3,7 @@ package specsync
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -279,12 +280,22 @@ func (p *GitHubProvider) Reviewers(ctx context.Context, numbers []int) (map[int]
 	res := map[int]RequestReviewers{}
 	for start := 0; start < len(numbers); start += reviewersBatch {
 		batch := numbers[start:min(start+reviewersBatch, len(numbers))]
-		out, err := p.run(ctx, "api", "graphql", "-f", "query="+reviewersQuery(batch), "-f", "owner="+owner, "-f", "name="+name)
-		if err != nil {
-			return nil, err
+		out, runErr := p.run(ctx, "api", "graphql", "-f", "query="+reviewersQuery(batch), "-f", "owner="+owner, "-f", "name="+name)
+		if runErr != nil {
+			// gh exits non-zero when any field errs, for example a team's name
+			// without read:org or a number that is no request. The data beside
+			// the errors still answers for the other requests.
+			var ge *GHError
+			if !errors.As(runErr, &ge) || strings.TrimSpace(ge.Stdout) == "" {
+				return nil, runErr
+			}
+			out = ge.Stdout
 		}
 		got, err := parseReviewers(out)
 		if err != nil {
+			if runErr != nil {
+				return nil, runErr
+			}
 			return nil, err
 		}
 		for n, rr := range got {
@@ -318,19 +329,44 @@ type ghReviewerNode struct {
 }
 
 // parseReviewers reads a reviewersQuery response: a repository whose fields are
-// the aliased requests. A request that was not found is null and left out.
+// the aliased requests. A request that was not found is null and left out. An
+// error is scoped by its path: one under a request's alias leaves only that
+// request out, as unknown, since a field that erred (a team's name, say) is
+// null and the request's lists would be wrong. An error outside every request,
+// with no repository returned, fails the whole response.
 func parseReviewers(out string) (map[int]RequestReviewers, error) {
 	var resp struct {
 		Data struct {
 			Repository map[string]*ghReviewerNode `json:"repository"`
 		} `json:"data"`
+		Errors []struct {
+			Message string `json:"message"`
+			Path    []any  `json:"path"`
+		} `json:"errors"`
 	}
 	if err := json.Unmarshal([]byte(out), &resp); err != nil {
 		return nil, fmt.Errorf("parse graphql: %w", err)
 	}
+	erred := map[string]bool{}
+	var global []string
+	for _, e := range resp.Errors {
+		if len(e.Path) >= 2 && e.Path[0] == "repository" {
+			if alias, ok := e.Path[1].(string); ok {
+				erred[alias] = true
+				continue
+			}
+		}
+		global = append(global, e.Message)
+	}
+	if resp.Data.Repository == nil && len(resp.Errors) > 0 {
+		if len(global) == 0 {
+			global = append(global, resp.Errors[0].Message)
+		}
+		return nil, fmt.Errorf("graphql: %s", strings.Join(global, "; "))
+	}
 	res := map[int]RequestReviewers{}
-	for _, pr := range resp.Data.Repository {
-		if pr == nil {
+	for alias, pr := range resp.Data.Repository {
+		if pr == nil || erred[alias] {
 			continue
 		}
 		var rr RequestReviewers

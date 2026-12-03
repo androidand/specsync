@@ -102,3 +102,32 @@ func TestAttachReviewersGate(t *testing.T) {
 		}
 	}
 }
+
+// Plain -json does not pay for a GraphQL reviewer call per repository on every
+// run: only the table, or -json with -reviewers, fetches reviewers.
+func TestReviewersWanted(t *testing.T) {
+	for _, c := range []struct {
+		table, asJSON, reviewers, want bool
+	}{
+		{false, false, false, false},
+		{true, false, false, true},
+		{false, true, false, false},
+		{false, true, true, true},
+	} {
+		if got := reviewersWanted(c.table, c.asJSON, c.reviewers); got != c.want {
+			t.Errorf("table=%v json=%v reviewers=%v: %v, want %v", c.table, c.asJSON, c.reviewers, got, c.want)
+		}
+	}
+}
+
+func TestReviewersNeedsJSON(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	for _, cmd := range []string{"status", "overview"} {
+		c := exec.Command(bin, cmd, "-reviewers")
+		c.Dir = t.TempDir()
+		out, err := c.CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "-reviewers needs -json") {
+			t.Errorf("%s -reviewers: err=%v, output %q; want a failure saying -reviewers needs -json", cmd, err, out)
+		}
+	}
+}

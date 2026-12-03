@@ -61,8 +61,9 @@ type ChangeTopology struct {
 	// PR is the change request on the row's branch, from the work provider.
 	PR *ChangeRequest `json:"pr,omitempty"`
 	// RequestsUnknown is true when the row's branch or issue could have a request
-	// but the lookup did not happen or failed (-state=off, no remote, a failed
-	// call), so a missing PR block means "unknown", not "none".
+	// but the lookup was skipped (-state=off) or failed, so a missing PR block
+	// means "unknown", not "none". A provider that cannot list requests, or a
+	// repository with no remote, leaves it false.
 	RequestsUnknown bool `json:"requestsUnknown,omitempty"`
 	// LastNote is the last line of the change's discoveries.md.
 	LastNote string `json:"lastNote,omitempty"`
@@ -388,6 +389,13 @@ func BuildTopology(ctx context.Context, opts TopologyOptions) (*Topology, error)
 		}
 		return got
 	}
+	// requestsUnknown reports whether a repo's requests were not looked up
+	// (-state=off) or the lookup failed, so a missing request means nothing. A
+	// provider that cannot list requests, or a repo with no remote, is not
+	// unknown: there is no request to know of. Call it after requestsFor.
+	requestsUnknown := func(repo string) bool {
+		return opts.LocalOnly || requestsFailed[repo]
+	}
 
 	// enrich adds everything that needs the row's branch and worktree: the
 	// request, local git state, attention flags and the sync suggestion.
@@ -399,7 +407,7 @@ func BuildTopology(ctx context.Context, opts TopologyOptions) (*Topology, error)
 				cr = set.ForBranch(row.Branch)
 				row.PR = cr
 			} else {
-				row.RequestsUnknown = true
+				row.RequestsUnknown = requestsUnknown(row.Repo)
 			}
 		}
 
@@ -516,7 +524,7 @@ func BuildTopology(ctx context.Context, opts TopologyOptions) (*Topology, error)
 		if row.Branch != "" {
 			enrich(&row)
 		} else if row.Issue != nil && requestsFor(row.Repo) == nil {
-			row.RequestsUnknown = true // a request could exist for the issue, but could not be looked up
+			row.RequestsUnknown = requestsUnknown(row.Repo) // a request could exist for the issue, but was not looked up
 		}
 
 		for _, link := range c.Links {
