@@ -12,8 +12,8 @@ interface that no provider implements, so it always falls back to `## Related`.
 
 - `epic` attaches each child as a native sub-issue through the same capability slices use. It skips children that
   are already attached and never re-parents a child that has another parent.
-- With sub-issues, the epic and its children get no `## Related` section. Converging an epic removes the sections
-  earlier runs wrote.
+- With sub-issues, the epic gets no `## Related` section and its children get no backlink to it. Converging an epic
+  removes those entries from earlier runs; a child's other related links stay.
 - `## Related` stays the fallback when a provider has no sub-issues or refuses to nest a child. The run reports
   which children fell back.
 - `topology` finds a child's epic through its native parent first, then through `## Related`.
