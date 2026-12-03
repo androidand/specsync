@@ -22,6 +22,10 @@ type EpicOptions struct {
 	// there, the same way runSync/runArchive do.
 	DryRun bool
 
+	// Labels is the -labels opt-in: the epic gets its specsync and type:epic
+	// labels only when it is set, and an unsynced slug child is synced with it.
+	Labels bool
+
 	// EpicProvider projects the epic issue itself, already targeting Repo (or
 	// its auto-detected default) — built by the caller the same way every
 	// other subcommand builds its GitHub provider.
@@ -63,7 +67,7 @@ type SubIssueAttacher interface {
 	AttachSubIssue(ctx context.Context, parent, child Ref) error
 }
 
-// Epic creates or converges a `type:epic` coordination issue and wires every
+// Epic creates or converges an epic coordination issue and wires every
 // child (a local change slug or an existing issue reference, possibly
 // cross-repo) to it. Identity is keyed by an "epic:"-prefixed slug namespace
 // derived from the normalized title, so re-running with the same title
@@ -86,7 +90,7 @@ func Epic(ctx context.Context, opts EpicOptions) (*EpicResult, error) {
 	// bad --child argument fails loud before any GitHub write happens.
 	children := make([]EpicChildResult, 0, len(opts.Children))
 	for _, arg := range opts.Children {
-		e, synced, err := classifyChild(ctx, arg, opts.OpenSpecDir, opts.Repo, opts.DryRun, opts.ChildProviderFor)
+		e, synced, err := classifyChild(ctx, arg, opts.OpenSpecDir, opts.Repo, opts.DryRun, opts.Labels, opts.ChildProviderFor)
 		if err != nil {
 			return nil, fmt.Errorf("--child %q: %w", arg, err)
 		}
@@ -126,6 +130,8 @@ func Epic(ctx context.Context, opts EpicOptions) (*EpicResult, error) {
 		Title:  opts.Title,
 		Body:   body,
 		Labels: []string{"specsync", "type:epic"},
+
+		ManagedLabels: opts.Labels,
 	}, epicRef)
 	if err != nil {
 		return nil, fmt.Errorf("push epic issue: %w", err)
@@ -162,7 +168,7 @@ func Epic(ctx context.Context, opts EpicOptions) (*EpicResult, error) {
 // caller's own default/auto-detected repo: repo (the epic's own --repo) only
 // governs bare "#N" resolution and is unrelated to where a local slug's own
 // issue lives.
-func classifyChild(ctx context.Context, arg, openspecDir, repo string, dryRun bool, providerFor func(string) WorkProvider) (linkEntry, bool, error) {
+func classifyChild(ctx context.Context, arg, openspecDir, repo string, dryRun, labels bool, providerFor func(string) WorkProvider) (linkEntry, bool, error) {
 	c, err := LoadChangeBySlug(openspecDir, arg)
 	if err != nil {
 		// Not a local slug — classify as an issue reference (or fail loud).
@@ -188,6 +194,7 @@ func classifyChild(ctx context.Context, arg, openspecDir, repo string, dryRun bo
 		Provider:    prov,
 		Slug:        c.Slug,
 		DryRun:      dryRun,
+		Labels:      labels,
 	})
 	if err != nil {
 		return linkEntry{}, false, fmt.Errorf("sync %q before attaching to epic: %w", arg, err)
@@ -247,11 +254,14 @@ func PushRelatedEdit(ctx context.Context, provider WorkProvider, ref Ref, slug s
 		return Ref{}, fmt.Errorf("fetch issue %s: %w", ref.URL, err)
 	}
 	edited := UpsertRelatedSection(stripLeadingMarker(item.Body), others)
+	// The edit only touches the body: the child's labels are someone else's
+	// (its own sync's, or the team's), so they are left exactly as they are.
 	workItem := WorkItem{
-		Slug:   slug,
-		Title:  item.Title,
-		Body:   edited,
-		Labels: item.Labels,
+		Slug:       slug,
+		Title:      item.Title,
+		Body:       edited,
+		Labels:     item.Labels,
+		KeepLabels: true,
 	}
 	return provider.Push(ctx, workItem, &ref)
 }

@@ -589,11 +589,18 @@ func (p *GitHubProvider) Find(ctx context.Context, slug string) (*Ref, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(matches) == 0 && sliceMarkerSlug.MatchString(slug) {
-		listArgs := append([]string{"issue", "list"}, p.repoFlag()...)
-		listArgs = append(listArgs, "--state", "all", "--label", "type:slice", "--json", "number,url,body", "--limit", "200")
-		if matches, err = p.findMarker(ctx, listArgs, slug); err != nil {
-			return nil, err
+	if m := sliceMarkerSlug.FindStringSubmatch(slug); len(matches) == 0 && m != nil {
+		// A slice child need not carry the type:slice label (labels are
+		// opt-in), so look under its change's issue first: the native
+		// sub-issue relation ProjectSlices writes.
+		matches = p.findSubIssueMarker(ctx, m[1], slug)
+		if len(matches) == 0 {
+			// Legacy fallback: slices created while the label was always added.
+			listArgs := append([]string{"issue", "list"}, p.repoFlag()...)
+			listArgs = append(listArgs, "--state", "all", "--label", "type:slice", "--json", "number,url,body", "--limit", "200")
+			if matches, err = p.findMarker(ctx, listArgs, slug); err != nil {
+				return nil, err
+			}
 		}
 	}
 	switch len(matches) {
@@ -604,6 +611,63 @@ func (p *GitHubProvider) Find(ctx context.Context, slug string) (*Ref, error) {
 	default:
 		return nil, &AmbiguousMarkerError{Slug: slug, Candidates: matches}
 	}
+}
+
+// findSubIssueMarker finds the sub-issues of parentSlug's issue whose body
+// carries slug's identity marker. Any miss or failure along the way (no parent
+// issue, an ambiguous one, a tracker without sub-issues) returns nil so Find
+// falls back to the label search.
+func (p *GitHubProvider) findSubIssueMarker(ctx context.Context, parentSlug, slug string) []Ref {
+	args := append([]string{"issue", "list"}, p.repoFlag()...)
+	args = append(args, "--state", "all", "--search", fmt.Sprintf("specsync:change=%s in:body", parentSlug), "--json", "number,url,body", "--limit", "30")
+	parents, err := p.findMarker(ctx, args, parentSlug)
+	if err != nil || len(parents) != 1 {
+		return nil
+	}
+	owner, repo, number, err := parseIssueURL(parents[0].URL)
+	if err != nil {
+		return nil
+	}
+	query := `
+		query($owner: String!, $repo: String!, $number: Int!) {
+			repository(owner: $owner, name: $repo) {
+				issue(number: $number) {
+					subIssues(first: 100) {
+						nodes {
+							number
+							url
+							body
+						}
+					}
+				}
+			}
+		}
+	`
+	var out struct {
+		Repository struct {
+			Issue struct {
+				SubIssues struct {
+					Nodes []struct {
+						Number int    `json:"number"`
+						URL    string `json:"url"`
+						Body   string `json:"body"`
+					} `json:"nodes"`
+				} `json:"subIssues"`
+			} `json:"issue"`
+		} `json:"repository"`
+	}
+	if err := p.graphql(ctx, "readSubIssues", query, &out,
+		"-f", "owner="+owner, "-f", "repo="+repo, "-F", fmt.Sprintf("number=%d", number)); err != nil {
+		return nil
+	}
+	want := marker(slug)
+	var matches []Ref
+	for _, n := range out.Repository.Issue.SubIssues.Nodes {
+		if strings.Contains(n.Body, want) {
+			matches = append(matches, Ref{Provider: p.Name(), ID: fmt.Sprintf("%d", n.Number), URL: n.URL})
+		}
+	}
+	return matches
 }
 
 // findMarker runs an issue listing and keeps the issues whose body carries
@@ -745,7 +809,8 @@ func (p *GitHubProvider) EnsureLabels(ctx context.Context, labels []string) erro
 }
 
 // labelDelta computes which managed labels to add/remove so the issue ends up
-// with exactly the desired set. Labels outside our namespace are left alone.
+// with exactly the desired set. Labels outside our namespace are left alone. A
+// nil desired set leaves every label as it is; the issue state is still read.
 func (p *GitHubProvider) labelDelta(ctx context.Context, num string, desired []string) (add, remove []string, closed bool, err error) {
 	args := append([]string{"issue", "view", num}, p.repoFlag()...)
 	args = append(args, "--json", "labels,state")
@@ -761,6 +826,9 @@ func (p *GitHubProvider) labelDelta(ctx context.Context, num string, desired []s
 	}
 	if err := json.Unmarshal([]byte(out), &v); err != nil {
 		return nil, nil, false, fmt.Errorf("parse labels: %w", err)
+	}
+	if desired == nil {
+		return nil, nil, strings.EqualFold(v.State, "closed"), nil
 	}
 	current := map[string]bool{}
 	for _, l := range v.Labels {
@@ -800,11 +868,22 @@ func (p *GitHubProvider) ApplyLabelDelta(ctx context.Context, num string, add, r
 	return nil
 }
 
+// desiredLabels returns the labels an issue should end up with after a push.
+// nil means "leave the issue's labels as they are" (KeepLabels): Push then skips
+// the label reconcile entirely. A non-nil empty set means "no managed labels",
+// so labelDelta removes any managed label the issue still carries.
+//
+// The ManagedLabels opt-in applies to every label returned, including the ones
+// a caller asks for (an epic's type:epic, a slice's type:slice): without it a
+// managed label is dropped. priority:<n> is unaffected either way.
 func desiredLabels(item WorkItem) []string {
-	if item.Labels != nil {
-		return item.Labels
+	if item.KeepLabels {
+		return nil
 	}
-	var labels []string
+	labels := []string{}
+	if item.Labels != nil {
+		return append(labels, requestedLabels(item)...)
+	}
 	if item.ManagedLabels {
 		labels = append(labels, "specsync", "stage:"+string(item.Stage))
 	}
@@ -814,12 +893,39 @@ func desiredLabels(item WorkItem) []string {
 	return labels
 }
 
+// requestedLabels is item.Labels with the opt-in applied: a managed label is
+// kept only under ManagedLabels. With KeepLabels the list is returned as is,
+// since it only carries the issue's current labels.
+func requestedLabels(item WorkItem) []string {
+	if item.KeepLabels || item.ManagedLabels {
+		return item.Labels
+	}
+	var out []string
+	for _, l := range item.Labels {
+		if !managedLabel(l) {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// kindLabels are the exact kind labels specsync writes. Only these names are
+// managed: a team's own type:docs or type:feature is never touched.
+var kindLabels = map[string]bool{
+	"type:epic":     true,
+	"type:slice":    true,
+	"kind:bug":      true,
+	"kind:task":     true,
+	"kind:followup": true,
+}
+
 // managedLabel reports whether a label is owned by specsync and therefore safe
 // to reconcile (add/remove) on updates.
 func managedLabel(name string) bool {
 	return name == "specsync" ||
 		strings.HasPrefix(name, "stage:") ||
-		strings.HasPrefix(name, "priority:")
+		strings.HasPrefix(name, "priority:") ||
+		kindLabels[name]
 }
 
 func numberFromURL(url string) string {

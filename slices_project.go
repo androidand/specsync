@@ -29,6 +29,18 @@ type SliceProjection struct {
 	Fallback bool
 }
 
+// sliceChildItem is the work item for one slice's child issue. Its labels go
+// through the same -labels opt-in as every other push.
+func sliceChildItem(c Change, s Slice, parent Ref, labels bool) WorkItem {
+	return WorkItem{
+		Slug:          sliceChildSlug(c.Slug, s.N),
+		Title:         sliceChildTitle(c, s),
+		Body:          sliceChildBody(c, s, parent),
+		Labels:        []string{"specsync", "type:slice"},
+		ManagedLabels: labels,
+	}
+}
+
 func sliceChildSlug(changeSlug string, n int) string {
 	return fmt.Sprintf("%s:slice-%d", changeSlug, n)
 }
@@ -69,8 +81,9 @@ func JoinSliceNumbers(ns []int) string {
 // alone, so a failed step is retried next time and a second run changes
 // nothing. Every failure is collected and returned together. A change without
 // slices projects nothing. specsync never adds a slice the author did not
-// declare.
-func ProjectSlices(ctx context.Context, c Change, parent Ref, prov WorkProvider, dryRun bool) (SliceProjection, error) {
+// declare. labels is the -labels opt-in: only with it does a child get the
+// specsync and type:slice labels.
+func ProjectSlices(ctx context.Context, c Change, parent Ref, prov WorkProvider, dryRun, labels bool) (SliceProjection, error) {
 	res := SliceProjection{Children: map[int]Ref{}}
 	plan := ParseSlices(c.TasksMarkdown)
 	if len(plan.Slices) == 0 {
@@ -84,7 +97,11 @@ func ProjectSlices(ctx context.Context, c Change, parent Ref, prov WorkProvider,
 
 	if dryRun {
 		for _, s := range plan.Slices {
-			res.Actions = append(res.Actions, fmt.Sprintf("slice %d: create or update child issue %q, sub-issue of %s", s.N, sliceChildTitle(c, s), parent.URL))
+			action := fmt.Sprintf("slice %d: create or update child issue %q, sub-issue of %s", s.N, sliceChildTitle(c, s), parent.URL)
+			if want := desiredLabels(sliceChildItem(c, s, parent, labels)); len(want) > 0 {
+				action += ", labels " + strings.Join(want, ", ")
+			}
+			res.Actions = append(res.Actions, action)
 		}
 		for _, s := range plan.Slices {
 			for _, a := range s.After {
@@ -103,12 +120,7 @@ func ProjectSlices(ctx context.Context, c Change, parent Ref, prov WorkProvider,
 			fail("slice %d: find child issue: %v", s.N, err)
 			continue
 		}
-		ref, err := prov.Push(ctx, WorkItem{
-			Slug:   sliceChildSlug(c.Slug, s.N),
-			Title:  sliceChildTitle(c, s),
-			Body:   sliceChildBody(c, s, parent),
-			Labels: []string{"specsync", "type:slice"},
-		}, existing)
+		ref, err := prov.Push(ctx, sliceChildItem(c, s, parent, labels), existing)
 		if err != nil {
 			fail("slice %d: push child issue: %v", s.N, err)
 			continue

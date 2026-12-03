@@ -52,7 +52,15 @@ type WorkItem struct {
 	DuplicateOf  string
 	CloseComment string
 
-	Labels []string // explicit labels (when non-nil, overrides Stage/Priority)
+	// Labels are explicit labels a caller asks for (when non-nil, they replace
+	// the Stage/Priority labels). Managed ones among them (type:epic,
+	// type:slice, ...) are still subject to ManagedLabels.
+	Labels []string
+
+	// KeepLabels leaves the issue's labels exactly as they are: no label is
+	// added or removed. For a caller that only edits the body of an issue it
+	// does not own the labels of (the Related edit on an epic's child).
+	KeepLabels bool
 
 	// Force overrides a provider's stale-ref guards (e.g. GitHubProvider's
 	// refusal to write to a closed issue). Off by default: those guards exist
@@ -61,7 +69,8 @@ type WorkItem struct {
 	Force bool
 
 	// ManagedLabels controls whether desiredLabels adds the decorative
-	// "specsync" and "stage:<stage>" labels. Off by default: neither is read
+	// "specsync" and "stage:<stage>" labels, and any managed label in Labels
+	// (an epic's type:epic, a slice's type:slice). Off by default: neither is read
 	// back by specsync itself (issue identity is the body marker; stage for
 	// board users comes from the Projects Status field), so unconditionally
 	// adding them is pure noise in a repo where every issue is already

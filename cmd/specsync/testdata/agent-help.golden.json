@@ -697,6 +697,13 @@
           "description": "print what would happen without creating or editing any issue"
         },
         {
+          "name": "labels",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "description": "add the specsync and type:epic labels to the epic (off by default; without it a run also removes them)"
+        },
+        {
           "name": "openspec",
           "type": "string",
           "required": false,
