@@ -8,12 +8,18 @@ and `type:slice` are added on every sync, and a label a team removed comes back 
 ## What Changes
 
 - Every push path, epics and slices included, adds managed labels only with `-labels`.
-- Managed labels are `specsync`, `stage:*`, `priority:*` and exactly `type:epic`, `type:slice`, `kind:bug`,
-  `kind:task` and `kind:followup`. A team's own labels, such as `type:docs`, are never added or removed.
+- Every push manages `specsync`, `stage:*` and `priority:*`. The epic push also manages `type:epic`, and the slice
+  push `type:slice`; no other push adds or removes them. `kind:*` labels and a team's own labels, such as
+  `type:docs`, are never added or removed.
+- `priority:*` stays outside the opt-in, as before.
 - Editing a child's `## Related` list leaves the child's labels untouched.
-- Epics are recognised by specsync's body marker as well as the old label. Slices are found through their native
-  sub-issue relation before the label search.
-- `specsync epic` gets a `-labels` flag, and `-dry-run` shows the labels a push would add.
+- Epics are recognised by specsync's body marker as well as the old label. A slice is found under the change's
+  issue the run already holds (its native sub-issues), then through listings that do not depend on the search
+  index, so a child whose nesting failed is found and nested on the next run instead of being created twice. A
+  failed sub-issue read stops that slice rather than risk a duplicate.
+- `specsync epic` gets a `-labels` flag. `specsync epic -dry-run` prints the labels the push would add and remove,
+  and the slice dry-run names each child's labels to add and remove (or, when it cannot read the child, that a run
+  without `-labels` removes `specsync` and `type:slice`).
 
 ## Release note
 

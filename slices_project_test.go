@@ -22,6 +22,10 @@ func (p *sliceProjProvider) Find(ctx context.Context, slug string) (*Ref, error)
 	return p.fakeEpicProvider.Find(ctx, slug)
 }
 
+func (p *sliceProjProvider) FindSlice(ctx context.Context, _ Ref, slug string) (*Ref, error) {
+	return p.Find(ctx, slug)
+}
+
 func (p *sliceProjProvider) LinkSubIssue(_ context.Context, parent, child Ref) error {
 	if p.failLinks > 0 {
 		p.failLinks--
@@ -297,7 +301,7 @@ func TestGitHubProvider_FindQuotesColonSlugsAndFallsBackToTheSliceLabelList(t *t
 }
 
 func TestGitHubProvider_FindsAnUnlabelledSliceThroughItsSubIssueRelation(t *testing.T) {
-	var labelSearched bool
+	var labelSearched, parentSearched bool
 	fake := func(_ context.Context, args ...string) (string, error) {
 		joined := strings.Join(args, " ")
 		switch {
@@ -305,7 +309,8 @@ func TestGitHubProvider_FindsAnUnlabelledSliceThroughItsSubIssueRelation(t *test
 			labelSearched = true
 			return "[]", nil
 		case strings.Contains(joined, "specsync:change=big in:body"):
-			return `[{"number":7,"url":"https://github.com/acme/app/issues/7","body":"<!-- specsync:change=big -->\n\nparent"}]`, nil
+			parentSearched = true
+			return "[]", nil
 		case len(args) > 1 && args[0] == "api" && args[1] == "graphql" && strings.Contains(joined, "subIssues") && strings.Contains(joined, "number=7"):
 			return `{"data":{"repository":{"issue":{"subIssues":{"nodes":[` +
 				`{"number":11,"url":"https://github.com/acme/app/issues/11","body":"<!-- specsync:change=big:slice-2 -->"},` +
@@ -314,14 +319,15 @@ func TestGitHubProvider_FindsAnUnlabelledSliceThroughItsSubIssueRelation(t *test
 		return "[]", nil
 	}
 	p := NewGitHubProviderFuncWithRepo("acme/app", fake)
-	ref, err := p.Find(context.Background(), "big:slice-1")
+	parent := Ref{Provider: "github:acme/app", ID: "7", URL: "https://github.com/acme/app/issues/7"}
+	ref, err := p.FindSlice(context.Background(), parent, "big:slice-1")
 	if err != nil || ref == nil || ref.ID != "12" {
 		t.Fatalf("a slice with no type:slice label must be found under its change's issue: %+v %v", ref, err)
 	}
-	if labelSearched {
-		t.Fatal("the sub-issue relation is tried before the label search")
+	if labelSearched || parentSearched {
+		t.Fatalf("the known parent's sub-issues are read first, without searching for the parent: label=%v parent=%v", labelSearched, parentSearched)
 	}
-	if miss, err := p.Find(context.Background(), "big:slice-9"); err != nil || miss != nil || !labelSearched {
+	if miss, err := p.FindSlice(context.Background(), parent, "big:slice-9"); err != nil || miss != nil || !labelSearched {
 		t.Fatalf("a slice missing from the sub-issues still falls back to the label search: %+v %v searched=%v", miss, err, labelSearched)
 	}
 }

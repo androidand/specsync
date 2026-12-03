@@ -10,11 +10,23 @@ import (
 // another as a sub-issue, record that one issue is blocked by another, and read
 // both back so a run can skip what already exists. A provider without it gets
 // the slices listed in the change's issue body.
+//
+// FindSlice finds a slice child by its slug marker under the parent the caller
+// already holds (the change's issue), so the lookup never depends on finding
+// the parent again; it returns an error rather than nil when it cannot tell.
 type SliceProjector interface {
+	FindSlice(ctx context.Context, parent Ref, slug string) (*Ref, error)
 	LinkSubIssue(ctx context.Context, parent, child Ref) error
 	IsSubIssue(ctx context.Context, parent, child Ref) (bool, error)
 	AddBlockedByRef(ctx context.Context, issue, blocker Ref) error
 	BlockedByRefs(ctx context.Context, issue Ref) ([]Ref, error)
+}
+
+// LabelPlanner is an optional provider capability: report the labels a push of
+// item would add to and remove from existing (nil: a new issue), reading only.
+// Dry runs use it to show the label delta.
+type LabelPlanner interface {
+	PlanLabels(ctx context.Context, item WorkItem, existing *Ref) (add, remove []string, err error)
 }
 
 // SliceProjection reports what projecting a change's slices did, or on a dry
@@ -37,6 +49,7 @@ func sliceChildItem(c Change, s Slice, parent Ref, labels bool) WorkItem {
 		Title:         sliceChildTitle(c, s),
 		Body:          sliceChildBody(c, s, parent),
 		Labels:        []string{"specsync", "type:slice"},
+		KindLabel:     "type:slice",
 		ManagedLabels: labels,
 	}
 }
@@ -97,11 +110,7 @@ func ProjectSlices(ctx context.Context, c Change, parent Ref, prov WorkProvider,
 
 	if dryRun {
 		for _, s := range plan.Slices {
-			action := fmt.Sprintf("slice %d: create or update child issue %q, sub-issue of %s", s.N, sliceChildTitle(c, s), parent.URL)
-			if want := desiredLabels(sliceChildItem(c, s, parent, labels)); len(want) > 0 {
-				action += ", labels " + strings.Join(want, ", ")
-			}
-			res.Actions = append(res.Actions, action)
+			res.Actions = append(res.Actions, sliceDryRunAction(ctx, c, s, parent, prov, proj, labels))
 		}
 		for _, s := range plan.Slices {
 			for _, a := range s.After {
@@ -115,7 +124,7 @@ func ProjectSlices(ctx context.Context, c Change, parent Ref, prov WorkProvider,
 		res.Failed = append(res.Failed, fmt.Sprintf(format, args...))
 	}
 	for _, s := range plan.Slices {
-		existing, err := prov.Find(ctx, sliceChildSlug(c.Slug, s.N))
+		existing, err := proj.FindSlice(ctx, parent, sliceChildSlug(c.Slug, s.N))
 		if err != nil {
 			fail("slice %d: find child issue: %v", s.N, err)
 			continue
@@ -142,7 +151,7 @@ func ProjectSlices(ctx context.Context, c Change, parent Ref, prov WorkProvider,
 			fail("slice %d: read whether it is nested under %s: %v", s.N, parent.URL, err)
 		} else if !nested {
 			if err := proj.LinkSubIssue(ctx, parent, child); err != nil {
-				fail("slice %d: nest under %s: %v", s.N, parent.URL, err)
+				fail("slice %d: nest %s under %s: %v (the child exists; the next run finds it by its marker and nests it)", s.N, child.URL, parent.URL, err)
 			} else {
 				res.Actions = append(res.Actions, fmt.Sprintf("slice %d: nested under %s", s.N, parent.URL))
 			}
@@ -174,6 +183,44 @@ func ProjectSlices(ctx context.Context, c Change, parent Ref, prov WorkProvider,
 		return res, fmt.Errorf("%d slice projection step(s) failed: %s", len(res.Failed), strings.Join(res.Failed, "; "))
 	}
 	return res, nil
+}
+
+// sliceDryRunAction previews one slice child: whether it is created or
+// updated, and the labels the push would add and remove. When the child cannot
+// be looked up (a dry run cannot read everything), it says what a run without
+// -labels does to an existing child's labels instead.
+func sliceDryRunAction(ctx context.Context, c Change, s Slice, parent Ref, prov WorkProvider, proj SliceProjector, labels bool) string {
+	item := sliceChildItem(c, s, parent, labels)
+	existing, err := proj.FindSlice(ctx, parent, item.Slug)
+	var action string
+	switch {
+	case err != nil:
+		action = fmt.Sprintf("slice %d: create or update child issue %q, sub-issue of %s", s.N, item.Title, parent.URL)
+	case existing == nil:
+		action = fmt.Sprintf("slice %d: create child issue %q, sub-issue of %s", s.N, item.Title, parent.URL)
+	default:
+		action = fmt.Sprintf("slice %d: update child issue %s, sub-issue of %s", s.N, existing.URL, parent.URL)
+	}
+	var add, remove []string
+	planned := false
+	if lp, ok := prov.(LabelPlanner); ok && err == nil {
+		if a, r, perr := lp.PlanLabels(ctx, item, existing); perr == nil {
+			add, remove, planned = a, r, true
+		}
+	}
+	if !planned {
+		add = desiredLabels(item)
+	}
+	if len(add) > 0 {
+		action += ", add labels " + strings.Join(add, ", ")
+	}
+	if len(remove) > 0 {
+		action += ", remove labels " + strings.Join(remove, ", ")
+	}
+	if !planned && !labels {
+		action += " (without -labels, an existing child loses its specsync and type:slice labels)"
+	}
+	return action
 }
 
 func refsContain(refs []Ref, want Ref) bool {

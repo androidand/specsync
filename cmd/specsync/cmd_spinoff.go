@@ -51,7 +51,7 @@ func (cm *spinoffCmd) Flags(fs *flag.FlagSet) {
 	cm.from = fs.String("from", "", "parent change slug (required)")
 	cm.task = fs.String("task", "", "task index to spin off (1-based); omit for free text mode")
 	cm.repo = fs.String("repo", "", "target repo as owner/name (default: same as parent)")
-	cm.kind = fs.String("kind", "", "issue kind: bug, followup, or task (sets label)")
+	cm.kind = fs.String("kind", "", "issue kind: bug, followup, or task")
 	cm.change = fs.String("change", "", "child change slug (default: derived from text)")
 	cm.text = fs.String("text", "", "discovery text (required when -task is not set)")
 	cm.dryRun = fs.Bool("dry-run", false, "show what would be written without modifying files")

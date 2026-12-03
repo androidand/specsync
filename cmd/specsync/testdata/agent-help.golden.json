@@ -701,7 +701,7 @@
           "type": "boolean",
           "required": false,
           "default": false,
-          "description": "add the specsync and type:epic labels to the epic (off by default; without it a run also removes them)"
+          "description": "add the specsync and type:epic labels to the epic (off by default; without it a run also removes them); -dry-run prints the labels it would add and remove"
         },
         {
           "name": "openspec",
@@ -726,7 +726,7 @@
         }
       ],
       "safety_rules": [
-        "Use -dry-run to preview before creating or editing issues",
+        "Use -dry-run to preview before creating or editing issues; it prints the epic's labels to add and remove",
         "Re-running with the same title converges onto the existing epic instead of duplicating it"
       ],
       "examples": [
@@ -2544,7 +2544,7 @@
           "type": "string",
           "required": false,
           "default": "",
-          "description": "issue kind: bug, followup, or task (sets label)"
+          "description": "issue kind: bug, followup, or task"
         },
         {
           "name": "openspec",

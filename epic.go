@@ -54,6 +54,12 @@ type EpicResult struct {
 	Ref      Ref
 	Created  bool
 	Children []EpicChildResult
+
+	// LabelsAdd and LabelsRemove are the epic's label delta, set on a dry run:
+	// what the push adds and, on an existing epic, removes (without -labels, the
+	// specsync and type:epic labels it carries).
+	LabelsAdd    []string
+	LabelsRemove []string
 }
 
 // SubIssueAttacher is an optional, type-asserted provider capability for
@@ -125,19 +131,30 @@ func Epic(ctx context.Context, opts EpicOptions) (*EpicResult, error) {
 	}
 
 	body := UpsertRelatedSection(epicBaseBody(opts.Title), childRefs)
-	pushedRef, err := opts.EpicProvider.Push(ctx, WorkItem{
-		Slug:   epicSlug,
-		Title:  opts.Title,
-		Body:   body,
-		Labels: []string{"specsync", "type:epic"},
-
+	epicItem := WorkItem{
+		Slug:          epicSlug,
+		Title:         opts.Title,
+		Body:          body,
+		Labels:        []string{"specsync", "type:epic"},
+		KindLabel:     "type:epic",
 		ManagedLabels: opts.Labels,
-	}, epicRef)
+	}
+	var labelsAdd, labelsRemove []string
+	if opts.DryRun {
+		if lp, ok := opts.EpicProvider.(LabelPlanner); ok {
+			if labelsAdd, labelsRemove, err = lp.PlanLabels(ctx, epicItem, epicRef); err != nil {
+				return nil, fmt.Errorf("plan epic labels: %w", err)
+			}
+		} else {
+			labelsAdd = desiredLabels(epicItem)
+		}
+	}
+	pushedRef, err := opts.EpicProvider.Push(ctx, epicItem, epicRef)
 	if err != nil {
 		return nil, fmt.Errorf("push epic issue: %w", err)
 	}
 
-	result := &EpicResult{Ref: pushedRef, Created: epicRef == nil, Children: children}
+	result := &EpicResult{Ref: pushedRef, Created: epicRef == nil, Children: children, LabelsAdd: labelsAdd, LabelsRemove: labelsRemove}
 
 	// Wire each child back to the epic: native sub-issues once a provider
 	// implements SubIssueAttacher (epic-and-subissue-projection), degrading

@@ -744,7 +744,14 @@ func dryRunner(ctx context.Context, args ...string) (string, error) {
 	case len(args) >= 2 && args[0] == "issue" && args[1] == "create":
 		return "https://github.com/<owner>/<repo>/issues/0", nil
 	case len(args) >= 2 && args[0] == "issue" && args[1] == "view":
-		return `{"labels":[]}`, nil
+		// Read-only too: the live labels let a dry run show the label delta a
+		// real run applies, removals included. Offline (or the placeholder
+		// issue 0 from a previewed create) degrades to no labels.
+		out, err := exec.CommandContext(ctx, "gh", args...).Output()
+		if err != nil {
+			return `{"labels":[]}`, nil
+		}
+		return strings.TrimSpace(string(out)), nil
 	default:
 		return "", nil
 	}

@@ -53,9 +53,15 @@ type WorkItem struct {
 	CloseComment string
 
 	// Labels are explicit labels a caller asks for (when non-nil, they replace
-	// the Stage/Priority labels). Managed ones among them (type:epic,
-	// type:slice, ...) are still subject to ManagedLabels.
+	// the Stage/Priority labels). Managed ones among them (specsync, stage:*,
+	// and KindLabel) are still subject to ManagedLabels.
 	Labels []string
+
+	// KindLabel is the one kind label this push path owns: "type:epic" on an
+	// epic push, "type:slice" on a slice push, "" on a change push. It is
+	// managed for this item only: an epic push adds or removes type:epic, while
+	// a change push never touches a type:epic (or any kind:*) someone put on it.
+	KindLabel string
 
 	// KeepLabels leaves the issue's labels exactly as they are: no label is
 	// added or removed. For a caller that only edits the body of an issue it
@@ -69,8 +75,8 @@ type WorkItem struct {
 	Force bool
 
 	// ManagedLabels controls whether desiredLabels adds the decorative
-	// "specsync" and "stage:<stage>" labels, and any managed label in Labels
-	// (an epic's type:epic, a slice's type:slice). Off by default: neither is read
+	// "specsync" and "stage:<stage>" labels, and the item's KindLabel (an
+	// epic's type:epic, a slice's type:slice). Off by default: neither is read
 	// back by specsync itself (issue identity is the body marker; stage for
 	// board users comes from the Projects Status field), so unconditionally
 	// adding them is pure noise in a repo where every issue is already
