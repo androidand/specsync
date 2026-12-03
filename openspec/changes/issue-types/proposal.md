@@ -20,8 +20,7 @@ leaves classification to the explicit label opt-in.
 ## What Changes
 
 - **Detect** the repository's issue types once per run (GraphQL
-  `repository.issueTypes { name isEnabled }`) and cache them alongside the label
-  cache. Treat a query error or an empty list as "types unavailable".
+  `repository.issueTypes { name isEnabled }`) and cache them for the run. Treat a query error or an empty list as "types unavailable".
 - **Exact mapping, no substitutes.** Each specsync kind maps to one type name:
   epic → `Epic`, bug → `Bug`, task and follow-up → `Task`. specsync sets the type
   only when the repository offers a type with exactly that name (case-insensitive,

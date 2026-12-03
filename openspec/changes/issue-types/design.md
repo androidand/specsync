@@ -66,7 +66,7 @@ that capability for epics.
 
 ## Detection and caching
 
-One type lookup per container per run, cached beside the label cache. A failed
+One type lookup per container per run, cached for the run. A failed
 or empty lookup means "no types" for that run; specsync prints a single notice
 and continues (with kind labels only if `-labels` is on).
 
