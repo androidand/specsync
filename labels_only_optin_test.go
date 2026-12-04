@@ -2,6 +2,7 @@ package specsync
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -97,5 +98,31 @@ func TestArchiveAddsSpecArchivedOnlyWithLabels(t *testing.T) {
 				t.Fatalf("issue labels = %v, want spec:archived", gh.labelsOf(seeded))
 			}
 		})
+	}
+}
+
+// TestPullEndsIntakeWithoutAddingAStage: pull removes stage:intake and adds no stage:active, which a sync
+// without -labels would never remove again.
+func TestPullEndsIntakeWithoutAddingAStage(t *testing.T) {
+	root := t.TempDir()
+	var edits [][]string
+	prov := NewGitHubProviderFuncWithRepo("o/r", func(_ context.Context, args ...string) (string, error) {
+		if args[0] == "issue" && args[1] == "view" {
+			return `{"number":12,"url":"https://github.com/o/r/issues/12","title":"Idea","body":"# Idea\n\nbody\n","state":"OPEN","labels":[{"name":"stage:intake"}]}`, nil
+		}
+		if args[0] == "issue" && args[1] == "edit" {
+			edits = append(edits, args)
+		}
+		return "", nil
+	})
+	if _, err := Pull(context.Background(), PullOptions{OpenSpecDir: root, Provider: prov, IssueID: "12", Slug: "idea"}); err != nil {
+		t.Fatalf("Pull: %v", err)
+	}
+	joined := fmt.Sprint(edits)
+	if !strings.Contains(joined, "--remove-label stage:intake") {
+		t.Fatalf("pull must remove stage:intake, edits: %v", edits)
+	}
+	if strings.Contains(joined, "--add-label") {
+		t.Fatalf("pull must add no label, edits: %v", edits)
 	}
 }

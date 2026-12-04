@@ -803,8 +803,8 @@ specsync ideas -json              # JSON for scripting
 ### Triage: pull → triage → act
 
 An idea graduates by being pulled into a change (`specsync pull -issue <n>`),
-which creates a local spec and flips the issue label from `stage:intake` to
-`stage:active` on the next sync. Closing with a reason is a legitimate
+which creates a local spec and removes the issue's `stage:intake` label (a sync
+with `-labels` then adds `stage:<stage>`). Closing with a reason is a legitimate
 disposition — a written "why not" closes the loop on an idea rather than
 losing it.
 
@@ -1147,8 +1147,8 @@ WorkItem                          ->  issue       (via a pluggable provider)
   with or without `-labels`: when the change sets a priority, the issue gets
   `priority:<n>` in place of any other `priority:*`; when it sets none, a
   `priority:*` on the issue (one set by hand, say) is left alone.
-  The intake flow keeps its labels: `idea` creates its issue with
-  `stage:intake`, and `pull` moves it to `stage:active`.
+  The intake flow keeps its own label: `idea` creates its issue with
+  `stage:intake`, and `pull` removes it.
   The same opt-in covers epics (`type:epic`), slices (`type:slice`) and
   spin-offs: a new one gets no managed label without `-labels`. Epic and slice
   labels are set only at creation; an existing epic's or slice's labels are
