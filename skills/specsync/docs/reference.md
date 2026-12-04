@@ -73,7 +73,7 @@ specsync epic <title> [--repo owner/name] [--child <slug|owner/repo#N|url>]... [
 - `--child <slug|owner/repo#N|url>` — A child to attach; repeatable, may span different repos. A local change slug with no synced issue yet is synced automatically before being attached.
 - `--dry-run` — Preview without creating or editing any issue.
 
-Creates one epic issue (labeled `type:epic` and `specsync` at creation, only with `-labels`; an existing epic's labels are left as they are), keyed by an identity marker derived from the normalized title — re-running with the same title converges onto the same issue instead of duplicating it. Each child is wired to the epic (and the epic to each child) via a managed `## Related` section, upserted idempotently, until native GitHub sub-issue attachment (`epic-and-subissue-projection`) lands. Combine with `--blocked-by`/`--blocks` (once `issue-dependency-sync` lands) to record real dependency direction between children.
+Creates one epic issue (with the `Epic` issue type where the repo offers it; labeled `specsync`, and `type:epic` when there is no Epic type, at creation and only with `-labels`; an existing epic's labels and type are left as they are), keyed by an identity marker derived from the normalized title — re-running with the same title converges onto the same issue instead of duplicating it. Each child is wired to the epic (and the epic to each child) via a managed `## Related` section, upserted idempotently, until native GitHub sub-issue attachment (`epic-and-subissue-projection`) lands. Combine with `--blocked-by`/`--blocks` (once `issue-dependency-sync` lands) to record real dependency direction between children.
 
 The epic's body is fully regenerated on every run — it is not a spec, so there is no `proposal.md` to preserve, and a manual edit to the issue body is overwritten on the next `specsync epic` call.
 
@@ -154,9 +154,23 @@ Scans open PRs and warns if missing issue references.
 Spin off emergent work from a discovery.
 
 ```
-specsync spinoff -from <slug> -task <N> [-change <slug>]
+specsync spinoff -from <slug> -task <N> [-change <slug>] [-kind bug|task|followup]
 specsync spinoff -from <slug> -text "<discovery>" [same flags]
 ```
+
+`-kind` is recorded in the child's `specsync.yml`; the sync that creates its issue
+sets the `Bug` or `Task` issue type when the repo offers it (`kind:<kind>` label
+instead only with `-labels`).
+
+## Issue types
+
+New epics and kinded spin-offs get the exactly mapped GitHub issue type
+(epic → `Epic`, bug → `Bug`, task/followup → `Task`) when the repo offers it;
+no other type is substituted, existing issues are never changed. The kind label
+(`type:epic`, `kind:*`) is added only with `-labels` and only without the type.
+Override per repo in `openspec/specsync.yml` with `issue_types:` (kind: type
+name, `none` per kind or for the whole section) and `kind_labels:`. An issue is
+an epic by type, `type:epic` label, or its leading epic marker.
 
 ## validate
 

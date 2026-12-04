@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -42,6 +43,16 @@ type GitHubProvider struct {
 
 	// changeRequestLimit overrides the page size of ChangeRequests; 0 = default.
 	changeRequestLimit int
+
+	// Kinds maps kinds to issue type names and kind labels (zero = defaults).
+	Kinds KindConfig
+
+	// typesOnce memoizes the repo's enabled issue types for the run.
+	typesOnce sync.Once
+	types     []string
+
+	// notices receives one-line classification notices; nil = os.Stderr.
+	notices io.Writer
 }
 
 // NewGitHubProvider returns a provider that drives the real `gh` binary,
@@ -430,7 +441,7 @@ func (p *GitHubProvider) Push(ctx context.Context, item WorkItem, existing *Ref)
 		return Ref{}, oversizedBodyError(item.Slug, body)
 	}
 
-	labels := desiredLabels(item)
+	labels := slices.Clone(desiredLabels(item))
 
 	// Defend against duplicates: if we have no cached ref, look one up by
 	// marker, retrying briefly in case a very-recently-created issue (by
@@ -445,6 +456,16 @@ func (p *GitHubProvider) Push(ctx context.Context, item WorkItem, existing *Ref)
 			found.Adopted = true
 		}
 		existing = found
+	}
+
+	// A new item of a kind gets its type when the repo offers it, else its
+	// kind label under the -labels opt-in.
+	var itemType, kindLabel string
+	if existing == nil && item.Kind != "" {
+		itemType, kindLabel = p.ClassifyKind(ctx, item.Kind, item.ManagedLabels)
+		if kindLabel != "" && !slices.Contains(labels, kindLabel) {
+			labels = append(labels, kindLabel)
+		}
 	}
 
 	// KeepLabels: an existing issue's labels are left exactly as they are, and
@@ -465,7 +486,14 @@ func (p *GitHubProvider) Push(ctx context.Context, item WorkItem, existing *Ref)
 		if err != nil {
 			return Ref{}, err
 		}
-		ref := Ref{Provider: p.Name(), ID: numberFromURL(url), URL: url}
+		ref := Ref{Provider: p.Name(), ID: numberFromURL(url), URL: url, KindLabel: kindLabel}
+		if itemType != "" {
+			fallback := ""
+			if item.ManagedLabels {
+				fallback = p.Kinds.LabelFor(item.Kind)
+			}
+			ref.ItemType, ref.KindLabel = p.setIssueType(ctx, ref.ID, itemType, fallback)
+		}
 		if designOverflow {
 			if err := p.syncDesignComment(ctx, ref.ID, item, &body); err != nil {
 				return Ref{}, err

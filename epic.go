@@ -3,6 +3,7 @@ package specsync
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -22,10 +23,15 @@ type EpicOptions struct {
 	// there, the same way runSync/runArchive do.
 	DryRun bool
 
-	// Labels is the -labels opt-in: a new epic gets its specsync and type:epic
-	// labels only when it is set, and an unsynced slug child is synced with it.
-	// An existing epic's labels are left as they are either way.
+	// Labels is the -labels opt-in: a new epic gets its specsync label (and
+	// type:epic, when the repo has no Epic type) only when it is set, and an
+	// unsynced slug child is synced with it. An existing epic's labels are
+	// left as they are either way.
 	Labels bool
+
+	// Kinds names the epic's kind label for a provider without issue types
+	// (zero = defaults); a GitHub provider carries its own.
+	Kinds KindConfig
 
 	// EpicProvider projects the epic issue itself, already targeting Repo (or
 	// its auto-detected default) — built by the caller the same way every
@@ -59,6 +65,10 @@ type EpicResult struct {
 	// Labels are the labels a new epic is (or, on a dry run, would be)
 	// created with. An existing epic's labels are left as they are.
 	Labels []string
+
+	// Type is the issue type a new epic was (or, on a dry run, would be)
+	// given; "" when the repo does not offer the mapped type or refused it.
+	Type string
 }
 
 // SubIssueAttacher is an optional, type-asserted provider capability for
@@ -130,16 +140,26 @@ func Epic(ctx context.Context, opts EpicOptions) (*EpicResult, error) {
 	}
 
 	body := UpsertRelatedSection(epicBaseBody(opts.Title), childRefs)
+	// A new epic gets the Epic type where the repo offers it; its kind label
+	// only under the -labels opt-in and without the type. A provider with the
+	// KindTyper capability decides both when it creates the epic; one without
+	// it keeps the label.
 	labels := []string{}
 	if opts.Labels {
-		labels = []string{"specsync", "type:epic"}
+		labels = []string{"specsync"}
+	}
+	_, typed := opts.EpicProvider.(KindTyper)
+	if !typed && opts.Labels {
+		labels = append(labels, opts.Kinds.LabelFor(KindEpic))
 	}
 	pushedRef, err := opts.EpicProvider.Push(ctx, WorkItem{
-		Slug:       epicSlug,
-		Title:      opts.Title,
-		Body:       body,
-		Labels:     labels,
-		KeepLabels: true,
+		Slug:          epicSlug,
+		Title:         opts.Title,
+		Body:          body,
+		Labels:        labels,
+		KeepLabels:    true,
+		Kind:          KindEpic,
+		ManagedLabels: opts.Labels,
 	}, epicRef)
 	if err != nil {
 		return nil, fmt.Errorf("push epic issue: %w", err)
@@ -148,6 +168,10 @@ func Epic(ctx context.Context, opts EpicOptions) (*EpicResult, error) {
 	result := &EpicResult{Ref: pushedRef, Created: epicRef == nil, Children: children}
 	if result.Created {
 		result.Labels = labels
+		if pushedRef.KindLabel != "" && !slices.Contains(labels, pushedRef.KindLabel) {
+			result.Labels = append(result.Labels, pushedRef.KindLabel)
+		}
+		result.Type = pushedRef.ItemType
 	}
 
 	// Wire each child back to the epic: native sub-issues once a provider

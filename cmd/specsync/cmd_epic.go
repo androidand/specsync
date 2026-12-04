@@ -11,7 +11,7 @@ import (
 )
 
 // epicCmd implements `specsync epic <title> [--repo owner/name] [--child
-// <slug|owner/repo#N|url>]...`: mints (or converges onto) a `type:epic`
+// <slug|owner/repo#N|url>]...`: mints (or converges onto) an epic
 // coordination issue and wires every child — a local change slug or an
 // existing issue reference, possibly cross-repo — to it. See
 // openspec/changes/epic-scaffold-command for the full design.
@@ -49,7 +49,7 @@ func (cm *epicCmd) Flags(fs *flag.FlagSet) {
 	cm.repo = fs.String("repo", "", "target repo for the epic issue, as owner/name (default: auto-detect from git remote)")
 	fs.Var(&cm.children, "child", "a child to attach: local change slug, owner/repo#N, bare #N (resolved against --repo), or issue URL (repeatable)")
 	cm.dryRun = fs.Bool("dry-run", false, "print what would happen without creating or editing any issue")
-	cm.labels = fs.Bool("labels", false, "add the specsync and type:epic labels when the epic is created (off by default); a later run never adds or removes an existing epic's labels")
+	cm.labels = fs.Bool("labels", false, "add the specsync label when the epic is created, and type:epic when the repo has no Epic issue type (off by default); a later run never adds or removes an existing epic's labels")
 }
 
 func (cm *epicCmd) Run(_ context.Context, args []string) error {
@@ -108,6 +108,7 @@ func (cm *epicCmd) run(args []string) {
 		Children:         children,
 		DryRun:           *dryRun,
 		Labels:           *cm.labels,
+		Kinds:            kindConfig(),
 		EpicProvider:     epicProvider,
 		ChildProviderFor: childProviderFor,
 	})
@@ -125,6 +126,9 @@ func (cm *epicCmd) run(args []string) {
 		verb = "created"
 	}
 	fmt.Printf("epic     %-8s %s\n", verb, res.Ref.URL)
+	if res.Type != "" {
+		fmt.Printf("  type     %s\n", res.Type)
+	}
 	if len(res.Labels) > 0 {
 		fmt.Printf("  labels   %s\n", strings.Join(res.Labels, ", "))
 	}

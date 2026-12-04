@@ -652,14 +652,17 @@ specsync spinoff -from my-change -text "fix X" -dry-run  # free text
 
 Extracts text from the parent's task (or uses `-text`), scaffolds a new change
 with a seeded `proposal.md`, marks the parent task as moved (`[>] moved: <child>`),
-and links the two.
+and links the two. `-kind bug|task|followup` records the kind in the child's
+`specsync.yml`, so the sync that creates its issue sets the `Bug` or `Task` issue
+type (see [Issue types](#issue-types)).
 
 ### `epic` — create a coordination issue and wire children
 
 Mints a coordination issue and attaches all children as `## Related`
-cross-references (the children's labels are left as they are). Pass `-labels`
-to give a new epic the `specsync` and `type:epic` labels; without it the epic is
-found by its body marker alone. Labels are set only when the epic is created: a
+cross-references (the children's labels are left as they are). A new epic
+gets the `Epic` issue type where the repo offers it. Pass `-labels` to give it the
+`specsync` label too, and `type:epic` when the repo has no `Epic` type; without
+either the epic is found by its body marker alone. Labels are set only when the epic is created: a
 later run, with or without `-labels`, leaves an existing epic's labels as they
 are. Idempotent — re-running with the same title finds the existing
 epic instead of duplicating. Children can be local change slugs (synced first if
@@ -708,6 +711,41 @@ specsync reads this file with a small built-in parser for a YAML subset: block m
 quoted and bare scalars, and `#` comments. Anchors, aliases, tags, multi-line scalars, nested
 inline collections, duplicate keys and tab indentation are errors reported with their line number.
 Nested keys never act as top-level ones, so `board:` inside a section does not change the board.
+
+### Issue types
+
+specsync gives the issues it creates a kind: `epic`, `bug`, `task` or
+`followup`. On GitHub it looks up the repository's issue types once per run and
+sets the one type the kind maps to, on new issues only:
+
+| Kind | Type |
+|---|---|
+| `epic` | `Epic` |
+| `bug` | `Bug` |
+| `task`, `followup` | `Task` |
+
+The match is exact (case-insensitive, enabled types only); no other type is
+substituted, so a repository with `Task, Bug, Feature` gets no type on an epic.
+Without the type, the kind label (`type:epic`, `kind:bug`, `kind:task`,
+`kind:followup`) is added only with `-labels`. A repository without issue types
+(none set up, GitHub Enterprise without them) gets one notice and no types; a
+type that cannot be set is one notice, never a failed sync. Existing issues are
+never changed.
+
+Map a kind to your own type, rename the kind labels, or turn types off:
+
+```yaml
+# openspec/specsync.yml
+issue_types:        # or: issue_types: none
+  epic: Feature
+  bug: Defect
+  followup: none    # no type for this kind
+kind_labels:
+  bug: defect
+```
+
+An issue counts as an epic when its type is the epic's type, it has the
+`type:epic` label, or its body starts with specsync's epic marker.
 
 ### Your flow, gates and the next step
 
@@ -1150,7 +1188,9 @@ WorkItem                          ->  issue       (via a pluggable provider)
   The intake flow keeps its own label: `idea` creates its issue with
   `stage:intake`, and `pull` removes it.
   The same opt-in covers epics (`type:epic`), slices (`type:slice`) and
-  spin-offs: a new one gets no managed label without `-labels`. Epic and slice
+  spin-offs (`kind:*`): a new one gets no managed label without `-labels`, and
+  no kind label when the repo offers its issue type (see
+  [Issue types](#issue-types)). Epic and slice
   labels are set only at creation; an existing epic's or slice's labels are
   left as they are on every later run. `type:*` and `kind:*` labels are never
   removed by any sync.

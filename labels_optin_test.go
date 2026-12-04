@@ -27,11 +27,22 @@ type fakeGH struct {
 	searchMisses  bool // the search index lags: every --search listing is empty
 	failLinks     int  // fail this many addSubIssue calls
 	failSubIssues bool // fail every subIssues read
+
+	issueTypes     []string // enabled issue types the repo offers; nil = none
+	disabledTypes  []string // types that exist but are disabled
+	failTypeLookup bool     // the issueTypes query errors
+	failSetType    bool     // every type PATCH is refused
+	failTypeView   bool     // gh issue view --json ...issueType errors (old gh, GHES)
+	typeViewFails  int      // issue views rejected for the issueType field
+	typeLookups    int      // issueTypes queries made
+	typesSet       []string // every type set, as "<number>=<type>"
+	notices        strings.Builder
 }
 
 type fakeGHIssue struct {
 	title, body string
 	labels      []string
+	issueType   string
 }
 
 func newFakeGH() *fakeGH { return &fakeGH{issues: map[int]*fakeGHIssue{}, parent: map[int]int{}} }
@@ -51,7 +62,11 @@ func (f *fakeGH) labelsOf(ref Ref) []string {
 	return l
 }
 
-func (f *fakeGH) provider() *GitHubProvider { return NewGitHubProviderFuncWithRepo("o/r", f.run) }
+func (f *fakeGH) provider() *GitHubProvider {
+	p := NewGitHubProviderFuncWithRepo("o/r", f.run)
+	p.notices = &f.notices
+	return p
+}
 
 var graphqlNumber = regexp.MustCompile(`number=(\d+)`)
 
@@ -80,7 +95,11 @@ func (f *fakeGH) run(_ context.Context, args ...string) (string, error) {
 		for _, l := range iss.labels {
 			labels = append(labels, label{l})
 		}
-		b, _ := json.Marshal(map[string]any{"number": n, "url": f.url(n), "title": iss.title, "body": iss.body, "state": "OPEN", "labels": labels})
+		var issueType any
+		if iss.issueType != "" {
+			issueType = map[string]string{"name": iss.issueType}
+		}
+		b, _ := json.Marshal(map[string]any{"number": n, "url": f.url(n), "title": iss.title, "body": iss.body, "state": "OPEN", "labels": labels, "issueType": issueType})
 		return string(b)
 	}
 	switch {
@@ -111,7 +130,20 @@ func (f *fakeGH) run(_ context.Context, args ...string) (string, error) {
 		f.issues[f.next] = &fakeGHIssue{title: one("--title"), body: one("--body"), labels: flags("--label")}
 		f.added = append(f.added, flags("--label")...)
 		return f.url(f.next), nil
+	case args[0] == "api" && args[1] == "-X" && args[2] == "PATCH":
+		n, _ := strconv.Atoi(args[3][strings.LastIndex(args[3], "/")+1:])
+		if f.failSetType {
+			return "", fmt.Errorf("HTTP 403: Resource not accessible by integration")
+		}
+		t, _ := strings.CutPrefix(one("-f"), "type=")
+		f.issues[n].issueType = t
+		f.typesSet = append(f.typesSet, fmt.Sprintf("%d=%s", n, t))
+		return "{}", nil
 	case args[0] == "issue" && args[1] == "view":
+		if f.failTypeView && strings.Contains(one("--json"), "issueType") {
+			f.typeViewFails++
+			return "", fmt.Errorf("Unknown JSON field: \"issueType\"")
+		}
 		n, _ := strconv.Atoi(args[2])
 		if _, ok := f.issues[n]; !ok {
 			return "", fmt.Errorf("no issue %d", n)
@@ -148,6 +180,19 @@ func (f *fakeGH) run(_ context.Context, args ...string) (string, error) {
 			num, _ = strconv.Atoi(m[1])
 		}
 		switch {
+		case strings.Contains(joined, "issueTypes"):
+			f.typeLookups++
+			if f.failTypeLookup {
+				return "", fmt.Errorf("Field 'issueTypes' doesn't exist on type 'Repository'")
+			}
+			var nodes []string
+			for _, t := range f.issueTypes {
+				nodes = append(nodes, fmt.Sprintf(`{"name":%q,"isEnabled":true}`, t))
+			}
+			for _, t := range f.disabledTypes {
+				nodes = append(nodes, fmt.Sprintf(`{"name":%q,"isEnabled":false}`, t))
+			}
+			return `{"data":{"repository":{"issueTypes":{"nodes":[` + strings.Join(nodes, ",") + `]}}}}`, nil
 		case strings.Contains(joined, "addSubIssue"):
 			if f.failLinks > 0 {
 				f.failLinks--

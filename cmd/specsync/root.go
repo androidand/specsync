@@ -96,6 +96,7 @@ func resolveRootUnchecked(fs *flag.FlagSet, openspec, store *string) specsync.Re
 	if err != nil {
 		fail(err)
 	}
+	specRootDir = root.Dir
 	return root
 }
 

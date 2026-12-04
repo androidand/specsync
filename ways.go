@@ -58,6 +58,7 @@ type Ways struct {
 	Text      TextConfig
 	Cleanup   CleanupConfig
 	Sync      SyncConfig
+	Kinds     KindConfig // issue_types: and kind_labels:
 	// Reserved lists keys that are accepted but not used yet.
 	Reserved []ConfigIssue
 }
@@ -83,7 +84,7 @@ var presets = map[string][]string{
 
 func presetNames() string { return "minimal, pr-review, strict" }
 
-var topLevelKeys = []string{"board", "ideas_repo", "flow", "gates", "worktrees", "text", "cleanup", "sync", "save", "pr"}
+var topLevelKeys = []string{"board", "ideas_repo", "flow", "gates", "worktrees", "text", "cleanup", "sync", "save", "pr", "issue_types", "kind_labels"}
 
 var sectionKeys = map[string][]string{
 	"worktrees": {"dir", "branch", "path", "hooks", "launcher"},
@@ -222,6 +223,7 @@ func ParseWays(data []byte) (Ways, []ConfigIssue) {
 	if n := root.Get("gates"); n != nil {
 		w.readGates(n, root.KeyLine["gates"], add)
 	}
+	w.readKinds(root, add)
 	for _, sec := range []string{"worktrees", "text", "cleanup", "sync", "save", "pr"} {
 		n := root.Get(sec)
 		if n == nil {

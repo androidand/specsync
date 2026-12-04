@@ -93,6 +93,7 @@ func (cm *overviewCmd) Run(ctx context.Context, args []string) error {
 	ov, err := specsync.BuildOverview(ctx, specsync.OverviewOptions{
 		Workspace: specsync.WorkspaceOptions{Roots: roots},
 		Topology: specsync.TopologyOptions{
+			Kinds:           kindConfig(),
 			LocalOnly:       *cm.state == "off",
 			Cache:           requestCache(),
 			RefreshRequests: *cm.state == "fresh",

@@ -115,7 +115,13 @@
     "group": "collaborate",
     "icon": "idempotent",
     "title": "Cross-repo epic scaffolding",
-    "body": "<code>specsync epic \"Feature X\" --repo org/planning --child org/backend#12 --child frontend-slug</code> mints a coordination issue and wires every child — local change or existing issue, any repo — to it, idempotently. Labels stay opt-in here too: a new epic gets <code>type:epic</code> only with <code>-labels</code>, and an existing epic's or child's labels are left as they are."
+    "body": "<code>specsync epic \"Feature X\" --repo org/planning --child org/backend#12 --child frontend-slug</code> mints a coordination issue and wires every child — local change or existing issue, any repo — to it, idempotently. A new epic gets the <code>Epic</code> issue type where the repo offers it; labels stay opt-in: <code>type:epic</code> only with <code>-labels</code> and no Epic type, and an existing epic's or child's labels are left as they are."
+  },
+  {
+    "group": "collaborate",
+    "icon": "idempotent",
+    "title": "GitHub issue types",
+    "body": "New epics get the <code>Epic</code> issue type and <code>spinoff -kind bug|task|followup</code> issues get <code>Bug</code> or <code>Task</code>, when the repo offers exactly that type. No guessing: a repo without the type gets no type, the kind label only with <code>-labels</code>, and <code>issue_types:</code> in <code>openspec/specsync.yml</code> maps kinds to your own types or turns them off. Existing issues are never changed."
   },
   {
     "group": "collaborate",

@@ -17,6 +17,7 @@ type SpinoffOptions struct {
 	Text        string // discovery text (free text mode)
 	Slug        string // child change slug; derived from text when empty
 	Repo        string // target repo as owner/name; "" = same as parent
+	Kind        string // bug, task or followup: the child's issue gets that type when created; "" = none
 	DryRun      bool
 }
 
@@ -30,6 +31,7 @@ type SpinoffResult struct {
 	ParentTask  string // the task text that was moved
 	ParentTaskN int    // the 1-based task index that was moved
 	Linked      bool   // whether parent↔child links were recorded
+	Kind        string // the kind recorded in the child's specsync.yml
 }
 
 // Spinoff spawns a new linked change from a discovery or task in an existing
@@ -38,6 +40,10 @@ type SpinoffResult struct {
 func Spinoff(ctx context.Context, opts SpinoffOptions) (SpinoffResult, error) {
 	if strings.TrimSpace(opts.Parent) == "" {
 		return SpinoffResult{}, fmt.Errorf("spinoff: parent change is required")
+	}
+	kind, err := ParseKind(opts.Kind)
+	if err != nil || kind == KindEpic {
+		return SpinoffResult{}, fmt.Errorf("spinoff: -kind must be bug, task or followup, got %q", opts.Kind)
 	}
 
 	parent, err := LoadChangeBySlug(opts.OpenSpecDir, opts.Parent)
@@ -117,6 +123,7 @@ func Spinoff(ctx context.Context, opts SpinoffOptions) (SpinoffResult, error) {
 		Proposal:    proposal,
 		ParentTask:  taskText,
 		ParentTaskN: taskN,
+		Kind:        kind,
 	}
 
 	if opts.DryRun {
@@ -137,6 +144,12 @@ func Spinoff(ctx context.Context, opts SpinoffOptions) (SpinoffResult, error) {
 	emptyTasks := "- [ ] TODO\n"
 	if err := os.WriteFile(filepath.Join(childDir, "tasks.md"), []byte(emptyTasks), 0o644); err != nil {
 		return SpinoffResult{}, fmt.Errorf("write child tasks: %w", err)
+	}
+
+	// The kind goes in the child's committed config, so the sync that creates
+	// its issue sets the matching type.
+	if err := WriteChangeKind(childDir, kind); err != nil {
+		return SpinoffResult{}, fmt.Errorf("write child kind: %w", err)
 	}
 
 	// Mark the parent task as moved (if in task mode).
