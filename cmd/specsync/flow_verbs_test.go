@@ -776,21 +776,25 @@ func TestSaveAllowOverridesAReviewedFalsePositiveAndSaysSo(t *testing.T) {
 
 func TestOpenRequestLookupFallsBackToADirectQueryWhenTheListingIsTruncated(t *testing.T) {
 	set := specsync.ChangeRequestSet{Truncated: true}
-	direct := func(context.Context, string) (int, error) { return 7, nil }
-	if n, err := openRequestFrom(context.Background(), set, "feat/x", direct); err != nil || n != 7 {
-		t.Fatalf("a truncated listing without a match asks directly: %d %v", n, err)
+	direct := func(context.Context, string) (specsync.ChangeRequest, error) {
+		return specsync.ChangeRequest{Number: 7}, nil
 	}
-	failing := func(context.Context, string) (int, error) { return 0, errors.New("gh down") }
+	if r, err := openRequestFrom(context.Background(), set, "feat/x", direct); err != nil || r.Number != 7 {
+		t.Fatalf("a truncated listing without a match asks directly: %d %v", r.Number, err)
+	}
+	failing := func(context.Context, string) (specsync.ChangeRequest, error) {
+		return specsync.ChangeRequest{}, errors.New("gh down")
+	}
 	if _, err := openRequestFrom(context.Background(), set, "feat/x", failing); err == nil {
 		t.Fatal("when the direct query fails too the state is unknown, not zero")
 	}
 	set.Truncated = false
-	if n, err := openRequestFrom(context.Background(), set, "feat/x", failing); err != nil || n != 0 {
-		t.Fatalf("a complete listing with no match is a real zero: %d %v", n, err)
+	if r, err := openRequestFrom(context.Background(), set, "feat/x", failing); err != nil || r.Number != 0 {
+		t.Fatalf("a complete listing with no match is a real zero: %d %v", r.Number, err)
 	}
-	set = specsync.ChangeRequestSet{Truncated: true, Requests: []specsync.ChangeRequest{{Number: 3, State: "open", Branch: "feat/x"}}}
-	if n, err := openRequestFrom(context.Background(), set, "feat/x", failing); err != nil || n != 3 {
-		t.Fatalf("a match needs no second query: %d %v", n, err)
+	set = specsync.ChangeRequestSet{Truncated: true, Requests: []specsync.ChangeRequest{{Number: 3, State: "open", Branch: "feat/x", URL: "u"}}}
+	if r, err := openRequestFrom(context.Background(), set, "feat/x", failing); err != nil || r.Number != 3 || r.URL != "u" {
+		t.Fatalf("a match needs no second query: %+v %v", r, err)
 	}
 }
 

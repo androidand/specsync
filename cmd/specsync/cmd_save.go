@@ -54,21 +54,21 @@ func configRoot(ctx context.Context, fs *flag.FlagSet, cwd string) string {
 // openRequestFrom reads the open request for branch out of a listing. A
 // truncated listing with no match may simply be missing it, so the direct
 // query decides; if that fails too the state is unknown.
-func openRequestFrom(ctx context.Context, set specsync.ChangeRequestSet, branch string, direct func(context.Context, string) (int, error)) (int, error) {
+func openRequestFrom(ctx context.Context, set specsync.ChangeRequestSet, branch string, direct func(context.Context, string) (specsync.ChangeRequest, error)) (specsync.ChangeRequest, error) {
 	for _, r := range set.Requests {
 		if r.Branch == branch && r.State == "open" && !r.Fork {
-			return r.Number, nil
+			return r, nil
 		}
 	}
 	if set.Truncated {
 		return direct(ctx, branch)
 	}
-	return 0, nil
+	return specsync.ChangeRequest{}, nil
 }
 
-func directOpenRequest(repo string) func(context.Context, string) (int, error) {
-	return func(ctx context.Context, branch string) (int, error) {
-		args := []string{"pr", "list", "--head", branch, "--state", "open", "--json", "number", "--limit", "5"}
+func directOpenRequest(repo string) func(context.Context, string) (specsync.ChangeRequest, error) {
+	return func(ctx context.Context, branch string) (specsync.ChangeRequest, error) {
+		args := []string{"pr", "list", "--head", branch, "--state", "open", "--json", "number,url", "--limit", "5"}
 		if repo != "" {
 			args = append(args, "--repo", repo)
 		}
@@ -76,32 +76,44 @@ func directOpenRequest(repo string) func(context.Context, string) (int, error) {
 		cmd := exec.CommandContext(ctx, "gh", args...)
 		cmd.Stdout, cmd.Stderr = &out, &errb
 		if err := cmd.Run(); err != nil {
-			return 0, fmt.Errorf("gh pr list: %s", strings.TrimSpace(errb.String()))
+			return specsync.ChangeRequest{}, fmt.Errorf("gh pr list: %s", strings.TrimSpace(errb.String()))
 		}
 		var rows []struct {
-			Number int `json:"number"`
+			Number int    `json:"number"`
+			URL    string `json:"url"`
 		}
 		if err := json.Unmarshal(out.Bytes(), &rows); err != nil {
-			return 0, err
+			return specsync.ChangeRequest{}, err
 		}
 		if len(rows) > 0 {
-			return rows[0].Number, nil
+			return specsync.ChangeRequest{Number: rows[0].Number, URL: rows[0].URL, Branch: branch, State: "open"}, nil
 		}
-		return 0, nil
+		return specsync.ChangeRequest{}, nil
 	}
 }
 
-func openRequestFor(repo string) func(ctx context.Context, branch string) (int, error) {
-	return func(ctx context.Context, branch string) (int, error) {
+// openRequestLookup finds the open request for a branch: Number 0 when none.
+func openRequestLookup(repo string) func(ctx context.Context, branch string) (specsync.ChangeRequest, error) {
+	return func(ctx context.Context, branch string) (specsync.ChangeRequest, error) {
 		src, ok := makeProvider(repo, false, "github", "").(specsync.ChangeRequestSource)
 		if !ok {
-			return 0, fmt.Errorf("the provider cannot list pull requests")
+			return specsync.ChangeRequest{}, fmt.Errorf("the provider cannot list pull requests")
 		}
 		set, err := src.ChangeRequests(ctx)
 		if err != nil {
-			return 0, err
+			return specsync.ChangeRequest{}, err
 		}
 		return openRequestFrom(ctx, set, branch, directOpenRequest(repo))
+	}
+}
+
+// openRequestFor is openRequestLookup reduced to the number, as PushGuards
+// takes it.
+func openRequestFor(repo string) func(ctx context.Context, branch string) (int, error) {
+	lookup := openRequestLookup(repo)
+	return func(ctx context.Context, branch string) (int, error) {
+		r, err := lookup(ctx, branch)
+		return r.Number, err
 	}
 }
 
