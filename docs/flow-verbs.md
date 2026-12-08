@@ -11,15 +11,16 @@ judgement in it and call these verbs for the mechanics. Local conventions move t
 | commit, refuse secrets and trailers, push | `specsync save -m ... [-push]` | `save.forbid_trailers`, `save.forbid_files` |
 | lint, types, tests, then remember it passed | `specsync gates` | `gates:` |
 | rebase or merge the base | `specsync update [-apply]` | `sync:` |
-| check readiness, open the pull request | `specsync pr prep`, `specsync pr open` | `pr.confirm` |
+| check readiness, open the pull request | `specsync pr prep`, `specsync pr open [-push] [-sync]` | `pr.confirm`, `pr.forbid_title`, `pr.forbid_body` |
 | stop for the day | `specsync park -m ...` | |
 
 Things to know:
 
 - Commands in the config run only after `specsync trust -yes`; read what `specsync trust` prints first.
 - `save` never stages untracked files unless named with `-add`, and never pushes without `-push`.
-- `pr open` never pushes and refuses unless `pr prep` passes. Only a failed size check can be waived,
-  with `-confirm oversized`.
+- `pr open` refuses unless `pr prep` passes and no pull request is open. Only a failed size check can be waived,
+  with `-confirm oversized`. It pushes only with `-push` (the guards of `save -push`), and `-sync` marks the change
+  `in-review` and syncs it after the request is created.
 - Every verb has a dry run, and `specsync next` still names the step you are on.
 
 ## Where worktrees go
