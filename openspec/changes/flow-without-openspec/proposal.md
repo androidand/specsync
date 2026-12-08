@@ -10,12 +10,16 @@ change, and the branch-to-change link `start` records is never read.
 
 ## What
 
-- `workspace setup|archive` exits 0 with a note when there is no `openspec/`, as its help says.
-- `start <slug>` in a repository with a scratch spec moves that change into the new worktree's scratch `openspec/`
-  (still git-excluded), so later verbs find it. The worktree copy is the only live one: the main checkout keeps a
-  one-line stub naming the worktree, which `next` skips and a second `start` follows to the existing worktree.
+- `workspace setup|archive` exits 0 with a note when the repository has no `openspec/`, as its help says.
+- A verb run in a linked worktree that has no `openspec/` of its own reads the main checkout's (found through the git
+  common dir), so a scratch change stays where `init` made it and is found from the worktree `start` created, by the
+  `branch.<b>.specsyncChange` link or the branch name. Nothing is copied or moved.
 - `park` without a change commits and notes in the commit only; `pr-body` says there is no change instead of failing.
-- Branch-to-change matching accepts every conventional type prefix and reads `branch.<b>.specsyncChange` first.
+  "No `openspec/`" is judged from the repository, not the working directory, so a subdirectory of a repository with
+  specs never takes that path. `pr-body -change <slug>` with no `openspec/` fails: the named change is not found.
+- Branch-to-change matching reads `branch.<b>.specsyncChange` first and then accepts every conventional type prefix
+  (plus `feature/`, `bugfix/`, `hotfix/`) from one shared list; a change linked to another branch is not matched by
+  name.
 
 ## Out of scope
 
@@ -23,5 +27,5 @@ Gates and other sections from the user config (#251).
 
 ## Release note
 
-The `workspace` hook, `park` and `pr-body` no longer fail in repositories without OpenSpec, a scratch change follows
-`start` into its worktree, and every conventional branch type matches its change.
+The `workspace` hook, `park` and `pr-body` no longer fail in repositories without OpenSpec, verbs run in a worktree
+find a scratch change in the main checkout, and every conventional branch type matches its change.
