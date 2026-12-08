@@ -88,7 +88,8 @@ func branchName(ctx context.Context, dir, head string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// matchedChange finds the one change a branch belongs to, by slug or by issue
+// matchedChange finds the one change a branch belongs to: the change `specsync
+// start` linked it to (branch.<name>.specsyncChange), else by slug or by issue
 // number in its name, as status does. With no specs, or no single match, it
 // returns nil.
 func matchedChange(ctx context.Context, fs *flag.FlagSet, openspec, store *string, dir, head string) *specsync.Change {
@@ -103,6 +104,14 @@ func matchedChange(ctx context.Context, fs *flag.FlagSet, openspec, store *strin
 	name := branchName(ctx, dir, head)
 	if name == "" {
 		return nil
+	}
+	// The link `specsync start` records wins over guessing from the name.
+	if linked, err := exec.CommandContext(ctx, "git", "-C", dir, "config", "branch."+name+".specsyncChange").Output(); err == nil {
+		for _, c := range changes {
+			if !c.Archived && c.Slug == strings.TrimSpace(string(linked)) {
+				return &c
+			}
+		}
 	}
 	issue := ""
 	if m := branchIssue.FindStringSubmatch(name); m != nil {

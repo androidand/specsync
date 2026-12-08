@@ -115,6 +115,42 @@ func TestBranchMatchesChange(t *testing.T) {
 			want:   false,
 		},
 		{
+			name:   "docs prefix",
+			branch: "docs/update-readme",
+			slug:   "update-readme",
+			want:   true,
+		},
+		{
+			name:   "perf prefix",
+			branch: "perf/update-readme",
+			slug:   "update-readme",
+			want:   true,
+		},
+		{
+			name:   "test prefix",
+			branch: "test/update-readme",
+			slug:   "update-readme",
+			want:   true,
+		},
+		{
+			name:   "build prefix",
+			branch: "build/update-readme",
+			slug:   "update-readme",
+			want:   true,
+		},
+		{
+			name:   "ci prefix",
+			branch: "ci/update-readme",
+			slug:   "update-readme",
+			want:   true,
+		},
+		{
+			name:   "unknown prefix",
+			branch: "wip/update-readme",
+			slug:   "update-readme",
+			want:   false,
+		},
+		{
 			name:   "no match partial",
 			branch: "feat/pr-issue",
 			slug:   "pr-issue-traceability",

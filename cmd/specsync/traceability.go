@@ -265,24 +265,24 @@ func ensureNoDuplicateReference(body string, allComplete bool, issueID string) s
 	return strings.Join(cleaned, "\n")
 }
 
-// branchMatchesChange reports whether a PR head branch name belongs to a change.
-// Matches exact slug or common prefixes like "feat/<slug>", "feature/<slug>".
+// branchMatchesChange reports whether a PR head branch name belongs to a change:
+// the slug itself, or <type>/<slug> for any conventional commit type (and
+// feature/), where the slug may be followed by more path segments.
 func branchMatchesChange(branch, slug string) bool {
 	if branch == slug {
 		return true
 	}
-	// Strip common prefixes.
-	for _, prefix := range []string{"feat/", "feature/", "fix/", "chore/", "refactor/"} {
-		if strings.HasPrefix(branch, prefix) {
-			rest := strings.TrimPrefix(branch, prefix)
-			// Slug might be the first component before a slash.
-			if idx := strings.Index(rest, "/"); idx >= 0 {
-				rest = rest[:idx]
-			}
-			if rest == slug {
-				return true
-			}
-		}
+	typ, rest, ok := strings.Cut(branch, "/")
+	if !ok || !branchTypes[typ] {
+		return false
 	}
-	return false
+	if idx := strings.Index(rest, "/"); idx >= 0 {
+		rest = rest[:idx]
+	}
+	return rest == slug
 }
+
+// branchTypes are the branch prefixes branchMatchesChange strips: the
+// conventional commit types, and feature.
+var branchTypes = map[string]bool{"feat": true, "feature": true, "fix": true, "chore": true, "docs": true, "refactor": true,
+	"test": true, "perf": true, "build": true, "ci": true, "style": true, "revert": true}

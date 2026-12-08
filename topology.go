@@ -321,6 +321,10 @@ func BuildTopology(ctx context.Context, opts TopologyOptions) (*Topology, error)
 			addStatus("git worktree list failed in %s: %v", storePath, err)
 			return nil
 		}
+		links := branchChangeLinks(ctx, storePath)
+		for i := range es {
+			es[i].change = links[es[i].branch]
+		}
 		worktrees[storePath] = es
 		return es
 	}
@@ -742,6 +746,24 @@ func hasEpicMarker(body string) bool {
 type worktreeEntry struct {
 	path   string
 	branch string // short branch name (e.g. "feat/159-x"); "" when detached or bare
+	change string // the change `specsync start` linked the branch to, if any
+}
+
+// branchChangeLinks reads the branch-to-change links `specsync start` records
+// (branch.<name>.specsyncChange), keyed by branch. A failed read is no links.
+func branchChangeLinks(ctx context.Context, repoDir string) map[string]string {
+	out, err := gitIn(ctx, repoDir, "config", "--get-regexp", `^branch\..*\.specsyncchange$`)
+	links := map[string]string{}
+	if err != nil {
+		return links
+	}
+	for _, line := range strings.Split(out, "\n") {
+		key, slug, ok := strings.Cut(line, " ")
+		if name, found := strings.CutSuffix(strings.TrimPrefix(key, "branch."), ".specsyncchange"); ok && found {
+			links[name] = strings.TrimSpace(slug)
+		}
+	}
+	return links
 }
 
 // gitWorktreeListReal shells out to `git -C repoDir worktree list --porcelain`.
@@ -793,12 +815,19 @@ func listWorktrees(ctx context.Context, run func(context.Context, string) (strin
 	return entries, nil
 }
 
-// worktreeBranchPattern matches this repo's branch convention: feat/<issue>-<slug>.
-var worktreeBranchPattern = regexp.MustCompile(`^feat/\d+-(.+)$`)
+// worktreeBranchPattern matches <type>/<issue>-<slug> for every conventional
+// commit type, and feature/.
+var worktreeBranchPattern = regexp.MustCompile(`^(?:feat|feature|fix|chore|docs|refactor|test|perf|build|ci|style|revert)/\d+-(.+)$`)
 
-// matchWorktree finds the worktree for a change: first by branch name
-// (feat/<n>-<slug>), then by directory basename, per agent-topology-command.
+// matchWorktree finds the worktree for a change: first by the link start
+// recorded, then by branch name (<type>/<n>-<slug>), then by directory
+// basename, per agent-topology-command.
 func matchWorktree(entries []worktreeEntry, slug string) (branch, path string, ok bool) {
+	for _, e := range entries {
+		if e.change == slug {
+			return e.branch, e.path, true
+		}
+	}
 	for _, e := range entries {
 		if m := worktreeBranchPattern.FindStringSubmatch(e.branch); m != nil && m[1] == slug {
 			return e.branch, e.path, true
