@@ -445,6 +445,9 @@ func protectedBranch(ctx context.Context, row ChangeTopology) string {
 			protected = append(protected, stripRemote(out, remotes))
 		}
 	}
+	if base, err := DefaultBase(ctx, row.Store); err == nil {
+		protected = append(protected, stripRemote(base, remotes))
+	}
 	for _, p := range protected {
 		if p == b {
 			return "protected branch " + b + ": it is a base or default branch"

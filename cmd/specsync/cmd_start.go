@@ -190,6 +190,21 @@ func branchTypeFor(fs *flag.FlagSet, typ string, item *specsync.FetchedItem) str
 	return specsync.IssueBranchType(*item)
 }
 
+// worktreeWays is the worktrees: config for a command that makes a worktree,
+// and the root it was read from; -worktree-dir (flagDir), else
+// $SPECSYNC_WORKTREE_DIR, wins over worktrees.dir.
+func worktreeWays(ctx context.Context, fs *flag.FlagSet, dir, flagDir string) (specsync.Ways, string) {
+	root := configRoot(ctx, fs, dir)
+	ways := loadWaysOrFail(root)
+	if flagDir == "" {
+		flagDir = os.Getenv("SPECSYNC_WORKTREE_DIR")
+	}
+	if flagDir != "" {
+		ways.Worktrees.Dir = flagDir
+	}
+	return ways, root
+}
+
 // startLauncher returns the Orca CLI that should create a new worktree, or ""
 // for git. The flag wins over the config; both default to git.
 func startLauncher(flagValue, configValue string, getenv func(string) string, lookPath func(string) (string, error), goos string) (string, error) {

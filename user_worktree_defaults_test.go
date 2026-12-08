@@ -149,7 +149,7 @@ func TestIssueSlugMatchesWhatPullDerives(t *testing.T) {
 	}
 }
 
-func TestPullWorktreePlanNamesTheFolderAfterTheChange(t *testing.T) {
+func TestWorktreePlanNamesTheFolderAfterTheChange(t *testing.T) {
 	writeUserConfig(t, userWorktrees)
 	ws := t.TempDir()
 	repo := filepath.Join(ws, "portal")
@@ -157,7 +157,7 @@ func TestPullWorktreePlanNamesTheFolderAfterTheChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	w, _ := LoadWays(repo)
-	p, branch := PullWorktreePlan(w, repo, "portal", "4656", "organisation-info", "", "", "")
+	p, branch := WorktreePlan(w.Worktrees, repo, "", "4656", "organisation-info")
 	if p != filepath.Join(ws, "worktrees", "portal", "4656-organisation-info") || branch != "feat/4656-organisation-info" {
 		t.Fatalf("got %s on %s", p, branch)
 	}

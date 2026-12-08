@@ -1067,4 +1067,75 @@ func TestPullWorktreeKeepsADerivedNameFromOverwritingAChange(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(wt, "openspec", "changes", "add-x-2", "proposal.md")); err != nil {
 		t.Fatalf("the issue is pulled into add-x-2: %v\n%s", err, out)
 	}
+	if link := gitConfigOut(t, repo, "branch.feat/7-add-x.specsyncChange"); link != "add-x-2" {
+		t.Fatalf("the branch is linked to the change the pull made, got %q", link)
+	}
+}
+
+func TestPullWorktreeMakesTheWorktreeLikeStart(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	marker := filepath.Join(t.TempDir(), "hook-ran")
+	repo, env := startRepoCLI(t, "worktrees:\n  dir: ../wt\n  hooks:\n    - touch "+marker+"\n")
+	env = ghIssueStub(t, env, `{"number":9,"url":"https://github.com/acme/app/issues/9","title":"Add the header","body":"","state":"OPEN","labels":[]}`)
+	if out, err := runIn(t, bin, repo, env, "pull", "-issue", "9", "-worktree", "-repo", "acme/app"); err == nil || !strings.Contains(out, "trust") {
+		t.Fatalf("hooks need trust first, as for start: err=%v\n%s", err, out)
+	}
+	if out, err := runIn(t, bin, repo, env, "trust", "-yes"); err != nil {
+		t.Fatalf("trust: %v\n%s", err, out)
+	}
+	out, err := runIn(t, bin, repo, env, "pull", "-issue", "9", "-worktree", "-repo", "acme/app", "-type", "fix", "-dry-run")
+	if err != nil || !strings.Contains(out, "branch: fix/9-add-the-header") || !strings.Contains(out, "clone-add-the-header") {
+		t.Fatalf("-type fix names the branch, the folder follows start: err=%v\n%s", err, out)
+	}
+	out, err = runIn(t, bin, repo, env, "pull", "-issue", "9", "-worktree", "-repo", "acme/app")
+	if err != nil {
+		t.Fatalf("pull -worktree: %v\n%s", err, out)
+	}
+	wt := filepath.Join(filepath.Dir(repo), "wt", "clone-add-the-header")
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("the start hook must run in the new worktree:\n%s", out)
+	}
+	if b, err := exec.Command("git", "-C", wt, "rev-parse", "--abbrev-ref", "@{u}").CombinedOutput(); err == nil {
+		t.Fatalf("the branch must have no upstream, got %s", b)
+	}
+	if _, err := os.Stat(filepath.Join(wt, "openspec", "changes", "add-the-header", "proposal.md")); err != nil {
+		t.Fatalf("the pull runs inside the worktree:\n%s", out)
+	}
+}
+
+func TestStartPullAndSliceStartAgreeOnTheLayout(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	repo, env := startRepoCLI(t, "worktrees:\n  dir: ../wt\n")
+	os.WriteFile(filepath.Join(repo, "openspec", "changes", "add-x", "tasks.md"), []byte("## Slice 1: A\ncontract: a\n- [ ] 1.1 a\n"), 0o644)
+	commitAll(t, repo, "slices")
+	linked := filepath.Join(repo, "openspec", "changes", "add-x", ".specsync")
+	os.MkdirAll(linked, 0o755)
+	os.WriteFile(filepath.Join(linked, "refs.json"), []byte(`{"github":{"provider":"github","id":"7","url":"https://github.com/acme/app/issues/7"}}`), 0o644)
+	for _, labels := range []string{`[]`, `[{"name":"bug"}]`} {
+		env := ghIssueStub(t, env, `{"number":7,"url":"https://github.com/acme/app/issues/7","title":"Add x","body":"<!-- specsync:change=add-x -->","state":"OPEN","labels":`+labels+`}`)
+		typ := "feat"
+		if labels != `[]` {
+			typ = "fix"
+		}
+		path := filepath.Join("wt", "clone-add-x")
+		branch := typ + "/7-add-x"
+		out, err := runIn(t, bin, repo, env, "start", "add-x", "-dry-run")
+		if err != nil || !strings.Contains(out, path+" on branch "+branch) {
+			t.Fatalf("start: want %s on %s: err=%v\n%s", path, branch, err, out)
+		}
+		out, err = runIn(t, bin, repo, env, "pull", "-issue", "7", "-worktree", "-repo", "acme/app", "-dry-run")
+		if err != nil || !strings.Contains(out, path+"\n") || !strings.Contains(out, "branch: "+branch) {
+			t.Fatalf("pull -worktree: want %s on %s: err=%v\n%s", path, branch, err, out)
+		}
+		out, err = runIn(t, bin, repo, env, "slice", "start", "-change", "add-x", "-dry-run", "1")
+		if err != nil || !strings.Contains(out, branch+"-slice-1") || !strings.Contains(out, path+"-slice-1") {
+			t.Fatalf("slice start: want %s-slice-1 on %s-slice-1: err=%v\n%s", path, branch, err, out)
+		}
+	}
+}
+
+func gitConfigOut(t *testing.T, repo, key string) string {
+	t.Helper()
+	out, _ := exec.Command("git", "-C", repo, "config", key).Output()
+	return strings.TrimSpace(string(out))
 }

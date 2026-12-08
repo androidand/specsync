@@ -218,3 +218,29 @@ func TestStartResumesABranchOfAnotherTypeThatIsOnlyOnOrigin(t *testing.T) {
 		t.Fatalf("the local branch tracks its origin branch, got %q", up)
 	}
 }
+
+func TestStartBasesOnTheFetchedDefaultBranchAndDistrustsAStaleOriginHead(t *testing.T) {
+	clone := startRepo(t, "flow: minimal\n")
+	gitFixture(t, clone, "push", "-q", "origin", "main")
+	origin := strings.TrimSpace(gitOutT(t, clone, "remote", "get-url", "origin"))
+	// Someone else moves main on; this clone has not fetched it.
+	other := filepath.Join(t.TempDir(), "other")
+	gitFixture(t, filepath.Dir(other), "clone", "-q", origin, other)
+	commitFile(t, other, "b.txt", "b\n")
+	gitFixture(t, other, "push", "-q", "origin", "HEAD:main")
+	want := strings.TrimSpace(gitOutT(t, other, "rev-parse", "HEAD"))
+	// The local pointer names a branch the remote then deletes.
+	gitFixture(t, clone, "remote", "set-head", "origin", "feature")
+	gitFixture(t, clone, "push", "-q", "origin", "--delete", "feature")
+
+	if b, err := DefaultBase(context.Background(), clone); err != nil || b != "origin/main" {
+		t.Fatalf("DefaultBase = %q, %v; want the remote's default, origin/main", b, err)
+	}
+	res, err := startIn(t, clone, StartOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(gitOutT(t, res.Path, "rev-parse", "HEAD")); got != want {
+		t.Fatalf("the branch starts at %s, want the fetched origin/main %s", got, want)
+	}
+}

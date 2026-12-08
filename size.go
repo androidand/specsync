@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // Budget is the advisory size limit for one branch. A zero field means no
@@ -275,11 +276,44 @@ func BudgetLineForBranch(changeDir, branch string) string {
 	return ChangeBudgetLine(changeDir)
 }
 
-// DefaultBase resolves the branch work is measured against: origin/HEAD.
+// DefaultBase resolves the branch work is measured against: origin/HEAD. A
+// stale origin/HEAD, naming a branch the remote no longer has, is not trusted:
+// the remote is asked for its default branch instead, and a note says so once.
 func DefaultBase(ctx context.Context, dir string) (string, error) {
 	out, err := gitIn(ctx, dir, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
-	if err != nil || strings.TrimSpace(out) == "" {
+	local := strings.TrimSpace(out)
+	if err != nil || local == "" {
 		return "", fmt.Errorf("origin/HEAD is not set")
 	}
-	return strings.TrimSpace(out), nil
+	if _, err := gitIn(ctx, dir, "rev-parse", "--verify", "--quiet", "refs/remotes/"+local); err == nil {
+		return local, nil
+	}
+	ls, err := gitIn(ctx, dir, "ls-remote", "--symref", "origin", "HEAD")
+	if err != nil {
+		return "", fmt.Errorf("origin/HEAD points at %s, which does not exist, and the remote could not be asked: %w", local, err)
+	}
+	for _, line := range strings.Split(ls, "\n") {
+		if ref, ok := strings.CutPrefix(line, "ref: refs/heads/"); ok && len(strings.Fields(ref)) > 0 {
+			base := "origin/" + strings.Fields(ref)[0]
+			if _, seen := staleBaseNoted.LoadOrStore(dir, true); !seen {
+				fmt.Fprintf(os.Stderr, "specsync: the local origin/HEAD points at %s, which the remote no longer has; using %s (git remote set-head origin -a fixes the pointer)\n", local, base)
+			}
+			return base, nil
+		}
+	}
+	return "", fmt.Errorf("origin/HEAD points at %s, which does not exist, and the remote names no default branch", local)
+}
+
+var staleBaseNoted sync.Map
+
+// fetchOrigin fetches origin, pruning branches it no longer has, so a new
+// branch starts from the remote's current default branch. A repository without
+// origin is left alone; a failed fetch is a warning, not an error.
+func fetchOrigin(ctx context.Context, dir string) {
+	if _, err := gitIn(ctx, dir, "remote", "get-url", "origin"); err != nil {
+		return
+	}
+	if _, err := gitIn(ctx, dir, "fetch", "--quiet", "--prune", "origin"); err != nil {
+		fmt.Fprintf(os.Stderr, "specsync: could not fetch origin (%v); basing on the last fetched state\n", err)
+	}
 }

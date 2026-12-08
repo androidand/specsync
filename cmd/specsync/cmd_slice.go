@@ -4,7 +4,6 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -18,6 +17,7 @@ type sliceCmd struct {
 	storeFlag   *string
 	change      *string
 	base        *string
+	typ         *string
 	worktreeDir *string
 	dryRun      *bool
 }
@@ -39,7 +39,8 @@ func (*sliceCmd) Spec() Spec {
 		Safety: []string{
 			"Use -dry-run to see the branch, worktree and base first",
 			"Creates a branch and a worktree and records the binding under the change's .specsync/ folder; never creates a pull request",
-			"A slice with `after` is based on the previous slice's branch; otherwise on -base (default origin/HEAD)",
+			"A slice with `after` is based on the previous slice's branch; otherwise on -base (default origin/HEAD after a fetch)",
+			"The folder and branch follow worktrees: in openspec/specsync.yml, like start, with the slice suffix in {slug}; the branch has no upstream, and start hooks run after `specsync trust -yes`",
 			"Starting a slice that is already started changes nothing",
 		},
 		Examples: []string{
@@ -52,8 +53,9 @@ func (*sliceCmd) Spec() Spec {
 func (cm *sliceCmd) Flags(fs *flag.FlagSet) {
 	cm.openspec, cm.storeFlag = addRootFlags(fs)
 	cm.change = fs.String("change", "", "the change (default: the only change that declares slices)")
-	cm.base = fs.String("base", "", "base for a slice with no `after` (default: origin/HEAD)")
-	cm.worktreeDir = fs.String("worktree-dir", "", "folder for worktrees (default: $SPECSYNC_WORKTREE_DIR or ../worktrees)")
+	cm.base = fs.String("base", "", "base for a slice with no `after` (default: origin/HEAD after a fetch)")
+	cm.typ = fs.String("type", "feat", "branch type (default: fix for an issue labelled bug or titled \"fix …\", else feat)")
+	cm.worktreeDir = fs.String("worktree-dir", "", "folder for worktrees (default: $SPECSYNC_WORKTREE_DIR, else worktrees.dir in openspec/specsync.yml, else ../worktrees)")
 	cm.dryRun = fs.Bool("dry-run", false, "show the branch, worktree and base without creating anything")
 }
 
@@ -83,18 +85,15 @@ func (cm *sliceCmd) Run(ctx context.Context, args []string) error {
 	if err != nil {
 		fail(fmt.Errorf("slice start needs a git repository: %w", err))
 	}
-	wtDir := *cm.worktreeDir
-	if wtDir == "" {
-		wtDir = os.Getenv("SPECSYNC_WORKTREE_DIR")
-	}
-	issue, typ := "", "feat"
+	repoDir := strings.TrimSpace(string(top))
+	ways, cfgRoot := worktreeWays(ctx, fs, repoDir, *cm.worktreeDir)
+	issue := ""
 	if ref, ok := specsync.ChangeIssueRef(c.Dir); ok {
 		issue = ref.ID
 	}
-	typ = branchTypeFor(fs, typ, linkedIssue(ctx, c.Dir))
 	res, err := specsync.StartSlice(ctx, specsync.StartSliceOptions{
-		RepoDir: strings.TrimSpace(string(top)), ChangeDir: c.Dir, Slug: c.Slug, IssueID: issue, Type: typ,
-		N: n, WorktreeDir: wtDir, Base: *cm.base, DryRun: *cm.dryRun,
+		RepoDir: repoDir, ChangeDir: c.Dir, Slug: c.Slug, IssueID: issue, Type: branchTypeFor(fs, *cm.typ, linkedIssue(ctx, c.Dir)),
+		N: n, Ways: ways, ConfigRoot: cfgRoot, Base: *cm.base, DryRun: *cm.dryRun,
 	})
 	if err != nil {
 		fail(err)
