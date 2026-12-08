@@ -820,6 +820,10 @@ func (p *GitHubProvider) SubIssues(ctx context.Context, parent Ref) ([]SubIssue,
 			vars = append(vars, "-f", "after="+after)
 		}
 		partial, err := p.graphqlPartial(ctx, "readSubIssues", query, &out, vars...)
+		if err != nil && after != "" {
+			notes = append(notes, fmt.Sprintf("sub-issues of %s after the first %d could not be read: %s", parent.URL, len(subs)+skipped, errReason(err)))
+			break
+		}
 		if err != nil {
 			return nil, nil, err
 		}

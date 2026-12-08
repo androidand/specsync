@@ -671,9 +671,10 @@ func BuildTopology(ctx context.Context, opts TopologyOptions) (*Topology, error)
 
 	listed := map[string]*ChangeRequestSet{}
 	for repo, set := range requestSets {
-		if set != nil {
-			listed[strings.ToLower(repo)] = set
+		if set == nil {
+			set = &ChangeRequestSet{Repo: repo} // the provider cannot list requests: there are none to know of
 		}
+		listed[strings.ToLower(repo)] = set
 	}
 	for repo := range requestsFailed {
 		listed[strings.ToLower(repo)] = nil

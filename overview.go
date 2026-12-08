@@ -2,7 +2,6 @@ package specsync
 
 import (
 	"context"
-	"maps"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -95,7 +94,7 @@ func CollectWorkRows(ctx context.Context, opts OverviewOptions) (*WorkRows, erro
 			continue
 		}
 		out.Rows = append(out.Rows, topo.Changes...)
-		maps.Copy(out.requests, topo.requests)
+		mergeListings(out.requests, topo.requests)
 		for _, s := range topo.Status {
 			if clone.Repo == "" && strings.HasPrefix(s, "no git remote in store") {
 				continue
@@ -115,6 +114,16 @@ func CollectWorkRows(ctx context.Context, opts OverviewOptions) (*WorkRows, erro
 	out.Status = append(out.Status, BuildWorkGraph(out.Rows).Unresolved...)
 	out.Status = uniqueStrings(out.Status)
 	return out, nil
+}
+
+// mergeListings adds src's request listings to dst; a failed listing (nil)
+// never replaces a good one for the same repository.
+func mergeListings(dst, src map[string]*ChangeRequestSet) {
+	for repo, set := range src {
+		if set != nil || dst[repo] == nil {
+			dst[repo] = set
+		}
+	}
 }
 
 func uniqueStrings(in []string) []string {

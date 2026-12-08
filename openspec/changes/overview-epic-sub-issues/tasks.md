@@ -28,3 +28,5 @@
 - [x] 4.7 Tests: unreadable sub-issues or body, branch-number matching, `-state=off` with `owner/repo#N`
 - [x] 4.8 A sub-issue in the provider's own repository keeps the configured provider key, whatever case GitHub spells it in
 - [x] 4.9 A tracker whose schema has no `subIssues` lists the epic's checklist with one note that does not mark the result incomplete; slice lookup skips the sub-issue read there
+- [x] 4.10 Checklist repositories are keyed in lower case; a later sub-issue page that fails keeps the pages read with a note; a failed listing never replaces a good one, and a provider that cannot list requests counts as listed
+- [x] 4.11 Coordination member stores: not looked at, by design. `overview` joins each clone with coordination off (`CollectWorkRows`), so a member store's changes are found as clones under the roots, which `linksNameEpic` already reads

@@ -94,7 +94,7 @@ func epicChildren(ctx context.Context, run func(context.Context, ...string) (str
 			continue
 		}
 		seen[key] = true
-		repo := repoFromKey(ref.Provider)
+		repo := strings.ToLower(repoFromKey(ref.Provider))
 		if _, ok := byRepo[repo]; !ok {
 			repos = append(repos, repo)
 		}
@@ -106,7 +106,7 @@ func epicChildren(ctx context.Context, run func(context.Context, ...string) (str
 	for _, repo := range repos {
 		got, _, err := gh.issuesByNumber(ctx, repo, byRepo[repo], "title state")
 		if err != nil {
-			status = append(status, "issue state omitted for "+strings.ToLower(repo)+": "+errReason(err))
+			status = append(status, "issue state omitted for "+repo+": "+errReason(err))
 			continue
 		}
 		for i := start; i < len(subs); i++ {

@@ -305,3 +305,63 @@ func TestGitHubSubIssuesKeepsReadableChildrenAndTheConfiguredKey(t *testing.T) {
 		t.Fatalf("notes = %v", notes)
 	}
 }
+
+func TestBuildOverview_EpicChecklistCasingDoesNotBlankRows(t *testing.T) {
+	opts, f := epicTrackerWorkspace(t)
+	f.body = "- [ ] Acme/Web#9\n- [ ] acme/web#11\n"
+	f.checklist = `{"data":{"repository":{"i9":{"title":"Nine","state":"OPEN"},"i11":{"title":"Eleven","state":"OPEN"}}}}`
+	ov, err := BuildOverview(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.Join(ov.Status, "\n"), "could not be read") {
+		t.Fatalf("status = %v", ov.Status)
+	}
+	var queries int
+	for _, c := range f.calls {
+		if strings.Contains(c, "title state") {
+			queries++
+		}
+	}
+	if queries != 1 {
+		t.Errorf("one query for one repository in two spellings, got %d", queries)
+	}
+}
+
+func TestGitHubSubIssuesKeepsPagesReadBeforeAFailure(t *testing.T) {
+	fake := func(_ context.Context, args ...string) (string, error) {
+		if strings.Contains(strings.Join(args, " "), "after=c1") {
+			return "", errors.New("HTTP 502")
+		}
+		return `{"data":{"repository":{"issue":{"subIssues":{"pageInfo":{"hasNextPage":true,"endCursor":"c1"},"nodes":[` +
+			subIssueNode("acme/app", "2", "Two", "OPEN") + `]}}}}}`, nil
+	}
+	subs, notes, err := NewGitHubProviderFuncWithRepo("acme/app", fake).SubIssues(context.Background(), Ref{URL: "https://github.com/acme/app/issues/1"})
+	if err != nil || len(subs) != 1 || !strings.Contains(strings.Join(notes, "\n"), "after the first 1") {
+		t.Fatalf("subs %+v notes %v err %v", subs, notes, err)
+	}
+}
+
+func TestMergeListingsKeepsAGoodListing(t *testing.T) {
+	good := &ChangeRequestSet{Repo: "acme/web"}
+	dst := map[string]*ChangeRequestSet{"acme/web": good}
+	mergeListings(dst, map[string]*ChangeRequestSet{"acme/web": nil, "acme/api": nil})
+	if dst["acme/web"] != good {
+		t.Error("a failed listing replaced a good one")
+	}
+	if set, ok := dst["acme/api"]; !ok || set != nil {
+		t.Error("a failed listing is recorded as failed")
+	}
+}
+
+func TestBuildTopology_ProviderThatCannotListRequestsCountsAsListed(t *testing.T) {
+	opts, _ := localStateFixture(t)
+	opts.changeRequests = func(context.Context, string) (*ChangeRequestSet, error) { return nil, nil }
+	topo, err := BuildTopology(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if set, ok := topo.requests["acme/portal"]; !ok || set == nil {
+		t.Fatalf("requests = %v", topo.requests)
+	}
+}
