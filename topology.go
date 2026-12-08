@@ -587,7 +587,9 @@ func BuildTopology(ctx context.Context, opts TopologyOptions) (*Topology, error)
 
 	// A change's epic is its issue's native parent when that parent is an
 	// epic, before any "## Related" link: one query per repository reads the
-	// parents of all its rows' issues.
+	// parents of all its rows' issues. A server whose schema has no parent
+	// field (an older GitHub Enterprise) has no native parents; that is not
+	// gh being down, and is not reported.
 	if !ghDown {
 		byRepo := map[string][]int{}
 		for i, r := range rows {
@@ -605,6 +607,9 @@ func BuildTopology(ctx context.Context, opts TopologyOptions) (*Topology, error)
 				break
 			}
 			parents, err := NewGitHubProviderFuncWithRepo(repo, opts.run).parentsOf(ctx, repo, rowIssueNumbers(rows, byRepo[repo]))
+			if IsMissingField(err) {
+				break // a server without sub-issues: the "## Related" links are all there is
+			}
 			if err != nil {
 				ghDown = true
 				addStatus("gh unavailable: epic parents omitted (%s)", errReason(err))

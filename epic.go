@@ -185,6 +185,9 @@ func Epic(ctx context.Context, opts EpicOptions) (*EpicResult, error) {
 			r := &result.Children[i]
 			parent, err := nester.ParentIssue(ctx, c.Ref)
 			switch {
+			case IsMissingField(err):
+				r.Fallback = "this tracker has no sub-issues"
+				related = append(related, c.Ref)
 			case err != nil && opts.DryRun:
 				r.SubIssue = "would attach"
 			case err != nil:

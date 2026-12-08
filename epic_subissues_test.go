@@ -16,6 +16,7 @@ type nestingEpicProvider struct {
 	parents map[string]string // child URL -> parent URL
 	refuse  bool
 	linkErr error // a transient failure, when set
+	readErr error // a ParentIssue failure, when set
 	links   int
 }
 
@@ -40,6 +41,9 @@ func (p *nestingEpicProvider) IsSubIssue(_ context.Context, parent, child Ref) (
 }
 
 func (p *nestingEpicProvider) ParentIssue(_ context.Context, child Ref) (string, error) {
+	if p.readErr != nil {
+		return "", p.readErr
+	}
 	return p.parents[child.URL], nil
 }
 
@@ -341,6 +345,81 @@ func TestBuildTopology_NonEpicParentFallsBackToRelated(t *testing.T) {
 	}
 	if len(topo.Changes) != 1 || topo.Changes[0].Epic != epicURL || strings.Contains(strings.Join(topo.Status, "\n"), "gh unavailable") {
 		t.Fatalf("epic = %q status %v, want the Related epic %s", topo.Changes[0].Epic, topo.Status, epicURL)
+	}
+}
+
+func TestBuildTopology_ServerWithoutParentFieldFallsBackQuietly(t *testing.T) {
+	const epicURL = "https://github.com/acme/planning/issues/88"
+	for _, tc := range []struct {
+		name, answer string
+		down         bool
+	}{
+		{"no parent field", `{"errors":[{"message":"Field 'parent' doesn't exist on type 'Issue'"}]}`, false},
+		{"server error", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			mustWrite(t, filepath.Join(root, "changes", "child-part", "proposal.md"), "# Child part\n")
+			mustWrite(t, filepath.Join(root, "changes", "child-part", "links.md"), "- "+epicURL+"\n")
+			opts := TopologyOptions{
+				OpenSpecDir:      root,
+				readCoordination: func(context.Context) (*Coordination, error) { return nil, nil },
+				gitWorktreeList:  fakeGitWorktreeList(map[string]string{root: ""}, nil),
+				gitRemoteOrigin:  fakeGitRemoteOrigin(map[string]string{root: "acme/portal"}),
+				loadRefs: func(string) (map[string]Ref, error) {
+					return map[string]Ref{"github:acme/portal": {ID: "7", URL: "https://github.com/acme/portal/issues/7"}}, nil
+				},
+				run: func(_ context.Context, args ...string) (string, error) {
+					joined := strings.Join(args, " ")
+					switch {
+					case strings.Contains(joined, "parent { url }"):
+						if tc.down {
+							return "", errors.New("HTTP 502")
+						}
+						return tc.answer, nil
+					case strings.Contains(joined, "--json labels,body"):
+						return `{"body":"<!-- specsync:change=epic:q3 -->\n\nx","labels":[]}`, nil
+					case strings.Contains(joined, "--json state"):
+						return "OPEN", nil
+					}
+					return "", nil
+				},
+			}
+			topo, err := BuildTopology(context.Background(), opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			down := strings.Contains(strings.Join(topo.Status, "\n"), "gh unavailable")
+			if topo.Changes[0].Epic != epicURL || down != tc.down {
+				t.Fatalf("epic = %q, gh down = %v (want %v): %v", topo.Changes[0].Epic, down, tc.down, topo.Status)
+			}
+		})
+	}
+}
+
+func TestEpic_ServerWithoutSubIssuesFallsBackToRelated(t *testing.T) {
+	fake := func(_ context.Context, args ...string) (string, error) {
+		joined := strings.Join(args, " ")
+		if strings.Contains(joined, "parent {") {
+			return `{"errors":[{"message":"Field 'parent' doesn't exist on type 'Issue'"}]}`, nil
+		}
+		return "", errors.New("unexpected: " + joined)
+	}
+	p := NewGitHubProviderFuncWithRepo("acme/app", fake)
+	_, err := p.ParentIssue(context.Background(), Ref{URL: "https://github.com/acme/app/issues/2"})
+	if !IsMissingField(err) {
+		t.Fatalf("a missing parent field is recognised: %v", err)
+	}
+
+	n := newNestingEpicProvider("org/app")
+	n.seed("12", "Child", "child body", nil)
+	n.readErr = err
+	res, err := Epic(context.Background(), epicSubIssueOpts(t, n, "org/app#12"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Children[0].Fallback == "" || !strings.Contains(n.issues[res.Ref.ID].body, "issues/12") || !strings.Contains(n.issues["12"].body, res.Ref.URL) {
+		t.Errorf("without sub-issues the child is linked through Related: %+v", res.Children[0])
 	}
 }
 

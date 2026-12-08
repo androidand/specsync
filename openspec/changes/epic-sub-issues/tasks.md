@@ -27,3 +27,4 @@
 - [x] 5.5 Parent and epic URLs compare ignoring case and a trailing slash
 - [x] 5.6 Dry run reads parents (the dry-run gh runner lets the read-only parent query through), so it tells already attached, other parent and would attach apart
 - [x] 5.7 The Related edit tolerates a heading at body start, CRLF and spacing, keeps blank lines, and treats `owner/repo#N` entries as the same issue
+- [x] 5.8 A server whose schema has no `parent` field has no native parents: `topology` falls back to the `## Related` scan without marking gh down or adding a status line, and `epic` links children through `## Related`

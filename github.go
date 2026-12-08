@@ -1358,6 +1358,17 @@ func (p *GitHubProvider) issuesByNumber(ctx context.Context, repo string, number
 	return got, msgs, nil
 }
 
+// IsMissingField reports whether err is GitHub rejecting a query because its
+// schema lacks a field (an older GitHub Enterprise without sub-issues, say):
+// the feature is absent, not the server down.
+func IsMissingField(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "doesn't exist on type") || strings.Contains(msg, "does not exist on type")
+}
+
 // graphqlPartial runs a query whose answer may be partial: GitHub returns the
 // data it could read beside an error for each part it could not. It decodes
 // the data into out and returns those errors' messages; err is set only when
