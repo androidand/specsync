@@ -54,6 +54,16 @@ type WorkItem struct {
 
 	Labels []string // explicit labels (when non-nil, overrides Stage/Priority)
 
+	// KeepLabels leaves an existing issue's labels exactly as they are: Labels
+	// apply only when the push creates the issue. Epics and slices set it, as
+	// does the Related edit on an epic's child.
+	KeepLabels bool
+
+	// Kind is the specsync kind of a new item (KindEpic, KindBug, ...), or ""
+	// for none. A provider with the KindTyper capability sets the matching
+	// type when the push creates the item; an existing item is never changed.
+	Kind string
+
 	// Force overrides a provider's stale-ref guards (e.g. GitHubProvider's
 	// refusal to write to a closed issue). Off by default: those guards exist
 	// specifically to stop a write that would otherwise silently "succeed"
@@ -66,7 +76,8 @@ type WorkItem struct {
 	// board users comes from the Projects Status field), so unconditionally
 	// adding them is pure noise in a repo where every issue is already
 	// specsync's. Set via Options.Labels / the -labels flag for repos that
-	// want native-label triage. priority:<n> is unaffected either way.
+	// want native-label triage. Without it a push to an existing issue adds
+	// and removes neither. priority:<n> is unaffected either way.
 	ManagedLabels bool
 
 	// DesignNotes is design.md's raw content, already folded into Body's
@@ -109,6 +120,12 @@ type Ref struct {
 	// instead of creating one, so a run with no cached ref still reports an
 	// update as an update. Transient, like ClosedDeferred.
 	Adopted bool `json:"-"`
+
+	// ItemType and KindLabel report how a push classified the item it
+	// created: the type it actually set, and the kind label it added (in place
+	// of a missing or refused type). Transient, like Adopted.
+	ItemType  string `json:"-"`
+	KindLabel string `json:"-"`
 }
 
 // WorkProvider projects WorkItems outward. Implementations must be idempotent:

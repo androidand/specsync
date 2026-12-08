@@ -2,6 +2,11 @@ package specsync
 
 import (
 	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -76,5 +81,30 @@ func TestListRecentMergedPRsEmpty(t *testing.T) {
 	}
 	if len(prs) != 0 {
 		t.Errorf("want 0 PRs, got %d", len(prs))
+	}
+}
+
+// A failed gh run keeps what gh printed on standard output apart from the
+// combined output, so a GraphQL response with errors can still be read.
+func TestRunGHKeepsStdoutOfAFailedRun(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell script as gh")
+	}
+	dir := t.TempDir()
+	script := "#!/bin/sh\necho '{\"data\":{}}'\necho 'gh: something erred' >&2\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	_, err := runGH(context.Background(), "api", "graphql")
+	var ge *GHError
+	if !errors.As(err, &ge) {
+		t.Fatalf("err = %v (%T), want a *GHError", err, err)
+	}
+	if strings.TrimSpace(ge.Stdout) != `{"data":{}}` {
+		t.Errorf("stdout = %q, want only what gh printed there", ge.Stdout)
+	}
+	if !strings.Contains(err.Error(), "gh: something erred") || !strings.Contains(err.Error(), "gh api graphql") {
+		t.Errorf("message = %q, want the command and gh's own words", err.Error())
 	}
 }

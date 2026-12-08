@@ -200,6 +200,13 @@
           "description": "archive even when tasks are unchecked"
         },
         {
+          "name": "labels",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "description": "add the spec:archived label to the closed issue, and reconcile specsync/stage:\u003cstage\u003e in the final sync (off by default)"
+        },
+        {
           "name": "openspec",
           "type": "string",
           "required": false,
@@ -695,6 +702,13 @@
           "required": false,
           "default": false,
           "description": "print what would happen without creating or editing any issue"
+        },
+        {
+          "name": "labels",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "description": "add the specsync label when the epic is created, and type:epic when the repo has no Epic issue type (off by default); a later run never adds or removes an existing epic's labels"
         },
         {
           "name": "openspec",
@@ -1428,6 +1442,13 @@
           "description": "only work in this repository: owner/name or name"
         },
         {
+          "name": "reviewers",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "description": "with -json, also fetch each open pull request's requested reviewers and verdicts (the table always shows them)"
+        },
+        {
           "name": "root",
           "type": "string",
           "required": false,
@@ -1463,11 +1484,25 @@
           "description": "on (default), fresh to bypass the request cache, or off for local facts only"
         },
         {
+          "name": "table",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "description": "print all work as one table with checks and review state"
+        },
+        {
           "name": "unattached",
           "type": "boolean",
           "required": false,
           "default": false,
           "description": "only work under no epic"
+        },
+        {
+          "name": "urls",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "description": "with -table, list the issue and pull request URLs under the table"
         }
       ],
       "safety_rules": [
@@ -1477,6 +1512,7 @@
       "examples": [
         "specsync overview",
         "specsync overview -attention",
+        "specsync overview -table",
         "specsync overview -repo api -attention",
         "specsync overview -epic acme/web#1 -json",
         "specsync overview -root ~/dev -unattached"
@@ -2537,7 +2573,7 @@
           "type": "string",
           "required": false,
           "default": "",
-          "description": "issue kind: bug, followup, or task (sets label)"
+          "description": "bug, task or followup: the child's issue gets the Bug or Task issue type when it is created and the repo offers it (kind:\u003ckind\u003e label instead only with sync -labels)"
         },
         {
           "name": "openspec",
@@ -2582,7 +2618,8 @@
       ],
       "examples": [
         "specsync spinoff -from my-change -task 3",
-        "specsync spinoff -from my-change -text 'Found edge case in X'"
+        "specsync spinoff -from my-change -text 'Found edge case in X'",
+        "specsync spinoff -from my-change -text 'Crash on empty input' -kind bug"
       ]
     },
     "start": {
@@ -2763,6 +2800,13 @@
           "description": "path to the openspec/ directory"
         },
         {
+          "name": "reviewers",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "description": "with -json, also fetch each open pull request's requested reviewers and verdicts (the table always shows them)"
+        },
+        {
           "name": "sessions-cmd",
           "type": "string",
           "required": false,
@@ -2782,6 +2826,20 @@
           "required": false,
           "default": "on",
           "description": "on (default) reuses pull request data for up to a minute; fresh refetches it; off skips the tracker and pull request lookups: local git facts only, offline"
+        },
+        {
+          "name": "table",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "description": "print the work, its related issues and their pull requests as one table with checks and review state"
+        },
+        {
+          "name": "urls",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "description": "with -table, list the issue and pull request URLs under the table (the table links them itself on a terminal)"
         }
       ],
       "safety_rules": [
@@ -2790,6 +2848,8 @@
       "examples": [
         "specsync status",
         "specsync status -everything",
+        "specsync status -table",
+        "specsync status -table -urls",
         "specsync status -change my-change -json",
         "specsync status -state=off",
         "specsync status -state=fresh",
@@ -2861,7 +2921,7 @@
           "type": "boolean",
           "required": false,
           "default": false,
-          "description": "add specsync/stage:\u003cstage\u003e labels to synced issues (off by default: neither is read back by specsync; a sync without this flag also removes them from issues that already carry them)"
+          "description": "add and reconcile specsync/stage:\u003cstage\u003e labels on synced issues (off by default: neither is read back by specsync; without this flag a sync adds and removes neither, and only priority:\u003cn\u003e follows the change)"
         },
         {
           "name": "mcp-config",

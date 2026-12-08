@@ -73,7 +73,7 @@ func projChange(t *testing.T, tasks string) (Change, Ref, *sliceProjProvider) {
 func TestProjectSlices_ChildPerSliceAndBlockedByPerAfterAndIdempotent(t *testing.T) {
 	c, parent, p := projChange(t, projectedTasks)
 	creates := p.creates
-	res, err := ProjectSlices(context.Background(), c, parent, p, false)
+	res, err := ProjectSlices(context.Background(), c, parent, p, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestProjectSlices_ChildPerSliceAndBlockedByPerAfterAndIdempotent(t *testing
 	if len(p.deps) != 3 {
 		t.Fatalf("one blocked-by per after (2<-1, 3<-1, 3<-2), got %v", p.deps)
 	}
-	again, err := ProjectSlices(context.Background(), c, parent, p, false)
+	again, err := ProjectSlices(context.Background(), c, parent, p, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestProjectSlices_ChildPerSliceAndBlockedByPerAfterAndIdempotent(t *testing
 func TestProjectSlices_DryRunListsActionsAndCreatesNothing(t *testing.T) {
 	c, parent, p := projChange(t, projectedTasks)
 	creates := p.creates
-	res, err := ProjectSlices(context.Background(), c, parent, p, true)
+	res, err := ProjectSlices(context.Background(), c, parent, p, true, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +119,7 @@ func TestProjectSlices_DryRunListsActionsAndCreatesNothing(t *testing.T) {
 func TestProjectSlices_NoSlicesDoesNothing(t *testing.T) {
 	c, parent, p := projChange(t, "# Tasks\n- [ ] a\n")
 	creates := p.creates
-	res, err := ProjectSlices(context.Background(), c, parent, p, false)
+	res, err := ProjectSlices(context.Background(), c, parent, p, false, false)
 	if err != nil || p.creates != creates || len(res.Children) != 0 || len(res.Actions) != 0 {
 		t.Fatalf("a change without slices projects none: %+v %v", res, err)
 	}
@@ -128,7 +128,7 @@ func TestProjectSlices_NoSlicesDoesNothing(t *testing.T) {
 func TestProjectSlices_ProviderWithoutHierarchyFallsBack(t *testing.T) {
 	c, parent, _ := projChange(t, projectedTasks)
 	plain := newFakeEpicProvider("acme/app")
-	res, err := ProjectSlices(context.Background(), c, parent, plain, false)
+	res, err := ProjectSlices(context.Background(), c, parent, plain, false, false)
 	if err != nil || !res.Fallback || len(res.Children) != 0 || plain.creates != 0 {
 		t.Fatalf("no hierarchy support means fallback and no error: %+v %v", res, err)
 	}
@@ -226,14 +226,14 @@ func TestProjectSlices_SelfHealsAndReportsFailures(t *testing.T) {
 	c, parent, p := projChange(t, projectedTasks)
 	p.failLinks = 1
 	creates := p.creates
-	res, err := ProjectSlices(context.Background(), c, parent, p, false)
+	res, err := ProjectSlices(context.Background(), c, parent, p, false, false)
 	if err == nil || len(res.Failed) != 1 || !strings.Contains(res.Failed[0], "slice 1") {
 		t.Fatalf("a failed nesting must be reported, naming the slice: err=%v failed=%v", err, res.Failed)
 	}
 	if p.creates-creates != 3 {
 		t.Fatalf("one failure must not stop the other slices: created %d", p.creates-creates)
 	}
-	res, err = ProjectSlices(context.Background(), c, parent, p, false)
+	res, err = ProjectSlices(context.Background(), c, parent, p, false, false)
 	if err != nil || len(res.Failed) != 0 {
 		t.Fatalf("the next run heals: err=%v failed=%v", err, res.Failed)
 	}
@@ -247,14 +247,14 @@ func TestProjectSlices_SelfHealsAndReportsFailures(t *testing.T) {
 
 func TestProjectSlices_AddsAMissingEdgeToAnExistingChild(t *testing.T) {
 	c, parent, p := projChange(t, projectedTasks)
-	if _, err := ProjectSlices(context.Background(), c, parent, p, false); err != nil {
+	if _, err := ProjectSlices(context.Background(), c, parent, p, false, false); err != nil {
 		t.Fatal(err)
 	}
 	for k := range p.depSet {
 		delete(p.depSet, k)
 		break
 	}
-	if _, err := ProjectSlices(context.Background(), c, parent, p, false); err != nil {
+	if _, err := ProjectSlices(context.Background(), c, parent, p, false, false); err != nil {
 		t.Fatal(err)
 	}
 	if len(p.depSet) != 3 {
@@ -265,7 +265,7 @@ func TestProjectSlices_AddsAMissingEdgeToAnExistingChild(t *testing.T) {
 func TestProjectSlices_LooksEachChildUpOnce(t *testing.T) {
 	c, parent, p := projChange(t, projectedTasks)
 	p.finds = 0
-	if _, err := ProjectSlices(context.Background(), c, parent, p, false); err != nil {
+	if _, err := ProjectSlices(context.Background(), c, parent, p, false, false); err != nil {
 		t.Fatal(err)
 	}
 	if p.finds != 3 {
@@ -293,6 +293,38 @@ func TestGitHubProvider_FindQuotesColonSlugsAndFallsBackToTheSliceLabelList(t *t
 	}
 	if miss, err := p.Find(context.Background(), "big:slice-9"); err != nil || miss != nil {
 		t.Fatalf("a marker found nowhere is nil: %+v %v", miss, err)
+	}
+}
+
+func TestGitHubProvider_FindsAnUnlabelledSliceThroughItsSubIssueRelation(t *testing.T) {
+	var labelSearched, parentSearched bool
+	fake := func(_ context.Context, args ...string) (string, error) {
+		joined := strings.Join(args, " ")
+		switch {
+		case strings.Contains(joined, "--label type:slice"):
+			labelSearched = true
+			return "[]", nil
+		case strings.Contains(joined, "specsync:change=big in:body"):
+			parentSearched = true
+			return "[]", nil
+		case len(args) > 1 && args[0] == "api" && args[1] == "graphql" && strings.Contains(joined, "subIssues") && strings.Contains(joined, "number=7"):
+			return `{"data":{"repository":{"issue":{"subIssues":{"nodes":[` +
+				`{"number":11,"url":"https://github.com/acme/app/issues/11","body":"<!-- specsync:change=big:slice-2 -->"},` +
+				`{"number":12,"url":"https://github.com/acme/app/issues/12","body":"<!-- specsync:change=big:slice-1 -->\n\nx"}]}}}}}`, nil
+		}
+		return "[]", nil
+	}
+	p := NewGitHubProviderFuncWithRepo("acme/app", fake)
+	parent := Ref{Provider: "github:acme/app", ID: "7", URL: "https://github.com/acme/app/issues/7"}
+	ref, err := p.FindSlice(context.Background(), parent, "big:slice-1")
+	if err != nil || ref == nil || ref.ID != "12" {
+		t.Fatalf("a slice with no type:slice label must be found under its change's issue: %+v %v", ref, err)
+	}
+	if labelSearched || parentSearched {
+		t.Fatalf("the known parent's sub-issues are read first, without searching for the parent: label=%v parent=%v", labelSearched, parentSearched)
+	}
+	if miss, err := p.FindSlice(context.Background(), parent, "big:slice-9"); err != nil || miss != nil || !labelSearched {
+		t.Fatalf("a slice missing from the sub-issues still falls back to the label search: %+v %v searched=%v", miss, err, labelSearched)
 	}
 }
 

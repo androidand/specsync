@@ -283,6 +283,54 @@ func WriteChangeTargets(changeDir string, targets []string) error {
 	return os.WriteFile(path, []byte(b.String()), 0o644)
 }
 
+// ChangeKind returns the kind a change's committed specsync.yml declares
+// (`kind: bug`, written by spinoff -kind), or "" for none. A trailing comment
+// is ignored. An unknown kind, or epic (a change's own issue is never an
+// epic), reads as none with an error saying so.
+func ChangeKind(changeDir string) (string, error) {
+	data, err := os.ReadFile(filepath.Join(changeDir, ChangeConfigPath))
+	if err != nil {
+		return "", nil
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		v, ok := strings.CutPrefix(line, "kind:")
+		if !ok {
+			continue
+		}
+		if i := strings.Index(v, " #"); i >= 0 {
+			v = v[:i]
+		}
+		v = strings.Trim(strings.TrimSpace(v), `"'`)
+		kind, err := ParseKind(v)
+		if err == nil && kind == KindEpic {
+			err = fmt.Errorf("kind epic is for epics, not a change's own issue")
+		}
+		if err != nil {
+			return "", fmt.Errorf("%s: %w; use bug, task or followup", ChangeConfigPath, err)
+		}
+		return kind, nil
+	}
+	return "", nil
+}
+
+// WriteChangeKind records a change's kind, preserving the file's other keys.
+func WriteChangeKind(changeDir, kind string) error {
+	if kind == "" {
+		return nil
+	}
+	path := filepath.Join(changeDir, ChangeConfigPath)
+	var b strings.Builder
+	if data, err := os.ReadFile(path); err == nil {
+		for _, line := range strings.Split(strings.TrimRight(string(data), "\n"), "\n") {
+			if line != "" && !strings.HasPrefix(line, "kind:") {
+				b.WriteString(line + "\n")
+			}
+		}
+	}
+	b.WriteString("kind: " + kind + "\n")
+	return os.WriteFile(path, []byte(b.String()), 0o644)
+}
+
 // RepoFromProviderKey extracts "owner/name" from a "github:owner/name" key.
 // Keys for other providers, and bare keys, yield "".
 func RepoFromProviderKey(key string) string {

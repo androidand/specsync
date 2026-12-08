@@ -191,19 +191,17 @@ func TestGitHubPushUpdateReconcilesLabels(t *testing.T) {
 	}
 }
 
-// TestGitHubPushWithoutManagedLabelsCleansStaleOnes covers the self-cleaning
-// behavior: an issue that already carries "specsync"/"stage:x" from before
-// this opt-in existed gets them *removed* on a sync that doesn't ask for
-// them, not just held steady — they're still in specsync's managed
-// namespace (managedLabel), just no longer desired.
-func TestGitHubPushWithoutManagedLabelsCleansStaleOnes(t *testing.T) {
-	var editArgs []string
+// TestGitHubPushWithoutManagedLabelsKeepsExistingOnes: without the opt-in, a
+// push to an existing issue neither adds nor removes "specsync"/"stage:x",
+// including ones an earlier run added.
+func TestGitHubPushWithoutManagedLabelsKeepsExistingOnes(t *testing.T) {
+	var edits [][]string
 	p := &GitHubProvider{run: func(_ context.Context, args ...string) (string, error) {
 		switch {
 		case args[0] == "issue" && args[1] == "view":
-			return `{"labels":[{"name":"specsync"},{"name":"stage:active"}]}`, nil
+			return `{"labels":[{"name":"specsync"},{"name":"stage:triaged"}]}`, nil
 		case args[0] == "issue" && args[1] == "edit":
-			editArgs = args
+			edits = append(edits, args)
 			return "", nil
 		default:
 			return "", nil
@@ -216,14 +214,10 @@ func TestGitHubPushWithoutManagedLabelsCleansStaleOnes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Push: %v", err)
 	}
-	if !hasFlagValue(editArgs, "--remove-label", "specsync") {
-		t.Errorf("expected stale specsync label removed, got %v", editArgs)
-	}
-	if !hasFlagValue(editArgs, "--remove-label", "stage:active") {
-		t.Errorf("expected stale stage:active label removed, got %v", editArgs)
-	}
-	if hasFlagValue(editArgs, "--add-label", "specsync") || hasFlagValue(editArgs, "--add-label", "stage:active") {
-		t.Errorf("expected no managed labels re-added without opt-in, got %v", editArgs)
+	for _, e := range edits {
+		if containsStr2(e, "--remove-label") || containsStr2(e, "--add-label") {
+			t.Errorf("expected no label change without opt-in, got %v", e)
+		}
 	}
 }
 

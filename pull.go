@@ -329,12 +329,13 @@ func Pull(ctx context.Context, opts PullOptions) (PullResult, error) {
 	if err := saveRef(res.Dir, opts.Provider.Name(), ref); err != nil {
 		return PullResult{}, err
 	}
-	// Transition stage:intake → stage:active when pulling an intake issue.
+	// The pulled issue is no longer an idea: drop the stage:intake label `idea` set. stage:active is not
+	// added here; a sync with -labels adds the stage, and without it nothing would ever remove it.
 	if la, ok := opts.Provider.(LabelApplier); ok {
 		for _, lbl := range item.Labels {
 			if lbl == "stage:intake" {
-				if err := la.ApplyLabelDelta(ctx, item.ID, []string{"stage:active"}, []string{"stage:intake"}); err != nil {
-					fmt.Fprintf(os.Stderr, "specsync: warning: could not transition intake → active: %v\n", err)
+				if err := la.ApplyLabelDelta(ctx, item.ID, nil, []string{"stage:intake"}); err != nil {
+					fmt.Fprintf(os.Stderr, "specsync: warning: could not remove stage:intake: %v\n", err)
 				}
 				break
 			}

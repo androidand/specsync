@@ -28,6 +28,7 @@ type ArchiveOptions struct {
 	DuplicateOf string          // original issue (number or URL) for a duplicate
 	Comment     string          // optional closing comment
 	DryRun      bool            // print plan without mutations
+	Labels      bool            // -labels opt-in: add spec:archived to the issue
 }
 
 // ArchiveResult reports what an archive run did or would do.
@@ -39,7 +40,7 @@ type ArchiveResult struct {
 }
 
 // archive performs the full archive lifecycle: final push, unchecked-task check,
-// close + spec:archived label, then retention (move or prune).
+// close (+ spec:archived label with -labels), then retention (move or prune).
 func Archive(ctx context.Context, opts ArchiveOptions) (*ArchiveResult, error) {
 	reason, duplicateOf, err := ValidateCloseReason(opts.Reason, opts.DuplicateOf)
 	if err != nil {
@@ -100,6 +101,7 @@ func Archive(ctx context.Context, opts ArchiveOptions) (*ArchiveResult, error) {
 			CloseReason:    opts.Reason,
 			DuplicateOf:    opts.DuplicateOf,
 			CloseComment:   opts.Comment,
+			Labels:         opts.Labels,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("final push: %w", err)
@@ -113,16 +115,22 @@ func Archive(ctx context.Context, opts ArchiveOptions) (*ArchiveResult, error) {
 		}
 	}
 
-	// Close the issue and add spec:archived label.
-	plan = append(plan, "  → close issue + add spec:archived label")
-	ref, err := closeAndLabel(ctx, opts.Provider, c.Slug, opts.DryRun)
+	// Close the issue; add the spec:archived label only with -labels.
+	labelNote := ""
+	if opts.Labels {
+		labelNote = " + add spec:archived label"
+	}
+	plan = append(plan, "  → close issue"+labelNote)
+	ref, err := closeAndLabel(ctx, opts.Provider, c.Slug, opts.DryRun, opts.Labels)
 	if err != nil {
 		return nil, fmt.Errorf("close + label: %w", err)
 	}
 	if opts.DryRun {
-		plan = append(plan, "  (dry-run: would close issue and add spec:archived label)")
-	} else {
+		plan = append(plan, "  (dry-run: would close issue"+labelNote+")")
+	} else if opts.Labels {
 		plan = append(plan, fmt.Sprintf("  → closed issue #%s, added spec:archived", ref.ID))
+	} else {
+		plan = append(plan, fmt.Sprintf("  → closed issue #%s", ref.ID))
 	}
 
 	// Apply retention.
@@ -205,17 +213,17 @@ func readConfigRetain(changeDir string) RetentionPolicy {
 	return ""
 }
 
-// closeAndLabel ensures the spec:archived label exists, attaches it to the
-// change's issue, and resolves the ref. The close itself already happened
-// via the "final push" step in Archive (Sync with CloseCompleted: true,
-// which renders a real WorkItem via WorkItemFor) — a second push here must
-// not reconstruct one from scratch: a bare WorkItem{Slug, Closed,
-// ManageClosed} has no Title, and GitHubProvider.Push has no "partial
-// update" mode — it always edits the full issue, so an empty title is
-// rejected by the tracker outright. EnsureLabels only makes the label
+// closeAndLabel resolves the change's issue ref and, with labels (the -labels
+// opt-in), ensures the spec:archived label exists and attaches it. The close
+// itself already happened via the "final push" step in Archive (Sync with
+// CloseCompleted: true, which renders a real WorkItem via WorkItemFor) — a
+// second push here must not reconstruct one from scratch: a bare
+// WorkItem{Slug, Closed, ManageClosed} has no Title, and GitHubProvider.Push
+// has no "partial update" mode — it always edits the full issue, so an empty
+// title is rejected by the tracker outright. EnsureLabels only makes the label
 // *definition* exist in the repo (`gh label create`); actually attaching it
 // to the issue needs the separate LabelApplier capability.
-func closeAndLabel(ctx context.Context, provider WorkProvider, slug string, dryRun bool) (Ref, error) {
+func closeAndLabel(ctx context.Context, provider WorkProvider, slug string, dryRun, labels bool) (Ref, error) {
 	if dryRun {
 		return Ref{}, nil
 	}
@@ -223,7 +231,7 @@ func closeAndLabel(ctx context.Context, provider WorkProvider, slug string, dryR
 	// Ensure spec:archived exists as a usable label in the repo (idempotent).
 	if la, ok := provider.(interface {
 		EnsureLabels(context.Context, []string) error
-	}); ok {
+	}); ok && labels {
 		if err := la.EnsureLabels(ctx, []string{"spec:archived"}); err != nil {
 			return Ref{}, fmt.Errorf("ensure spec:archived label: %w", err)
 		}
@@ -243,7 +251,7 @@ func closeAndLabel(ctx context.Context, provider WorkProvider, slug string, dryR
 		return Ref{}, fmt.Errorf("no existing issue found for %s — the final push should have created one", slug)
 	}
 
-	if la, ok := provider.(LabelApplier); ok {
+	if la, ok := provider.(LabelApplier); ok && labels {
 		if err := la.ApplyLabelDelta(ctx, ref.ID, []string{"spec:archived"}, nil); err != nil {
 			return Ref{}, fmt.Errorf("apply spec:archived label: %w", err)
 		}

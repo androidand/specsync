@@ -274,6 +274,9 @@ func Sync(ctx context.Context, opts Options) (Result, error) {
 					}
 				}
 			}
+			if existingPtr == nil && c.KindErr != nil {
+				fmt.Fprintf(os.Stderr, "specsync: warning: %s: %v; the issue gets no type\n", c.Slug, c.KindErr)
+			}
 			// Before a create, look for open issues that may already cover this.
 			// Advisory: any failure leaves the sync untouched.
 			var priorArt []PriorArtMatch
@@ -374,7 +377,7 @@ func Sync(ctx context.Context, opts Options) (Result, error) {
 			}
 
 			if opts.Slices {
-				proj, _ := ProjectSlices(ctx, c, ref, prov, opts.DryRun)
+				proj, _ := ProjectSlices(ctx, c, ref, prov, opts.DryRun, opts.Labels)
 				sliceActions = append(sliceActions, proj.Actions...)
 				sliceFailed = append(sliceFailed, proj.Failed...)
 			}
@@ -519,6 +522,7 @@ func WorkItemFor(c Change, closeCompleted bool) WorkItem {
 		Priority:     priority,
 		Closed:       c.Archived || (closeCompleted && c.Stage == StageComplete),
 		ManageClosed: c.Archived || closeCompleted,
+		Kind:         c.Kind,
 	}
 }
 

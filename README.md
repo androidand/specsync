@@ -646,18 +646,25 @@ When a discovery doesn't belong in the current change, spin it off into its own
 scoped change instead of scope-creep:
 
 ```bash
-specsync spinoff -from my-change -task 3 -kind bug       # from task 3
+specsync spinoff -from my-change -task 3                 # from task 3
 specsync spinoff -from my-change -text "fix X" -dry-run  # free text
 ```
 
 Extracts text from the parent's task (or uses `-text`), scaffolds a new change
 with a seeded `proposal.md`, marks the parent task as moved (`[>] moved: <child>`),
-and links the two.
+and links the two. `-kind bug|task|followup` records the kind in the child's
+`specsync.yml`, so the sync that creates its issue sets the `Bug` or `Task` issue
+type (see [Issue types](#issue-types)).
 
 ### `epic` — create a coordination issue and wire children
 
-Mints a `type:epic` coordination issue and attaches all children as `## Related`
-cross-references. Idempotent — re-running with the same title finds the existing
+Mints a coordination issue and attaches all children as `## Related`
+cross-references (the children's labels are left as they are). A new epic
+gets the `Epic` issue type where the repo offers it. Pass `-labels` to give it the
+`specsync` label too, and `type:epic` when the repo has no `Epic` type; without
+either the epic is found by its body marker alone. Labels are set only when the epic is created: a
+later run, with or without `-labels`, leaves an existing epic's labels as they
+are. Idempotent — re-running with the same title finds the existing
 epic instead of duplicating. Children can be local change slugs (synced first if
 needed), issue refs (`#N`, `owner/repo#N`), or full URLs.
 
@@ -704,6 +711,41 @@ specsync reads this file with a small built-in parser for a YAML subset: block m
 quoted and bare scalars, and `#` comments. Anchors, aliases, tags, multi-line scalars, nested
 inline collections, duplicate keys and tab indentation are errors reported with their line number.
 Nested keys never act as top-level ones, so `board:` inside a section does not change the board.
+
+### Issue types
+
+specsync gives the issues it creates a kind: `epic`, `bug`, `task` or
+`followup`. On GitHub it looks up the repository's issue types once per run and
+sets the one type the kind maps to, on new issues only:
+
+| Kind | Type |
+|---|---|
+| `epic` | `Epic` |
+| `bug` | `Bug` |
+| `task`, `followup` | `Task` |
+
+The match is exact (case-insensitive, enabled types only); no other type is
+substituted, so a repository with `Task, Bug, Feature` gets no type on an epic.
+Without the type, the kind label (`type:epic`, `kind:bug`, `kind:task`,
+`kind:followup`) is added only with `-labels`. A repository without issue types
+(none set up, GitHub Enterprise without them) gets one notice and no types; a
+type that cannot be set is one notice, never a failed sync. Existing issues are
+never changed.
+
+Map a kind to your own type, rename the kind labels, or turn types off:
+
+```yaml
+# openspec/specsync.yml
+issue_types:        # or: issue_types: none
+  epic: Feature
+  bug: Defect
+  followup: none    # no type for this kind
+kind_labels:
+  bug: defect
+```
+
+An issue counts as an epic when its type is the epic's type, it has the
+`type:epic` label, or its body starts with specsync's epic marker.
 
 ### Your flow, gates and the next step
 
@@ -799,8 +841,8 @@ specsync ideas -json              # JSON for scripting
 ### Triage: pull → triage → act
 
 An idea graduates by being pulled into a change (`specsync pull -issue <n>`),
-which creates a local spec and flips the issue label from `stage:intake` to
-`stage:active` on the next sync. Closing with a reason is a legitimate
+which creates a local spec and removes the issue's `stage:intake` label (a sync
+with `-labels` then adds `stage:<stage>`). Closing with a reason is a legitimate
 disposition — a written "why not" closes the loop on an idea rather than
 losing it.
 
@@ -844,8 +886,8 @@ explicit mutation flag that moves shipped+complete changes into
 ### `archive` — close, label, and retire a completed change
 
 `specsync archive` runs the full close-out lifecycle for one change: final
-sync, close the issue, label it, then apply a retention policy to the local
-folder.
+sync, close the issue, then apply a retention policy to the local folder.
+With `-labels` it also adds the `spec:archived` label.
 
 ```bash
 specsync archive -change my-feature                    # move or prune, per policy
@@ -853,6 +895,7 @@ specsync archive -change my-feature -retain move        # force keep in git
 specsync archive -change my-feature -retain prune       # force delete the local folder
 specsync archive -change my-feature -force              # override unchecked-task refusal
 specsync archive -change my-feature -dry-run            # print the plan, mutate nothing
+specsync archive -change my-feature -labels             # also add spec:archived
 specsync archive -dry-run                               # inside the change's worktree
 ```
 
@@ -873,7 +916,7 @@ specsync note "retry needs a backoff cap"
 ```
 
 Steps: **(1)** final push so the issue reflects current scope and task state;
-**(2)** close the issue and add the `spec:archived` label; **(3)** apply
+**(2)** close the issue (and, with `-labels`, add the `spec:archived` label); **(3)** apply
 retention to `openspec/changes/<slug>/` — `move` relocates it to
 `openspec/changes/archive/<slug>/` (kept in git), `prune` deletes it (the
 closed issue is the record).
@@ -1051,7 +1094,8 @@ Both paths are first-class:
 
 OpenSpec natively gives active/archived lifecycle via folder location.
 Optionally add `<change>/.status` for richer workflow stages. `specsync` maps
-that value to a `stage:<name>` label on the projected issue.
+that value to a `stage:<name>` label on the projected issue when you sync with
+`-labels`.
 
 ### Check-in policy (intentional and contextual)
 
@@ -1131,16 +1175,25 @@ WorkItem                          ->  issue       (via a pluggable provider)
   new unchecked work reopens it. Write a richer stage name into
   `<change>/.status` to override the derived value; an explicit `complete`
   closes with the flag, while any other explicit stage remains open.
-- **Managed labels are opt-in, off by default** — `specsync` and
-  `stage:<stage>` are not added unless you pass `-labels`. Neither is read
-  back by specsync itself: issue identity is the body marker, and stage for
-  board users is the Projects Status field, so adding them unconditionally
-  was pure noise in a repo where every issue is already specsync's.
-  `priority:<n>` is unaffected — it's always added when a priority is set.
+- **Managed labels are opt-in, off by default** — without `-labels`, a sync
+  adds and removes no `specsync` or `stage:*` labels, and `archive` adds no
+  `spec:archived`. Neither is read back by specsync itself: issue identity is
+  the body marker, and stage for board users is the Projects Status field.
   Pass `-labels` for a mixed-source repo where native-label filtering
-  ("show me only the specsync issues") is actually useful. Turning it off
-  after having it on cleans up: the next sync removes `specsync`/`stage:*`
-  from issues that already carry them, not just stops adding more.
+  ("show me only the specsync issues") is actually useful. Labels an earlier
+  run added stay until you remove them. `priority:<n>` follows the change
+  with or without `-labels`: when the change sets a priority, the issue gets
+  `priority:<n>` in place of any other `priority:*`; when it sets none, a
+  `priority:*` on the issue (one set by hand, say) is left alone.
+  The intake flow keeps its own label: `idea` creates its issue with
+  `stage:intake`, and `pull` removes it.
+  The same opt-in covers epics (`type:epic`), slices (`type:slice`) and
+  spin-offs (`kind:*`): a new one gets no managed label without `-labels`, and
+  no kind label when the repo offers its issue type (see
+  [Issue types](#issue-types)). Epic and slice
+  labels are set only at creation; an existing epic's or slice's labels are
+  left as they are on every later run. `type:*` and `kind:*` labels are never
+  removed by any sync.
 - **Local cache** — projection ids live in a gitignored `<change>/.specsync/`
   directory, never in git.
 

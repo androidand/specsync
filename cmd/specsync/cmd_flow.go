@@ -51,6 +51,7 @@ func (ff *flowFlags) currentPosition(args []string, fs *flag.FlagSet) specsync.F
 		scopeDir = ""
 	}
 	topo, err := specsync.BuildTopology(ctx, specsync.TopologyOptions{
+		Kinds:           kindConfig(),
 		OpenSpecDir:     *ff.openspec,
 		Slug:            *ff.change,
 		Dir:             scopeDir,
