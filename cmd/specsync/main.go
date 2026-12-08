@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"flag"
 	"fmt"
@@ -770,11 +771,13 @@ func dryRunner(ctx context.Context, args ...string) (string, error) {
 	// Reading an issue's parent is read-only too, so a dry-run epic can say
 	// which children are already attached or have another parent.
 	if len(args) >= 2 && args[0] == "api" && args[1] == "graphql" && isParentRead(args) {
-		out, err := exec.CommandContext(ctx, "gh", args...).Output()
-		if err != nil {
-			return "", err
+		var stdout, stderr bytes.Buffer
+		cmd := exec.CommandContext(ctx, "gh", args...)
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		if err := cmd.Run(); err != nil {
+			return "", &specsync.GHError{Args: args, Err: err, Stdout: stdout.String(), Output: stdout.String() + stderr.String()}
 		}
-		return strings.TrimSpace(string(out)), nil
+		return strings.TrimSpace(stdout.String()), nil
 	}
 
 	var inline []string

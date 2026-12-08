@@ -390,7 +390,7 @@ func TestBuildTopology_ServerWithoutParentFieldFallsBackQuietly(t *testing.T) {
 				t.Fatal(err)
 			}
 			down := strings.Contains(strings.Join(topo.Status, "\n"), "gh unavailable")
-			if topo.Changes[0].Epic != epicURL || down != tc.down {
+			if (topo.Changes[0].Epic == epicURL) == tc.down || down != tc.down {
 				t.Fatalf("epic = %q, gh down = %v (want %v): %v", topo.Changes[0].Epic, down, tc.down, topo.Status)
 			}
 		})
@@ -454,5 +454,94 @@ func TestBuildTopology_EpicFromNativeParent(t *testing.T) {
 	}
 	if len(topo.Changes) != 1 || topo.Changes[0].Epic != epicURL {
 		t.Fatalf("epic = %+v, want %s", topo.Changes, epicURL)
+	}
+}
+
+func TestEpic_TransientFailureKeepsTheEpicBody(t *testing.T) {
+	p := newNestingEpicProvider("org/app")
+	p.seed("12", "Child", "child body", nil)
+	p.refuse = true
+	opts := epicSubIssueOpts(t, p, "org/app#12")
+	first, err := Epic(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.refuse, p.linkErr = false, errors.New("dial tcp: connection reset")
+	if _, err := Epic(context.Background(), opts); err == nil || !strings.Contains(err.Error(), "left as it is") {
+		t.Fatalf("the failure and the kept body are reported: %v", err)
+	}
+	if body := p.issues[first.Ref.ID].body; !strings.Contains(body, "issues/12") {
+		t.Errorf("a child listed last run must stay listed after a transient failure:\n%s", body)
+	}
+}
+
+func TestBuildTopology_UnreadableRelatedLinkIsNotGHDown(t *testing.T) {
+	const epicURL = "https://github.com/acme/planning/issues/88"
+	root := t.TempDir()
+	mustWrite(t, filepath.Join(root, "changes", "a-part", "proposal.md"), "# A part\n")
+	mustWrite(t, filepath.Join(root, "changes", "a-part", "links.md"), "- https://github.com/acme/secret/issues/5\n")
+	mustWrite(t, filepath.Join(root, "changes", "b-part", "proposal.md"), "# B part\n")
+	refs := map[string]string{"a-part": "6", "b-part": "7"}
+	opts := TopologyOptions{
+		OpenSpecDir:      root,
+		readCoordination: func(context.Context) (*Coordination, error) { return nil, nil },
+		gitWorktreeList:  fakeGitWorktreeList(map[string]string{root: ""}, nil),
+		gitRemoteOrigin:  fakeGitRemoteOrigin(map[string]string{root: "acme/portal"}),
+		loadRefs: func(dir string) (map[string]Ref, error) {
+			id := refs[filepath.Base(dir)]
+			return map[string]Ref{"github:acme/portal": {ID: id, URL: "https://github.com/acme/portal/issues/" + id}}, nil
+		},
+		run: func(_ context.Context, args ...string) (string, error) {
+			joined := strings.Join(args, " ")
+			switch {
+			case strings.Contains(joined, "parent { url }"):
+				return `{"data":{"repository":{"i6":{"parent":null},"i7":{"parent":{"url":"` + epicURL + `"}}}}}`, nil
+			case strings.Contains(joined, "acme/secret"):
+				return "", errors.New("GraphQL: Could not resolve to a Repository with the name 'acme/secret'.")
+			case strings.Contains(joined, "--json labels,body"):
+				return `{"body":"<!-- specsync:change=epic:q3 -->\n\nx","labels":[]}`, nil
+			case strings.Contains(joined, "--json state"):
+				return "OPEN", nil
+			}
+			return "", nil
+		},
+	}
+	topo, err := BuildTopology(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(topo.Changes) != 2 || topo.Changes[1].Epic != epicURL || strings.Contains(strings.Join(topo.Status, "\n"), "gh unavailable") {
+		t.Fatalf("changes = %+v status %v", topo.Changes, topo.Status)
+	}
+}
+
+func TestGitHubIssuesByNumberNormalisesNumbersAndKeepsGHErrors(t *testing.T) {
+	var query string
+	ok := func(_ context.Context, args ...string) (string, error) {
+		query = strings.Join(args, " ")
+		return `{"data":{"repository":{"i5":{"title":"Five"},"i7":{"title":"Seven"}}}}`, nil
+	}
+	got, _, err := NewGitHubProviderFuncWithRepo("acme/app", ok).issuesByNumber(context.Background(), "acme/app", []string{"+5", "007", "-3", "x"}, "title")
+	if err != nil || len(got) != 2 || got["+5"] == nil || got["007"] == nil {
+		t.Fatalf("got %v %v", got, err)
+	}
+	if strings.Contains(query, "-3") || !strings.Contains(query, "i7: issue(number: 7)") {
+		t.Fatalf("query = %s", query)
+	}
+	badCreds := func(_ context.Context, args ...string) (string, error) {
+		return "", &GHError{Args: args, Err: errors.New("exit status 1"), Stdout: `{"message":"Bad credentials"}`, Output: `{"message":"Bad credentials"}`}
+	}
+	_, _, err = NewGitHubProviderFuncWithRepo("acme/app", badCreds).issuesByNumber(context.Background(), "acme/app", []string{"5"}, "title")
+	if err == nil || !strings.Contains(err.Error(), "Bad credentials") {
+		t.Fatalf("a gh failure without data or errors keeps gh's own error: %v", err)
+	}
+}
+
+func TestAddRelatedSectionEndsOnlyAtHeadings(t *testing.T) {
+	epic := Ref{Provider: "github:org/app", ID: "1", URL: "https://github.com/org/app/issues/1"}
+	body := "b\n\n## Related\n\n- x\n#123 follow-up\n```\n# not a heading\n```\n- y\n\n## Notes\nn"
+	want := "b\n\n## Related\n\n- x\n#123 follow-up\n```\n# not a heading\n```\n- y\n- [org/app#1](https://github.com/org/app/issues/1)\n\n## Notes\nn"
+	if got := AddRelatedSection(body, []Ref{epic}); got != want {
+		t.Errorf("got %q\nwant %q", got, want)
 	}
 }

@@ -1332,10 +1332,9 @@ func (p *GitHubProvider) issuesByNumber(ctx context.Context, repo string, number
 		numbers = numbers[len(chunk):]
 		var b strings.Builder
 		for _, n := range chunk {
-			if _, err := strconv.Atoi(n); err != nil {
-				continue
+			if num, err := strconv.Atoi(n); err == nil && num > 0 {
+				fmt.Fprintf(&b, "i%d: issue(number: %d) { %s }\n", num, num, fields)
 			}
-			fmt.Fprintf(&b, "i%s: issue(number: %s) { %s }\n", n, n, fields)
 		}
 		if b.Len() == 0 {
 			continue
@@ -1350,7 +1349,8 @@ func (p *GitHubProvider) issuesByNumber(ctx context.Context, repo string, number
 		}
 		msgs = append(msgs, partial...)
 		for _, n := range chunk {
-			if v, ok := out.Repository["i"+n]; ok && string(v) != "null" {
+			num, _ := strconv.Atoi(n)
+			if v, ok := out.Repository["i"+strconv.Itoa(num)]; ok && string(v) != "null" {
 				got[n] = v
 			}
 		}
@@ -1400,6 +1400,9 @@ func (p *GitHubProvider) graphqlPartial(ctx context.Context, op, query string, o
 		msgs = append(msgs, e.Message)
 	}
 	if len(env.Data) == 0 || string(env.Data) == "null" {
+		if len(msgs) == 0 && runErr != nil {
+			return nil, classifyBoardError(op, runErr)
+		}
 		if len(msgs) == 0 {
 			msgs = []string{"no data"}
 		}

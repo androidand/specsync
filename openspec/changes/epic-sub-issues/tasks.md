@@ -28,3 +28,6 @@
 - [x] 5.6 Dry run reads parents (the dry-run gh runner lets the read-only parent query through), so it tells already attached, other parent and would attach apart
 - [x] 5.7 The Related edit tolerates a heading at body start, CRLF and spacing, keeps blank lines, and treats `owner/repo#N` entries as the same issue
 - [x] 5.8 A server whose schema has no `parent` field has no native parents: `topology` falls back to the `## Related` scan without marking gh down or adding a status line, and `epic` links children through `## Related`
+- [x] 5.9 `topology` reads a repository's parents (one query) before each row's `## Related` scan, and a link it cannot read (deleted, private) is no epic rather than gh being down
+- [x] 5.10 When a child fails for now on an existing epic, the epic's body is left as it is, so a child listed under Related last run stays listed
+- [x] 5.11 The dry-run parent read returns gh's output in a `GHError` like a real run; a gh failure without data or errors keeps gh's error; issue numbers in aliased queries are normalised; the Related section ends only at a markdown heading outside fenced code

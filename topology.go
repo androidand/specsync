@@ -463,14 +463,18 @@ func BuildTopology(ctx context.Context, opts TopologyOptions) (*Topology, error)
 		}
 	}
 
-	// isEpicRef asks the tracker once per issue whether it is an epic. A gh
-	// failure marks gh as down for the rest of the run.
+	// isEpicRef asks the tracker once per issue whether it is an epic. An
+	// issue that cannot be found or read (deleted, private) is no epic; any
+	// other gh failure marks gh as down for the rest of the run.
 	isEpicRef := func(ref Ref) (bool, error) {
 		cacheKey := ref.Provider + "#" + ref.ID
 		if isEpic, cached := epicLabel[cacheKey]; cached {
 			return isEpic, nil
 		}
 		isEpic, err := epics.isEpic(ctx, repoFromKey(ref.Provider), ref.ID)
+		if err != nil && issueUnreadable(err) {
+			isEpic, err = false, nil
+		}
 		if err != nil {
 			ghDown = true
 			addStatus("gh unavailable: issue state omitted")
@@ -478,6 +482,41 @@ func BuildTopology(ctx context.Context, opts TopologyOptions) (*Topology, error)
 		}
 		epicLabel[cacheKey] = isEpic
 		return isEpic, nil
+	}
+
+	// parentOf returns the URL of an issue's native parent. The first ask for
+	// a repository reads the parents of all its changes' issues in one query.
+	// A server whose schema has no parent field (an older GitHub Enterprise)
+	// has no native parents: that is not gh being down, and is not reported.
+	parents := map[string]map[string]string{}
+	noParents := false
+	parentOf := func(repo, id string) string {
+		if noParents || ghDown {
+			return ""
+		}
+		key := strings.ToLower(repo)
+		if got, ok := parents[key]; ok {
+			return got[id]
+		}
+		var numbers []string
+		for _, l := range all {
+			if opts.Slug != "" && l.change.Slug != opts.Slug {
+				continue
+			}
+			if k, ref := firstRef(l.refs); len(l.refs) > 0 && strings.EqualFold(repoFromKey(k), repo) && ref.ID != "" {
+				numbers = append(numbers, ref.ID)
+			}
+		}
+		got, err := NewGitHubProviderFuncWithRepo(repo, opts.run).parentsOf(ctx, repo, numbers)
+		switch {
+		case IsMissingField(err):
+			noParents = true
+		case err != nil:
+			ghDown = true
+			addStatus("gh unavailable: epic parents omitted (%s)", errReason(err))
+		}
+		parents[key] = got
+		return got[id]
 	}
 
 	var rows []ChangeTopology
@@ -550,6 +589,18 @@ func BuildTopology(ctx context.Context, opts TopologyOptions) (*Topology, error)
 			row.RequestsUnknown = requestsUnknown(row.Repo) // a request could exist for the issue, but was not looked up
 		}
 
+		// A change's epic is its issue's native parent when that parent is an
+		// epic, before any "## Related" link.
+		if row.Issue != nil && repoFromKey(row.Issue.Provider) != "" {
+			if parent := parentOf(repoFromKey(row.Issue.Provider), row.Issue.ID); parent != "" {
+				if pref := refFromURL(parent); pref.ID != "" {
+					if isEpic, err := isEpicRef(*pref); err == nil && isEpic {
+						row.Epic = parent
+					}
+				}
+			}
+		}
+
 		for _, link := range c.Links {
 			if slug, known := urlToSlug[link.URL]; known {
 				row.Linked = append(row.Linked, slug)
@@ -557,7 +608,7 @@ func BuildTopology(ctx context.Context, opts TopologyOptions) (*Topology, error)
 			}
 			ref := refFromURL(link.URL)
 			if row.Epic != "" || ghDown {
-				if ref != nil && refKey(*ref) != "" && link.URL != row.Epic {
+				if ref != nil && refKey(*ref) != "" && !sameIssueURL(link.URL, row.Epic) {
 					row.LinkedRefs = append(row.LinkedRefs, refKey(*ref))
 				}
 				continue
@@ -583,56 +634,6 @@ func BuildTopology(ctx context.Context, opts TopologyOptions) (*Topology, error)
 		}
 
 		rows = append(rows, row)
-	}
-
-	// A change's epic is its issue's native parent when that parent is an
-	// epic, before any "## Related" link: one query per repository reads the
-	// parents of all its rows' issues. A server whose schema has no parent
-	// field (an older GitHub Enterprise) has no native parents; that is not
-	// gh being down, and is not reported.
-	if !ghDown {
-		byRepo := map[string][]int{}
-		for i, r := range rows {
-			if r.Issue != nil && repoFromKey(r.Issue.Provider) != "" {
-				byRepo[repoFromKey(r.Issue.Provider)] = append(byRepo[repoFromKey(r.Issue.Provider)], i)
-			}
-		}
-		repoNames := make([]string, 0, len(byRepo))
-		for repo := range byRepo {
-			repoNames = append(repoNames, repo)
-		}
-		sort.Strings(repoNames)
-		for _, repo := range repoNames {
-			if ghDown {
-				break
-			}
-			parents, err := NewGitHubProviderFuncWithRepo(repo, opts.run).parentsOf(ctx, repo, rowIssueNumbers(rows, byRepo[repo]))
-			if IsMissingField(err) {
-				break // a server without sub-issues: the "## Related" links are all there is
-			}
-			if err != nil {
-				ghDown = true
-				addStatus("gh unavailable: epic parents omitted (%s)", errReason(err))
-				break
-			}
-			for _, i := range byRepo[repo] {
-				parent := parents[rows[i].Issue.ID]
-				pref := refFromURL(parent)
-				if parent == "" || pref.ID == "" || sameIssueURL(parent, rows[i].Epic) {
-					continue
-				}
-				if isEpic, err := isEpicRef(*pref); err != nil || !isEpic {
-					continue
-				}
-				if old := rows[i].Epic; old != "" {
-					if ref := refFromURL(old); ref != nil && refKey(*ref) != "" {
-						rows[i].LinkedRefs = append(rows[i].LinkedRefs, refKey(*ref))
-					}
-				}
-				rows[i].Epic = parent
-				rows[i].LinkedRefs = slices.DeleteFunc(rows[i].LinkedRefs, func(k string) bool { return strings.EqualFold(k, refKey(*pref)) })
-			}
-		}
 	}
 
 	if opts.IncludeUnlinked && !scoped {
@@ -936,11 +937,9 @@ func refKey(r Ref) string {
 	return repo + "#" + r.ID
 }
 
-// rowIssueNumbers returns the issue numbers of the rows at idx.
-func rowIssueNumbers(rows []ChangeTopology, idx []int) []string {
-	out := make([]string, 0, len(idx))
-	for _, i := range idx {
-		out = append(out, rows[i].Issue.ID)
-	}
-	return out
+// issueUnreadable reports whether a gh failure is about one issue (deleted,
+// transferred away, or private to this token) rather than gh or the network.
+func issueUnreadable(err error) bool {
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "could not resolve to") || strings.Contains(msg, "not found") || strings.Contains(msg, "http 404")
 }

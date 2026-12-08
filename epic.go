@@ -222,8 +222,14 @@ func Epic(ctx context.Context, opts EpicOptions) (*EpicResult, error) {
 		related = childRefs
 		pushedRef, err = push(epicRef, related)
 	case epicRef != nil:
-		related = nest(*epicRef)
-		pushedRef, err = push(epicRef, related)
+		// A child that failed for now may be listed under the epic's Related
+		// from an earlier run; regenerating the body would drop it, so the
+		// body is left as it is until a run wires every child.
+		if related = nest(*epicRef); len(failed) == 0 {
+			pushedRef, err = push(epicRef, related)
+		} else {
+			pushedRef = *epicRef
+		}
 	default:
 		// A new epic has to exist before children can nest under it; the
 		// fallback children, if any, are listed by a second push.
@@ -258,7 +264,11 @@ func Epic(ctx context.Context, opts EpicOptions) (*EpicResult, error) {
 		result.Children[i].Ref = updated
 	}
 	if len(failed) > 0 {
-		return result, fmt.Errorf("%d child(ren) not wired to the epic, rerun to retry: %s", len(failed), strings.Join(failed, "; "))
+		kept := ""
+		if epicRef != nil {
+			kept = " (the epic's body was left as it is)"
+		}
+		return result, fmt.Errorf("%d child(ren) not wired to the epic%s, rerun to retry: %s", len(failed), kept, strings.Join(failed, "; "))
 	}
 	return result, nil
 }
@@ -376,6 +386,9 @@ func PushRelatedEdit(ctx context.Context, provider WorkProvider, ref Ref, slug s
 // relatedHeading matches a "## Related" heading line, spacing and case aside.
 var relatedHeading = regexp.MustCompile(`(?i)^##\s+related\s*$`)
 
+// markdownHeading matches an ATX heading line: one to six # then a space.
+var markdownHeading = regexp.MustCompile(`^ {0,3}#{1,6}(\s|$)`)
+
 // AddRelatedSection adds refs to body's "## Related" section, keeping every
 // line already there (blank lines included) and skipping a ref the section
 // already names, as a link, a URL or owner/repo#N. Without a section it
@@ -383,11 +396,27 @@ var relatedHeading = regexp.MustCompile(`(?i)^##\s+related\s*$`)
 func AddRelatedSection(body string, refs []Ref) string {
 	body = strings.ReplaceAll(body, "\r\n", "\n")
 	lines := strings.Split(body, "\n")
-	start := slices.IndexFunc(lines, func(l string) bool { return relatedHeading.MatchString(strings.TrimSpace(l)) })
+	fenced := make([]bool, len(lines)) // inside (or opening/closing) a fenced code block
+	in := false
+	for i, l := range lines {
+		t := strings.TrimSpace(l)
+		if strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~") {
+			fenced[i], in = true, !in
+			continue
+		}
+		fenced[i] = in
+	}
+	start := -1
+	for i, l := range lines {
+		if !fenced[i] && relatedHeading.MatchString(strings.TrimSpace(l)) {
+			start = i
+			break
+		}
+	}
 	end := len(lines)
 	if start >= 0 {
 		for i := start + 1; i < len(lines); i++ {
-			if strings.HasPrefix(strings.TrimSpace(lines[i]), "#") {
+			if !fenced[i] && markdownHeading.MatchString(lines[i]) {
 				end = i
 				break
 			}
