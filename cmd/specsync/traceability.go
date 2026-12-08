@@ -32,7 +32,7 @@ func openIssuesInArea(ctx context.Context, in specsync.TraceInput, topic string)
 		}
 	}
 	for _, it := range found {
-		if linked[it.ID] || strings.Contains(it.Body, "specsync:change=") {
+		if linked[it.ID] || specsync.MarkerSlug(it.Body) != "" {
 			continue // already linked to a change
 		}
 		loose = append(loose, it)
