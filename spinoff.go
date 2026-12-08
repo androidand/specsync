@@ -99,10 +99,14 @@ func Spinoff(ctx context.Context, opts SpinoffOptions) (SpinoffResult, error) {
 		return SpinoffResult{}, fmt.Errorf("spinoff: could not derive a slug from the text; pass -change")
 	}
 
-	// Check that child doesn't already exist.
+	// Check that child doesn't already exist, also under the slug made before
+	// accents were folded.
 	childDir := filepath.Join(opts.OpenSpecDir, "changes", childSlug)
 	if _, err := os.Stat(childDir); err == nil {
 		return SpinoffResult{}, fmt.Errorf("spinoff: change %q already exists", childSlug)
+	}
+	if old := unfoldedSlug(taskText); opts.Slug == "" && old != "" && old != childSlug && dirExists(filepath.Join(opts.OpenSpecDir, "changes", old)) {
+		return SpinoffResult{}, fmt.Errorf("spinoff: change %q already exists", old)
 	}
 
 	// Build parent URL for provenance.

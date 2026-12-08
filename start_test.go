@@ -192,3 +192,15 @@ func TestRepoConfigRootIsTheRepoTopOrTheMainCheckoutWhenTheWorktreeHasNone(t *te
 		t.Fatalf("a worktree's own config wins, got %q", got)
 	}
 }
+
+func TestStartResumesABranchOfAnotherTypeInsteadOfStartingASecond(t *testing.T) {
+	clone := startRepo(t, "flow: minimal\n")
+	gitFixture(t, clone, "branch", "feat/42-add-x", "main")
+	res, err := startIn(t, clone, StartOptions{Issue: "42", Type: "fix"})
+	if err != nil || res.Branch != "feat/42-add-x" {
+		t.Fatalf("the existing feat branch is resumed: %+v %v", res, err)
+	}
+	if got := ResumeBranch(context.Background(), clone, "fix/43-other", "fix"); got != "fix/43-other" {
+		t.Fatalf("with no branch of any type the name stays: %q", got)
+	}
+}

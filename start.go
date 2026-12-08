@@ -94,6 +94,31 @@ func BranchName(pattern, typ, issue, slug string) string {
 	return r.Replace(pattern)
 }
 
+// BranchTypes are the conventional commit types a branch name may start with.
+var BranchTypes = []string{"feat", "fix", "chore", "docs", "refactor", "test", "perf", "build", "ci", "style", "revert"}
+
+// ResumeBranch returns branch, unless it does not exist and the same name with
+// another conventional type in place of typ does: then that one, so a branch
+// type inferred differently than before resumes the existing branch instead of
+// starting a second one.
+func ResumeBranch(ctx context.Context, dir, branch, typ string) string {
+	rest, ok := strings.CutPrefix(branch, typ+"/")
+	if !ok || localBranchExists(ctx, dir, branch) {
+		return branch
+	}
+	for _, t := range BranchTypes {
+		if t != typ && localBranchExists(ctx, dir, t+"/"+rest) {
+			return t + "/" + rest
+		}
+	}
+	return branch
+}
+
+func localBranchExists(ctx context.Context, dir, branch string) bool {
+	_, err := gitIn(ctx, dir, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
+	return err == nil
+}
+
 var endedSession = map[string]bool{"ended": true, "exited": true, "closed": true, "archived": true, "stopped": true, "done": true, "finished": true}
 
 func liveSessionIn(path string, entries []SessionEntry) *SessionEntry {
@@ -118,7 +143,7 @@ func liveSessionIn(path string, entries []SessionEntry) *SessionEntry {
 func StartWork(ctx context.Context, o StartOptions) (StartResult, error) {
 	var res StartResult
 	root := mainCheckout(o.RepoDir)
-	res.Branch = BranchName(o.Ways.Worktrees.Branch, o.Type, o.Issue, o.Slug)
+	res.Branch = ResumeBranch(ctx, root, BranchName(o.Ways.Worktrees.Branch, o.Type, o.Issue, o.Slug), o.Type)
 	if _, err := gitIn(ctx, root, "check-ref-format", "--branch", res.Branch); err != nil {
 		return res, fmt.Errorf("the branch pattern %q gives %q, which is not a valid branch name", o.Ways.Worktrees.Branch, res.Branch)
 	}

@@ -380,12 +380,14 @@ func runPullWithWorktree(fs *flag.FlagSet, issue, change, repo string, dryRun, f
 		}
 		typ = branchTypeFor(fs, typ, &item)
 		if name == "" && ways.Worktrees.Path != "" {
-			if name, err = specsync.IssueSlug(item, ""); err != nil {
+			// The main checkout's spec dir, so a change pulled there under an older slug keeps it.
+			if name, err = specsync.IssueSlug(item, filepath.Join(specsync.MainCheckout(cwd0), "openspec")); err != nil {
 				fail(fmt.Errorf("worktree: %w", err))
 			}
 		}
 	}
 	worktreePath, branchName := specsync.PullWorktreePlan(ways, specsync.MainCheckout(cwd0), repoName, issue, name, typ, worktreeDir, os.Getenv("SPECSYNC_WORKTREE_DIR"))
+	branchName = specsync.ResumeBranch(ctx, specsync.MainCheckout(cwd0), branchName, typ)
 
 	if dryRun {
 		fmt.Printf("DRY RUN — worktree setup:\n")
@@ -425,7 +427,7 @@ func runPullWithWorktree(fs *flag.FlagSet, issue, change, repo string, dryRun, f
 		OpenSpecDir: abs,
 		Provider:    makeProvider(repo, false, "github", ""),
 		IssueID:     issue,
-		Slug:        change,
+		Slug:        name, // the name the worktree was made for, so both agree
 		DryRun:      dryRun,
 		Project:     project,
 		Force:       force,
@@ -436,9 +438,6 @@ func runPullWithWorktree(fs *flag.FlagSet, issue, change, repo string, dryRun, f
 
 	dest := filepath.Join("openspec", "changes", res.Slug)
 	fmt.Printf("specsync: pulled issue %s -> %s\n", issue, dest)
-	if name != "" && res.Slug != name {
-		fmt.Fprintf(os.Stderr, "specsync: the change is %s (another change already had %s), but the worktree is named after %s\n", res.Slug, name, name)
-	}
 	fmt.Println("  + proposal.md")
 	if res.Tasks != "" {
 		fmt.Println("  + tasks.md")

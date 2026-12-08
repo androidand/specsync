@@ -99,7 +99,8 @@ func changeForLinkedIssue(ctx context.Context, opts WorkspaceChangeOptions, issu
 	if opts.DryRun {
 		return WorkspaceChangeResult{Source: "pulled", WouldPull: true}, nil
 	}
-	res, err := Pull(ctx, PullOptions{OpenSpecDir: opts.OpenSpecDir, Provider: opts.Provider, IssueID: issue})
+	// The workspace was made from this issue on purpose, so a closed one is pulled too.
+	res, err := Pull(ctx, PullOptions{OpenSpecDir: opts.OpenSpecDir, Provider: opts.Provider, IssueID: issue, Force: true})
 	if err != nil {
 		return WorkspaceChangeResult{}, fmt.Errorf("pull issue %s: %w", issue, err)
 	}

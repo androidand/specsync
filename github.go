@@ -187,8 +187,11 @@ func (p *GitHubProvider) repoFlag() []string {
 // satisfies the IssueReader capability, enabling the issue-first flow.
 func (p *GitHubProvider) Get(ctx context.Context, id string) (FetchedItem, error) {
 	args := append([]string{"issue", "view", id}, p.repoFlag()...)
-	args = append(args, "--json", "number,url,title,body,state,labels")
-	out, err := p.run(ctx, args...)
+	out, err := p.run(ctx, append(args, "--json", "number,url,title,body,state,labels,issueType")...)
+	if err != nil && strings.Contains(err.Error(), "Unknown JSON field") {
+		// A gh too old to know issue types: read the issue without one.
+		out, err = p.run(ctx, append(args, "--json", "number,url,title,body,state,labels")...)
+	}
 	if err != nil {
 		return FetchedItem{}, err
 	}
@@ -201,6 +204,9 @@ func (p *GitHubProvider) Get(ctx context.Context, id string) (FetchedItem, error
 		Labels []struct {
 			Name string `json:"name"`
 		} `json:"labels"`
+		IssueType *struct {
+			Name string `json:"name"`
+		} `json:"issueType"`
 	}
 	if err := json.Unmarshal([]byte(out), &v); err != nil {
 		return FetchedItem{}, fmt.Errorf("parse gh issue view: %w", err)
@@ -211,6 +217,9 @@ func (p *GitHubProvider) Get(ctx context.Context, id string) (FetchedItem, error
 		Title:  v.Title,
 		Body:   v.Body,
 		Closed: strings.EqualFold(v.State, "closed"),
+	}
+	if v.IssueType != nil {
+		item.Type = v.IssueType.Name
 	}
 	for _, l := range v.Labels {
 		item.Labels = append(item.Labels, l.Name)

@@ -80,9 +80,12 @@ func CheckIssueOpen(item FetchedItem, force bool) error {
 var fixTitle = regexp.MustCompile(`(?i)^\s*fix\b`)
 
 // IssueBranchType is the branch type an issue implies when -type is not given:
-// fix for a label naming a bug (bug, type:bug, kind/bug) or a title starting
-// with "fix", else feat. Every command that makes a worktree uses it.
+// fix for the issue type Bug, a label naming a bug (bug, type:bug, kind/bug) or
+// a title starting with "fix", else feat. Every command that makes a worktree uses it.
 func IssueBranchType(item FetchedItem) string {
+	if strings.EqualFold(strings.TrimSpace(item.Type), "bug") {
+		return "fix"
+	}
 	for _, l := range item.Labels {
 		l = strings.ToLower(strings.TrimSpace(l))
 		if i := strings.LastIndexAny(l, ":/"); i >= 0 {
@@ -120,11 +123,11 @@ func IssueSlug(item FetchedItem, openspecDir string) (string, error) {
 }
 
 // titleSlug is the slug for an issue title. A change pulled before slugs folded
-// accents keeps its name: when openspecDir has no change under the folded slug
-// but one under the old, unfolded slug that is linked to issueID, that is used.
+// accents keeps its name: when openspecDir has a change under the old, unfolded
+// slug that is linked to issueID, that is used.
 func titleSlug(openspecDir, title, issueID string) string {
 	slug, old := slugify(title), unfoldedSlug(title)
-	if openspecDir == "" || old == slug || old == "" || dirExists(filepath.Join(openspecDir, "changes", slug)) {
+	if openspecDir == "" || old == slug || old == "" {
 		return slug
 	}
 	if refs, _ := LoadRefs(filepath.Join(openspecDir, "changes", old)); refsContainIssue(refs, issueID) {
@@ -688,14 +691,17 @@ func slugWith(s string, fold bool) string {
 }
 
 // latinFold maps lowercase Latin letters with diacritics, and the ligatures and
-// letters with no decomposition (ø, æ, ß, ł), to ASCII.
+// letters with no decomposition (ø, æ, ß, ł), to ASCII. Letters it does not
+// list, such as other scripts, still separate words as before.
 var latinFold = func() map[rune]string {
 	m := map[rune]string{}
 	for base, letters := range map[string]string{
-		"a": "àáâãäåāăą", "c": "çćĉċč", "d": "ďđð", "e": "èéêëēĕėęě", "g": "ĝğġģ", "h": "ĥħ",
-		"i": "ìíîïĩīĭįı", "j": "ĵ", "k": "ķ", "l": "ĺļľŀł", "n": "ñńņňŉ", "o": "òóôõöøōŏő",
-		"r": "ŕŗř", "s": "śŝşšſ", "t": "ţťŧ", "u": "ùúûüũūŭůűų", "w": "ŵ", "y": "ýÿŷ", "z": "źżž",
-		"ae": "æ", "oe": "œ", "ss": "ß", "th": "þ",
+		// Latin-1, Latin Extended-A and B (Romanian ș ț), and the Vietnamese
+		// letters of Latin Extended Additional.
+		"a": "àáâãäåāăąạảấầẩẫậắằẳẵặ", "c": "çćĉċč", "d": "ďđð", "e": "èéêëēĕėęěẹẻẽếềểễệ", "g": "ĝğġģ", "h": "ĥħ",
+		"i": "ìíîïĩīĭįıỉị", "j": "ĵ", "k": "ķ", "l": "ĺļľŀł", "n": "ñńņňŉ", "o": "òóôõöøōŏőơọỏốồổỗộớờởỡợ",
+		"r": "ŕŗř", "s": "śŝşšſș", "t": "ţťŧț", "u": "ùúûüũūŭůűųưụủứừửữự", "w": "ŵ", "y": "ýÿŷỳỵỷỹ", "z": "źżž",
+		"ae": "æ", "oe": "œ", "ss": "ß", "th": "þ", "ng": "ŋ", "ij": "ĳ",
 	} {
 		for _, r := range letters {
 			m[r] = base

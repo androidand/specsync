@@ -1026,3 +1026,28 @@ func TestPullWorktreeRefusesAClosedIssueAndInfersTheType(t *testing.T) {
 		t.Fatalf("a fix title makes a fix branch: err=%v\n%s", err, out)
 	}
 }
+
+func TestStartWarnsAndGoesOnWhenTheIssueCannotBeRead(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	repo, env := startRepoCLI(t, "worktrees:\n  dir: ../wt\n")
+	linkAddX(t, repo)
+	pathEnv, _ := fakeGHOnPath(t)
+	env = append(env, "PATH="+pathEnv)
+	out, err := runIn(t, bin, repo, env, "start", "2", "-dry-run")
+	if err != nil || !strings.Contains(out, "could not read issue 2") || !strings.Contains(out, "feat/2-add-x") {
+		t.Fatalf("an unreadable issue is warned about, and the default type kept: err=%v\n%s", err, out)
+	}
+}
+
+func TestPullWorktreeKeepsTheOldLinkedFolderName(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	repo, env := startRepoCLI(t, "worktrees:\n  dir: ../wt\n  path: \"{dir}/{name}\"\n")
+	old := filepath.Join(repo, "openspec", "changes", "versikt", ".specsync")
+	os.MkdirAll(old, 0o755)
+	os.WriteFile(filepath.Join(old, "refs.json"), []byte(`{"github":{"provider":"github","id":"5","url":"https://github.com/acme/app/issues/5"}}`), 0o644)
+	env = ghIssueStub(t, env, `{"number":5,"url":"https://github.com/acme/app/issues/5","title":"Översikt","body":"","state":"OPEN","labels":[]}`)
+	out, err := runIn(t, bin, repo, env, "pull", "-issue", "5", "-worktree", "-repo", "acme/app", "-dry-run")
+	if err != nil || !strings.Contains(out, "5-versikt") || !strings.Contains(out, "-change versikt") {
+		t.Fatalf("the worktree and the pull use the old linked name: err=%v\n%s", err, out)
+	}
+}

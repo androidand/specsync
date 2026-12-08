@@ -2,6 +2,7 @@ package specsync
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -127,6 +128,60 @@ func TestSlugifyFoldsDiacritics(t *testing.T) {
 	}
 }
 
+func TestGetReadsTheIssueType(t *testing.T) {
+	issue := fakeIssue{Number: 3, URL: "https://github.com/o/r/issues/3", Title: "Crash", State: "open", IssueType: map[string]string{"name": "Bug"}}
+	var calls [][]string
+	item, err := ReadIssue(context.Background(), NewGitHubProviderFuncWithRepo("o/r", ghRunner(issue, &calls)), "3")
+	if err != nil || item.Type != "Bug" || IssueBranchType(item) != "fix" {
+		t.Fatalf("item = %+v, %v", item, err)
+	}
+	if len(calls) != 1 || !strings.Contains(strings.Join(calls[0], " "), "issueType") {
+		t.Fatalf("the type comes from the one issue read: %v", calls)
+	}
+}
+
+func TestGetFallsBackWhenGhDoesNotKnowIssueTypes(t *testing.T) {
+	var calls [][]string
+	prov := NewGitHubProviderFuncWithRepo("o/r", func(_ context.Context, args ...string) (string, error) {
+		calls = append(calls, args)
+		if strings.Contains(strings.Join(args, " "), "issueType") {
+			return "", fmt.Errorf("gh issue view 3\nUnknown JSON field: \"issueType\"")
+		}
+		return `{"number":3,"url":"u","title":"Crash","state":"OPEN","labels":[{"name":"bug"}]}`, nil
+	})
+	item, err := ReadIssue(context.Background(), prov, "3")
+	if err != nil || item.Title != "Crash" || len(calls) != 2 {
+		t.Fatalf("item = %+v, %v, calls %v", item, err, calls)
+	}
+}
+
+func TestPullReusesTheOldLinkedFolderEvenWhenTheFoldedOneExists(t *testing.T) {
+	dir := t.TempDir()
+	issue := fakeIssue{Number: 5, URL: "https://github.com/o/r/issues/5", Title: "Översikt", State: "open", Body: "x\n"}
+	if err := saveRef(filepath.Join(dir, "changes", "versikt"), "github", Ref{Provider: "github", ID: "5", URL: issue.URL}); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveRef(filepath.Join(dir, "changes", "oversikt"), "github", Ref{Provider: "github", ID: "6", URL: "https://github.com/o/r/issues/6"}); err != nil {
+		t.Fatal(err)
+	}
+	var calls [][]string
+	res, err := Pull(context.Background(), PullOptions{OpenSpecDir: dir, Provider: NewGitHubProviderFunc(ghRunner(issue, &calls)), IssueID: "5", DryRun: true})
+	if err != nil || res.Slug != "versikt" {
+		t.Fatalf("slug = %q (%v), want the old folder linked to this issue", res.Slug, err)
+	}
+}
+
+func TestSpinoffFindsAChildMadeWithTheUnfoldedSlug(t *testing.T) {
+	dir := t.TempDir()
+	parent := filepath.Join(dir, "changes", "parent")
+	mustWrite(t, filepath.Join(parent, "proposal.md"), "# Parent\n")
+	mustWrite(t, filepath.Join(parent, "tasks.md"), "- [ ] 1.1 a\n")
+	mustWrite(t, filepath.Join(dir, "changes", "versikt", "proposal.md"), "# Översikt\n")
+	if _, err := Spinoff(context.Background(), SpinoffOptions{OpenSpecDir: dir, Parent: "parent", Text: "Översikt", DryRun: true}); err == nil || !strings.Contains(err.Error(), "versikt") {
+		t.Fatalf("want the existing child named, got %v", err)
+	}
+}
+
 func TestPullKeepsAChangeMadeWithTheUnfoldedSlug(t *testing.T) {
 	dir := t.TempDir()
 	issue := fakeIssue{Number: 5, URL: "https://github.com/o/r/issues/5", Title: "Översikt", State: "open", Body: "## Why\nx\n"}
@@ -181,6 +236,9 @@ func TestIssueBranchType(t *testing.T) {
 		{FetchedItem{Title: "Fix login"}, "fix"},
 		{FetchedItem{Title: "fix: crash"}, "fix"},
 		{FetchedItem{Title: "Fixtures for tests"}, "feat"},
+		{FetchedItem{Title: "Fixed-width columns in the table"}, "feat"},
+		{FetchedItem{Title: "Crash", Type: "Bug"}, "fix"},
+		{FetchedItem{Title: "Add export", Type: "Feature"}, "feat"},
 		{FetchedItem{Title: "Crash", Labels: []string{"Bug"}}, "fix"},
 		{FetchedItem{Title: "Crash", Labels: []string{"type:bug"}}, "fix"},
 		{FetchedItem{Title: "Crash", Labels: []string{"kind/bug"}}, "fix"},
