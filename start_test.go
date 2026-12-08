@@ -291,3 +291,34 @@ func TestStartFindsTheWorktreeAnOlderPullOrALinkMade(t *testing.T) {
 		t.Fatalf("a slice is not the change's own worktree: %+v %v", res, err)
 	}
 }
+
+func TestStartSkipsTheMainCheckoutAndSlicesUnderACustomPattern(t *testing.T) {
+	clone := startRepo(t, "worktrees:\n  dir: ../wt\n  branch: \"{slug}-{type}\"\n")
+	gitFixture(t, clone, "config", "branch.main.specsyncChange", "add-z")
+	slice, err := startIn(t, clone, StartOptions{Slug: "add-z", Suffix: "-slice-1"})
+	if err != nil || !slice.Created || slice.Branch != "add-z-slice-1-feat" {
+		t.Fatalf("slice: %+v %v", slice, err)
+	}
+	res, err := startIn(t, clone, StartOptions{Slug: "add-z"})
+	if err != nil || res.Existing || res.Branch != "add-z-feat" {
+		t.Fatalf("neither the main checkout nor the slice is the change's own worktree: %+v %v", res, err)
+	}
+}
+
+func TestRemoteCallsUseBatchSSHUnlessTheUserSetTheirOwn(t *testing.T) {
+	clone := startRepo(t, "flow: minimal\n")
+	t.Setenv("GIT_SSH_COMMAND", "")
+	t.Setenv("GIT_SSH", "")
+	if env := strings.Join(remoteEnv(context.Background(), clone), " "); !strings.Contains(env, "BatchMode=yes") || !strings.Contains(env, "GIT_TERMINAL_PROMPT=0") {
+		t.Fatalf("default: %s", env)
+	}
+	gitFixture(t, clone, "config", "core.sshCommand", "ssh -i key")
+	if env := strings.Join(remoteEnv(context.Background(), clone), " "); strings.Contains(env, "GIT_SSH_COMMAND") {
+		t.Fatalf("core.sshCommand is left alone: %s", env)
+	}
+	gitFixture(t, clone, "config", "--unset", "core.sshCommand")
+	t.Setenv("GIT_SSH_COMMAND", "ssh -v")
+	if env := strings.Join(remoteEnv(context.Background(), clone), " "); strings.Contains(env, "GIT_SSH_COMMAND") {
+		t.Fatalf("$GIT_SSH_COMMAND is left alone: %s", env)
+	}
+}

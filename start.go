@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 )
 
@@ -238,6 +237,12 @@ func StartWork(ctx context.Context, o StartOptions) (StartResult, error) {
 	if _, err := gitIn(ctx, root, "config", "branch."+res.Branch+".specsyncChange", o.Slug); err != nil {
 		return res, err
 	}
+	if o.Suffix != "" {
+		// A slice shares its change's link; this marks it, so the change's own worktree is never taken for it.
+		if _, err := gitIn(ctx, root, "config", "branch."+res.Branch+".specsyncSlice", strings.TrimPrefix(o.Suffix, "-")); err != nil {
+			return res, err
+		}
+	}
 	for _, h := range hooks {
 		cmd := exec.CommandContext(ctx, "sh", "-c", h)
 		cmd.Dir = res.Path
@@ -258,7 +263,14 @@ func findWorktree(ctx context.Context, root string, o StartOptions, path, branch
 	if err != nil {
 		return worktreeEntry{}, false, err
 	}
+	main := resolved(absPath(mainCheckout(root)))
+	linked := existing[:0:0]
 	for _, w := range existing {
+		if resolved(absPath(w.path)) != main {
+			linked = append(linked, w) // the main checkout is never a change's worktree
+		}
+	}
+	for _, w := range linked {
 		if w.branch == branch || resolved(absPath(w.path)) == resolved(absPath(path)) {
 			return w, true, nil
 		}
@@ -266,9 +278,12 @@ func findWorktree(ctx context.Context, root string, o StartOptions, path, branch
 	if o.Suffix != "" {
 		return worktreeEntry{}, false, nil // a slice is found only by its own branch or folder
 	}
-	for _, w := range existing {
-		if w.branch == "" || sliceBranch.MatchString(w.branch) {
+	for _, w := range linked {
+		if w.branch == "" {
 			continue
+		}
+		if _, err := gitIn(ctx, root, "config", "--get", "branch."+w.branch+".specsyncSlice"); err == nil {
+			continue // a slice of the change, not the change's own worktree
 		}
 		if o.Issue != "" && w.branch == "feat/"+o.Issue {
 			return w, true, nil
@@ -279,8 +294,6 @@ func findWorktree(ctx context.Context, root string, o StartOptions, path, branch
 	}
 	return worktreeEntry{}, false, nil
 }
-
-var sliceBranch = regexp.MustCompile(`-slice-\d+$`)
 
 // startWithOrca creates the worktree with Orca and returns its path. Orca
 // renames a taken branch instead of failing, so the worktree must be on the

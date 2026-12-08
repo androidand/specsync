@@ -6,6 +6,7 @@
 - [x] 1.4 `next`/`flow` suggestions and the skill text name `specsync start` and `specsync pr open`
 - [x] 1.5 README, `site/features.json`
 - [x] 1.6 Review fixes: an existing worktree is found by the start link and the older `feat/<N>` branch; a stale `origin/HEAD` the remote cannot fix makes creating commands refuse and ask for `-base`; the default base is cached per repository and remote calls never prompt and time out; `slice start` honours `worktrees.launcher` and fetches only when it creates; breaking changes in the release note; docs no longer show a hand-made `git worktree add`
+- [x] 1.7 Second review: the remote-call limit holds also when ssh keeps the pipe open (`WaitDelay`), and ssh runs in batch mode unless the user set their own ssh command; `findWorktree` never takes the main checkout, and a slice is told apart by a recorded marker, not its branch name; the cache is per repository only; `pull -worktree` links the branch to the change the pull made; tests
 
 ## Notes
 
@@ -25,3 +26,8 @@
   not cached); fetch and
   `ls-remote` run with `GIT_TERMINAL_PROMPT=0` and a 60 s limit. A missing `origin/HEAD` (no remote) still falls back
   to HEAD.
+- 1.7: `GIT_SSH_COMMAND=ssh -o BatchMode=yes` is added only when `$GIT_SSH_COMMAND`, `$GIT_SSH` and `core.sshCommand`
+  are all unset. `slice start` records `branch.<b>.specsyncSlice=slice-<n>` next to the change link, and the change's
+  own lookup skips branches with that marker, so a custom branch pattern cannot make a slice look like its change.
+  When the git common dir cannot be read the remote's answer is not cached. When `pull -worktree` lands the issue in a
+  free name (`<slug>-2`, see start-refuses-closed-issues), the branch link is updated to that change.

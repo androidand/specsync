@@ -298,14 +298,19 @@ func DefaultBase(ctx context.Context, dir string) (string, error) {
 	if _, err := gitIn(ctx, dir, "rev-parse", "--verify", "--quiet", "refs/remotes/"+local); err == nil {
 		return local, nil
 	}
-	key := gitCommonDir(dir) + "\x00" + local
+	common := gitCommonDir(dir)
+	if common == "" {
+		return remoteDefault(ctx, dir, local)
+	}
+	key := common + "\x00" + local
 	if v, ok := remoteDefaults.Load(key); ok {
 		r := v.(defaultBaseResult)
 		return r.base, r.err
 	}
 	base, err := remoteDefault(ctx, dir, local)
-	remoteDefaults.Store(key, defaultBaseResult{base, err})
-	return base, err
+	v, _ := remoteDefaults.LoadOrStore(key, defaultBaseResult{base, err})
+	r := v.(defaultBaseResult)
+	return r.base, r.err
 }
 
 type defaultBaseResult struct {
@@ -336,12 +341,14 @@ func remoteDefault(ctx context.Context, dir, local string) (string, error) {
 const remoteTimeout = 60 * time.Second
 
 // gitRemote runs a git command that talks to the remote: it never prompts for
-// credentials and gives up after remoteTimeout.
+// credentials and gives up after remoteTimeout, also when a child (ssh) keeps
+// its output open.
 func gitRemote(ctx context.Context, dir string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, remoteTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = append(os.Environ(), "LC_ALL=C", "GIT_TERMINAL_PROMPT=0")
+	cmd.Env = append(os.Environ(), remoteEnv(ctx, dir)...)
+	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.Output()
 	if err != nil {
 		reason := err.Error()
@@ -351,6 +358,20 @@ func gitRemote(ctx context.Context, dir string, args ...string) (string, error) 
 		return "", fmt.Errorf("git %s: %s", strings.Join(args, " "), reason)
 	}
 	return strings.TrimRight(string(out), "\n"), nil
+}
+
+// remoteEnv is the environment for a remote git call: no prompts, and ssh in
+// batch mode unless the user configured their own ssh command
+// ($GIT_SSH_COMMAND, $GIT_SSH or core.sshCommand), which is left alone.
+func remoteEnv(ctx context.Context, dir string) []string {
+	env := []string{"LC_ALL=C", "GIT_TERMINAL_PROMPT=0"}
+	if os.Getenv("GIT_SSH_COMMAND") != "" || os.Getenv("GIT_SSH") != "" {
+		return env
+	}
+	if out, err := gitIn(ctx, dir, "config", "core.sshCommand"); err == nil && strings.TrimSpace(out) != "" {
+		return env
+	}
+	return append(env, "GIT_SSH_COMMAND=ssh -o BatchMode=yes")
 }
 
 // fetchOrigin fetches origin, pruning branches it no longer has, so a new
