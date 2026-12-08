@@ -131,3 +131,16 @@ func TestBuildTopology_ResolvesTheWorktreeThroughTheIssueNumber(t *testing.T) {
 		t.Fatalf("row = %+v", row)
 	}
 }
+
+func TestMatchWorktreePrefersTheStartLinkAndAcceptsEveryType(t *testing.T) {
+	entries := []worktreeEntry{
+		{path: "/w/app-add-x", branch: "wip", change: "add-x"},
+		{path: "/w/other", branch: "docs/12-update-readme"},
+	}
+	if b, _, ok := matchWorktree(entries, "add-x"); !ok || b != "wip" {
+		t.Fatalf("the link start recorded must match: %q %v", b, ok)
+	}
+	if b, _, ok := matchWorktree(entries, "update-readme"); !ok || b != "docs/12-update-readme" {
+		t.Fatalf("a docs/<n>-<slug> branch must match: %q %v", b, ok)
+	}
+}

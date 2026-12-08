@@ -1615,6 +1615,7 @@
       "safety_rules": [
         "Runs the same guards as save before anything is written; nothing is discarded, reset or deleted",
         "Sets the change's stage (default backlog) and appends a `parked:` line to its discoveries.md, then commits",
+        "In a repository without openspec/ the note goes into the commit message only",
         "Pushes only with -push, with the same rules as save"
       ],
       "examples": [
@@ -1779,9 +1780,9 @@
         {
           "name": "change",
           "type": "string",
-          "required": true,
+          "required": false,
           "default": "",
-          "description": "change slug (required)"
+          "description": "change slug (default: the change the current branch belongs to)"
         },
         {
           "name": "openspec",
@@ -1813,6 +1814,7 @@
         }
       ],
       "safety_rules": [
+        "Without -change it uses the change the branch belongs to; with none, or no openspec/, it says so and exits 0. A -change that is not found fails",
         "Always include the output in your PR body",
         "Part of or Closes depends on task completion"
       ],
@@ -3498,7 +3500,7 @@
         }
       ],
       "safety_rules": [
-        "Meant for orca.yaml scripts.setup / scripts.archive; exits 0 and writes nothing when the workspace names no change",
+        "Meant for orca.yaml scripts.setup / scripts.archive; exits 0 and writes nothing when the workspace names no change or the repository has no openspec/",
         "setup pulls the linked issue into a new change only when no local change is linked to it",
         "Never syncs the tracker unless -sync is passed; use -sync on archive, since the stage is kept per checkout and Orca removes the worktree"
       ],

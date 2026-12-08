@@ -79,6 +79,7 @@ func (cm *statusCmd) run(args []string) {
 		fail(err)
 	}
 	checkArgs(fs, args, 0)
+	*openspec = topologyOpenspec(fs, *openspec)
 	if *cm.urls && !*cm.table {
 		fail(fmt.Errorf("-urls needs -table"))
 	}

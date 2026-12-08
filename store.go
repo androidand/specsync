@@ -1,6 +1,7 @@
 package specsync
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -27,6 +28,7 @@ const (
 	RootRuleDeclare RootRule = "config-store"  // openspec/config.yaml store:
 	RootRuleLocal   RootRule = "repo-local"    // ./openspec
 	RootRuleDefault RootRule = "default-store" // user-level default store
+	RootRuleMain    RootRule = "main-checkout" // a linked worktree without openspec/ uses the main checkout's
 )
 
 // DefaultStoreEnv names the environment variable that selects a default store.
@@ -79,9 +81,10 @@ type ResolvedRoot struct {
 func (r ResolvedRoot) IsStore() bool { return r.StoreID != "" }
 
 // ResolveSpecRoot locates the openspec/ directory to operate on.
-// Order: -openspec flag → -store id → config.yaml store: → ./openspec → default
-// store. The default store applies only when ./openspec does not exist, so a
-// repo that keeps its own specs always wins.
+// Order: -openspec flag → -store id → config.yaml store: → ./openspec → the main
+// checkout's openspec/ (from a linked worktree without one) → default store.
+// The default store applies only when no openspec/ is found, so a repo that
+// keeps its own specs always wins.
 //
 // flagSet distinguishes "-openspec was passed" from "-openspec defaulted",
 // because the default value is itself a valid relative path.
@@ -101,6 +104,13 @@ func ResolveSpecRoot(flagPath string, flagSet bool, storeID, cwd string) (Resolv
 		return ResolvedRoot{Dir: filepath.Join(dir, "openspec"), Rule: RootRuleStore, StoreID: storeID}, nil
 	}
 	local := filepath.Join(cwd, "openspec")
+	main, err := MainCheckoutOpenspec(cwd)
+	if err != nil {
+		return ResolvedRoot{}, err
+	}
+	if main != "" {
+		local = main
+	}
 	if declared := ReadDeclaredStore(local); declared != "" {
 		dir, err := StoreLocation(declared)
 		if err != nil {
@@ -111,6 +121,9 @@ func ResolveSpecRoot(flagPath string, flagSet bool, storeID, cwd string) (Resolv
 	abs, err := filepath.Abs(flagPath)
 	if err != nil {
 		return ResolvedRoot{}, err
+	}
+	if main != "" {
+		return ResolvedRoot{Dir: main, Rule: RootRuleMain, StoreID: storeIDAt(main)}, nil
 	}
 	if !openspecAbove(cwd) {
 		if def := DefaultStore(); def != "" {
@@ -399,6 +412,60 @@ func scalarField(src, key string) string {
 		return strings.Trim(strings.TrimSpace(v), `"'`)
 	}
 	return ""
+}
+
+// MainCheckoutOpenspec returns the main checkout's openspec/ when dir is in a
+// linked worktree that has none of its own, else "". A scratch openspec/ (one
+// git does not track) lives only in the main checkout, so this is how verbs run
+// inside a worktree made by start find its change; nothing is copied or moved.
+// When the main checkout tracks its openspec/, the worktree's branch is merely
+// missing it, and writing into the main checkout would be wrong: that is an
+// error naming the way out.
+func MainCheckoutOpenspec(dir string) (string, error) {
+	top := repoTop(dir)
+	if top == "" || OpenspecInRepo(dir) {
+		return "", nil
+	}
+	main := mainCheckout(dir)
+	if resolved(main) == resolved(top) {
+		return "", nil
+	}
+	spec := filepath.Join(main, "openspec")
+	if info, err := os.Stat(spec); err != nil || !info.IsDir() {
+		return "", nil
+	}
+	if tracked, _ := gitIn(context.Background(), main, "ls-files", "--", "openspec"); tracked != "" {
+		return "", fmt.Errorf("this worktree has no openspec/, but the main checkout (%s) tracks one: bring the default branch into this branch (merge or rebase it), or pass -openspec <dir>", main)
+	}
+	return spec, nil
+}
+
+// OpenspecInRepo reports whether dir or a parent up to the top of its git
+// repository holds openspec/, so an unrelated openspec/ in a folder above the
+// repository does not count. Outside git it is openspecAbove.
+func OpenspecInRepo(dir string) bool {
+	top := repoTop(dir)
+	if top == "" {
+		return openspecAbove(dir)
+	}
+	top = resolved(top)
+	for d := dir; ; d = filepath.Dir(d) {
+		if info, err := os.Stat(filepath.Join(d, "openspec")); err == nil && info.IsDir() {
+			return true
+		}
+		if resolved(d) == top || filepath.Dir(d) == d {
+			return false
+		}
+	}
+}
+
+// repoTop is the top of dir's git working tree, or "" outside git.
+func repoTop(dir string) string {
+	top, err := gitIn(context.Background(), dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return ""
+	}
+	return top
 }
 
 // openspecAbove reports whether dir or any parent holds an openspec/ directory,

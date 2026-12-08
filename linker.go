@@ -82,7 +82,7 @@ type contextResolver interface {
 }
 
 // BranchResolver extracts an issue number from the current git branch name.
-// The pattern is configurable; default: `feat/(\d+)-.*` or `fix/(\d+)-.*`.
+// The pattern is configurable; default: `<type>/(\d+)-.*` for any of BranchPrefixes.
 // When given a changeDir, it verifies the slug matches the branch suffix
 // to avoid resolving all changes to the same issue.
 type BranchResolver struct {
@@ -92,11 +92,11 @@ type BranchResolver struct {
 
 // NewBranchResolver creates a BranchResolver with the given repo and patterns.
 // If repo is empty, the resolver cannot resolve (returns nil). Default patterns
-// are `feat/(\d+)-.*` and `fix/(\d+)-.*`.
+// are `<type>/(\d+)-.*` for any of BranchPrefixes.
 func NewBranchResolver(repo string, pats ...*regexp.Regexp) *BranchResolver {
 	if len(pats) == 0 {
 		pats = []*regexp.Regexp{
-			regexp.MustCompile(`^(?:feat|fix)/(\d+)-(.+)$`),
+			regexp.MustCompile(`^` + BranchPrefixPattern + `/(\d+)-(.+)$`),
 		}
 	}
 	return &BranchResolver{repo: repo, pats: pats}

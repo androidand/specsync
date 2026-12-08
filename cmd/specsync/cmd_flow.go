@@ -34,6 +34,7 @@ func (ff *flowFlags) currentPosition(args []string, fs *flag.FlagSet) specsync.F
 	if !validState(*ff.state) {
 		fail(fmt.Errorf("-state must be on, fresh or off, got %q", *ff.state))
 	}
+	*ff.openspec = topologyOpenspec(fs, *ff.openspec)
 	abs, err := filepath.Abs(*ff.openspec)
 	if err != nil {
 		fail(err)

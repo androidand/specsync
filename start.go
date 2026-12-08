@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -100,6 +101,17 @@ func BranchName(pattern, typ, issue, slug string) string {
 
 // BranchTypes are the conventional commit types a branch name may start with.
 var BranchTypes = []string{"feat", "fix", "chore", "docs", "refactor", "test", "perf", "build", "ci", "style", "revert"}
+
+// BranchPrefixes are the prefixes branch-to-change matching strips from
+// <prefix>/<slug> and <prefix>/<n>-<slug>: every BranchTypes entry, plus the
+// common feature, bugfix and hotfix.
+var BranchPrefixes = append(append([]string{}, BranchTypes...), "feature", "bugfix", "hotfix")
+
+// BranchPrefixPattern is BranchPrefixes as a regexp group.
+var BranchPrefixPattern = "(?:" + strings.Join(BranchPrefixes, "|") + ")"
+
+// IsBranchPrefix reports whether s is one of BranchPrefixes.
+func IsBranchPrefix(s string) bool { return slices.Contains(BranchPrefixes, s) }
 
 // ResumeBranch returns branch, unless it does not exist and the same name with
 // another conventional type in place of typ does, locally or on origin: then

@@ -265,24 +265,35 @@ func ensureNoDuplicateReference(body string, allComplete bool, issueID string) s
 	return strings.Join(cleaned, "\n")
 }
 
-// branchMatchesChange reports whether a PR head branch name belongs to a change.
-// Matches exact slug or common prefixes like "feat/<slug>", "feature/<slug>".
+// branchMatchesChange reports whether a PR head branch name belongs to a change:
+// the slug itself, or <prefix>/<slug> for any of specsync.BranchPrefixes, where
+// the slug may be followed by more path segments.
 func branchMatchesChange(branch, slug string) bool {
 	if branch == slug {
 		return true
 	}
-	// Strip common prefixes.
-	for _, prefix := range []string{"feat/", "feature/", "fix/", "chore/", "refactor/"} {
-		if strings.HasPrefix(branch, prefix) {
-			rest := strings.TrimPrefix(branch, prefix)
-			// Slug might be the first component before a slash.
-			if idx := strings.Index(rest, "/"); idx >= 0 {
-				rest = rest[:idx]
-			}
-			if rest == slug {
-				return true
-			}
+	typ, rest, ok := strings.Cut(branch, "/")
+	if !ok || !specsync.IsBranchPrefix(typ) {
+		return false
+	}
+	if idx := strings.Index(rest, "/"); idx >= 0 {
+		rest = rest[:idx]
+	}
+	return rest == slug
+}
+
+// branchBelongsTo is branchMatchesChange with the branch-to-change links start
+// records (specsync.BranchChangeLinks): a linked branch belongs to its linked
+// change only, and a change linked to another branch is not matched by name, so
+// an unlinked docs/foo is not taken for change foo started on feat/12-foo.
+func branchBelongsTo(links map[string]string, branch, slug string) bool {
+	if linked, ok := links[branch]; ok {
+		return linked == slug
+	}
+	for b, s := range links {
+		if s == slug && b != branch {
+			return false
 		}
 	}
-	return false
+	return branchMatchesChange(branch, slug)
 }

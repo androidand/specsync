@@ -9,7 +9,7 @@
     "group": "plan",
     "icon": "flow",
     "title": "Works in repos with no openspec/",
-    "body": "<code>specsync init</code> (or <code>pull -init</code>) makes a scratch <code>openspec/</code> that git never sees, so an agent can pull an issue and sync in any repo. Nothing is created unless you ask; a user-level default store is also supported."
+    "body": "<code>specsync init</code> (or <code>pull -init</code>) makes a scratch <code>openspec/</code> that git never sees, so an agent can pull an issue and sync in any repo. Verbs run in a worktree find the scratch change in the main checkout, and <code>park</code>, <code>pr-body</code> and the <code>workspace</code> hook work without one. Nothing is created unless you ask; a user-level default store is also supported."
   },
   {
     "group": "plan",

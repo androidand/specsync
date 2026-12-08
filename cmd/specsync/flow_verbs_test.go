@@ -1151,3 +1151,164 @@ func TestPullWorktreeRerunFindsTheWorktreeAnOlderVersionMade(t *testing.T) {
 		t.Fatalf("a re-run uses the existing worktree: err=%v\n%s", err, out)
 	}
 }
+
+// plainRepoCLI is a clone with an origin and no openspec/ and no specsync.yml.
+func plainRepoCLI(t *testing.T) (repo string, env []string) {
+	t.Helper()
+	root := t.TempDir()
+	origin := filepath.Join(root, "origin.git")
+	gitIn(t, root, "init", "-q", "--bare", "-b", "main", origin)
+	repo = filepath.Join(root, "clone")
+	gitIn(t, root, "clone", "-q", origin, repo)
+	_, env = firstUseEnv(t)
+	env = withIdentity(env)
+	env = append(env, "SPECSYNC_TRUST_FILE="+filepath.Join(t.TempDir(), "trust.json"))
+	gitIn(t, repo, "checkout", "-q", "-b", "main")
+	os.WriteFile(filepath.Join(repo, "README.md"), []byte("x\n"), 0o644)
+	commitAll(t, repo, "base")
+	gitIn(t, repo, "push", "-q", "-u", "origin", "main")
+	gitIn(t, repo, "remote", "set-head", "origin", "main")
+	return repo, env
+}
+
+func TestFlowVerbsWithoutOpenspecExitZero(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	repo, env := plainRepoCLI(t)
+	// An unrelated openspec/ in a folder above the repository does not count.
+	os.MkdirAll(filepath.Join(filepath.Dir(repo), "openspec"), 0o755)
+	out, err := runIn(t, bin, repo, env, "workspace", "setup")
+	if err != nil || !strings.Contains(out, "no change to setup") {
+		t.Fatalf("workspace setup: err=%v\n%s", err, out)
+	}
+	out, err = runIn(t, bin, repo, env, "pr-body")
+	if err != nil || !strings.Contains(out, "no change for this branch") {
+		t.Fatalf("pr-body: err=%v\n%s", err, out)
+	}
+	gitIn(t, repo, "checkout", "-q", "-b", "docs/readme")
+	os.WriteFile(filepath.Join(repo, "README.md"), []byte("y\n"), 0o644)
+	out, err = runIn(t, bin, repo, env, "park", "-m", "halfway through the readme")
+	if err != nil || !strings.Contains(out, "commit message only") {
+		t.Fatalf("park: err=%v\n%s", err, out)
+	}
+	if msg, _ := exec.Command("git", "-C", repo, "log", "-1", "--format=%s").Output(); !strings.Contains(string(msg), "park: halfway through the readme") {
+		t.Fatalf("the note must be in the commit: %s", msg)
+	}
+}
+
+func TestAScratchChangeIsFoundFromTheWorktreeStartMade(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	repo, env := plainRepoCLI(t)
+	if out, err := runIn(t, bin, repo, env, "init"); err != nil {
+		t.Fatalf("init: %v\n%s", err, out)
+	}
+	change := filepath.Join(repo, "openspec", "changes", "add-x")
+	os.MkdirAll(change, 0o755)
+	os.WriteFile(filepath.Join(change, "proposal.md"), []byte("# Add x\n"), 0o644)
+	os.WriteFile(filepath.Join(change, "tasks.md"), []byte("- [ ] 1.1 a\n"), 0o644)
+	out, err := runIn(t, bin, repo, env, "start", "add-x")
+	if err != nil || !strings.Contains(out, "created") {
+		t.Fatalf("start: err=%v\n%s", err, out)
+	}
+	wt := filepath.Join(filepath.Dir(repo), "worktrees", "clone-add-x")
+	if _, err := os.Stat(filepath.Join(change, "proposal.md")); err != nil {
+		t.Fatalf("the change stays in the main checkout: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(wt, "openspec")); !os.IsNotExist(err) {
+		t.Fatalf("nothing is copied or moved into the worktree: %v", err)
+	}
+	if out, err := runIn(t, bin, wt, env, "next", "-state=off"); err != nil || !strings.Contains(out, "Next: build") {
+		t.Fatalf("next inside the worktree finds the change: err=%v\n%s", err, out)
+	}
+	out, err = runIn(t, bin, wt, env, "park", "-m", "x")
+	if err != nil || !strings.Contains(out, "add-x set to backlog") {
+		t.Fatalf("park inside the worktree finds the change: err=%v\n%s", err, out)
+	}
+	if notes, _ := os.ReadFile(filepath.Join(change, "discoveries.md")); !strings.Contains(string(notes), "parked: x") {
+		t.Fatalf("park writes to the change in the main checkout: %q", notes)
+	}
+	os.MkdirAll(filepath.Join(change, ".specsync"), 0o755)
+	os.WriteFile(filepath.Join(change, ".specsync", "refs.json"), []byte(`{"github":{"provider":"github","id":"2","url":"https://github.com/acme/app/issues/2"}}`), 0o644)
+	if out, err := runIn(t, bin, wt, env, "pr-body"); err != nil || !strings.Contains(out, "Part of #2") {
+		t.Fatalf("pr-body inside the worktree uses the branch's change: err=%v\n%s", err, out)
+	}
+	out, err = runIn(t, bin, repo, env, "start", "add-x")
+	if err != nil || !strings.Contains(out, "already has a worktree") || !strings.Contains(out, "clone-add-x") {
+		t.Fatalf("a second start reuses the worktree: err=%v\n%s", err, out)
+	}
+}
+
+func TestNoOpenspecIsJudgedFromTheRepositoryNotTheSubdirectory(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	repo, env, _ := parkRepo(t)
+	sub := filepath.Join(repo, "docs")
+	os.MkdirAll(sub, 0o755)
+	gitIn(t, repo, "checkout", "-q", "-b", "wip-something")
+	if out, err := runIn(t, bin, sub, env, "park", "-m", "x"); err == nil || strings.Contains(out, "commit message only") {
+		t.Fatalf("park in a subdirectory of a repo with specs must not take the no-OpenSpec path: err=%v\n%s", err, out)
+	}
+	if out, err := runIn(t, bin, sub, env, "workspace", "setup"); strings.Contains(out, "no change to setup") {
+		t.Fatalf("workspace in a subdirectory of a repo with specs must not skip: err=%v\n%s", err, out)
+	}
+}
+
+func TestPrBodyWithANamedChangeAndNoOpenspecFails(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	repo, env := plainRepoCLI(t)
+	out, err := runIn(t, bin, repo, env, "pr-body", "-change", "add-x")
+	if err == nil || !strings.Contains(out, `change "add-x" not found`) {
+		t.Fatalf("err=%v\n%s", err, out)
+	}
+}
+
+func TestParkPrefersTheBranchLinkStartRecorded(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	repo, env, _ := parkRepo(t)
+	gitIn(t, repo, "checkout", "-q", "-b", "wip-something")
+	gitIn(t, repo, "config", "branch.wip-something.specsyncChange", "add-x")
+	out, err := runIn(t, bin, repo, env, "park", "-m", "pausing")
+	if err != nil || !strings.Contains(out, "add-x set to backlog") {
+		t.Fatalf("err=%v\n%s", err, out)
+	}
+}
+
+func TestParkDoesNotTakeAChangeLinkedToAnotherBranch(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	repo, env, _ := parkRepo(t)
+	gitIn(t, repo, "config", "branch.feat/1-add-x.specsyncChange", "add-x")
+	gitIn(t, repo, "checkout", "-q", "-b", "docs/add-x")
+	out, err := runIn(t, bin, repo, env, "park", "-m", "pausing")
+	if err == nil || !strings.Contains(out, "could not tell which change") {
+		t.Fatalf("docs/add-x must not match add-x, which feat/1-add-x was started for: err=%v\n%s", err, out)
+	}
+}
+
+func TestChildCommandsInAWorktreeUseTheMainCheckoutsScratchSpec(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	repo, env := plainRepoCLI(t)
+	if out, err := runIn(t, bin, repo, env, "init"); err != nil {
+		t.Fatalf("init: %v\n%s", err, out)
+	}
+	change := filepath.Join(repo, "openspec", "changes", "add-x")
+	os.MkdirAll(filepath.Join(change, ".specsync"), 0o755)
+	os.WriteFile(filepath.Join(change, "proposal.md"), []byte("# Add x\n\n## Why\n\nBecause.\n"), 0o644)
+	os.WriteFile(filepath.Join(change, "tasks.md"), []byte("- [x] 1.1 a\n"), 0o644)
+	if out, err := runIn(t, bin, repo, env, "start", "add-x"); err != nil {
+		t.Fatalf("start: %v\n%s", err, out)
+	}
+	os.WriteFile(filepath.Join(change, ".specsync", "refs.json"), []byte(`{"github":{"provider":"github","id":"2","url":"https://github.com/acme/app/issues/2"}}`), 0o644)
+	wt := filepath.Join(filepath.Dir(repo), "worktrees", "clone-add-x")
+	source := string(filepath.Separator) + filepath.Join(filepath.Base(repo), "openspec") + " (1 changes)"
+	os.WriteFile(filepath.Join(wt, "x.txt"), []byte("x\n"), 0o644)
+	gitIn(t, wt, "add", "x.txt")
+	if out, err := runIn(t, bin, wt, env, "save", "-m", "x", "-sync"); err != nil || !strings.Contains(out, source) {
+		t.Fatalf("save -sync syncs the main checkout's change: err=%v\n%s", err, out)
+	}
+	if out, err := runIn(t, bin, wt, env, "new", "Add x", "-yes", "-anyway"); err != nil || !strings.Contains(out, source) {
+		t.Fatalf("new -yes syncs the main checkout's change: err=%v\n%s", err, out)
+	}
+	gitIn(t, wt, "push", "-q", "-u", "origin", "feat/add-x")
+	out, err := runIn(t, bin, wt, env, "pr", "open", "-dry-run")
+	if err != nil || !strings.Contains(out, "## Closes") || strings.Contains(out, "no closing reference") {
+		t.Fatalf("pr open's body names the change's issue: err=%v\n%s", err, out)
+	}
+}
