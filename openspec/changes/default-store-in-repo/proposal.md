@@ -12,7 +12,7 @@ repository turns the default store off for every repository below it. A workspac
 
 - The default store is skipped only when the repository itself has an `openspec/`: in the working directory or a
   folder between it and the top of its git working tree. A folder above the repository does not count.
-- Outside git, only `./openspec` counts, since that is the only one specsync would use.
+- Outside git nothing changes: an `openspec/` in the working directory or a parent keeps the default store out.
 - A repository subfolder whose repository top holds `openspec/` keeps today's behaviour (no default store).
 
 ## Out of scope
