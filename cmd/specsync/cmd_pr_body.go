@@ -31,7 +31,7 @@ func (*prBodyCmd) Spec() Spec {
 		Summary:  "Generate the correct PR body fragment for a change.",
 		Workflow: AgentCommandWorkflow{Position: "implementation", RelatedBefore: []string{"changes"}},
 		Safety: []string{
-			"Without -change it uses the change the branch belongs to; with none, or no openspec/, it says so and exits 0",
+			"Without -change it uses the change the branch belongs to; with none, or no openspec/, it says so and exits 0. A -change that is not found fails",
 			"Always include the output in your PR body",
 			"Part of or Closes depends on task completion",
 		},
@@ -65,10 +65,9 @@ func (cm *prBodyCmd) run(args []string) {
 		fail(fmt.Errorf("pr-body: -template renders the whole body; it cannot be combined with -body-file"))
 	}
 
-	resolved := resolveRootUnchecked(fs, openspec, storeFlag)
-	if *change == "" || (!resolved.IsStore() && !isDir(resolved.Dir)) {
+	if *change == "" {
 		cwd, _ := os.Getwd()
-		if m := matchedChange(context.Background(), fs, openspec, storeFlag, cwd, "HEAD"); m != nil && *change == "" {
+		if m := matchedChange(context.Background(), fs, openspec, storeFlag, cwd, "HEAD"); m != nil {
 			*change = m.Slug
 		} else {
 			fmt.Fprintln(os.Stderr, "pr-body: there is no change for this branch, so there is no reference line")
@@ -82,7 +81,10 @@ func (cm *prBodyCmd) run(args []string) {
 			return
 		}
 	}
-	resolved = resolveRoot(fs, openspec, storeFlag)
+	if noOpenspec(resolveRootUnchecked(fs, openspec, storeFlag)) {
+		fail(fmt.Errorf("pr-body: change %q not found: there is no openspec/ here", *change))
+	}
+	resolved := resolveRoot(fs, openspec, storeFlag)
 	abs := resolved.Dir
 
 	c, err := specsync.LoadChangeBySlug(abs, *change)

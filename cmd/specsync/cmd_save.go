@@ -324,7 +324,7 @@ func (cm *parkCmd) Run(ctx context.Context, args []string) error {
 	} else {
 		change = matchedChange(ctx, fs, cm.openspec, cm.storeFlag, cwd, "HEAD")
 	}
-	if r := resolveRootUnchecked(fs, cm.openspec, cm.storeFlag); change == nil && !r.IsStore() && !isDir(r.Dir) {
+	if change == nil && noOpenspec(resolveRootUnchecked(fs, cm.openspec, cm.storeFlag)) {
 		return parkWithoutChange(ctx, cm, cwd, ways)
 	}
 	if change == nil {

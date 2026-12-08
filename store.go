@@ -27,6 +27,7 @@ const (
 	RootRuleDeclare RootRule = "config-store"  // openspec/config.yaml store:
 	RootRuleLocal   RootRule = "repo-local"    // ./openspec
 	RootRuleDefault RootRule = "default-store" // user-level default store
+	RootRuleMain    RootRule = "main-checkout" // a linked worktree without openspec/ uses the main checkout's
 )
 
 // DefaultStoreEnv names the environment variable that selects a default store.
@@ -79,9 +80,10 @@ type ResolvedRoot struct {
 func (r ResolvedRoot) IsStore() bool { return r.StoreID != "" }
 
 // ResolveSpecRoot locates the openspec/ directory to operate on.
-// Order: -openspec flag → -store id → config.yaml store: → ./openspec → default
-// store. The default store applies only when ./openspec does not exist, so a
-// repo that keeps its own specs always wins.
+// Order: -openspec flag → -store id → config.yaml store: → ./openspec → the main
+// checkout's openspec/ (from a linked worktree without one) → default store.
+// The default store applies only when no openspec/ is found, so a repo that
+// keeps its own specs always wins.
 //
 // flagSet distinguishes "-openspec was passed" from "-openspec defaulted",
 // because the default value is itself a valid relative path.
@@ -101,6 +103,10 @@ func ResolveSpecRoot(flagPath string, flagSet bool, storeID, cwd string) (Resolv
 		return ResolvedRoot{Dir: filepath.Join(dir, "openspec"), Rule: RootRuleStore, StoreID: storeID}, nil
 	}
 	local := filepath.Join(cwd, "openspec")
+	main := MainCheckoutOpenspec(cwd)
+	if main != "" {
+		local = main
+	}
 	if declared := ReadDeclaredStore(local); declared != "" {
 		dir, err := StoreLocation(declared)
 		if err != nil {
@@ -111,6 +117,9 @@ func ResolveSpecRoot(flagPath string, flagSet bool, storeID, cwd string) (Resolv
 	abs, err := filepath.Abs(flagPath)
 	if err != nil {
 		return ResolvedRoot{}, err
+	}
+	if main != "" {
+		return ResolvedRoot{Dir: main, Rule: RootRuleMain, StoreID: storeIDAt(main)}, nil
 	}
 	if !openspecAbove(cwd) {
 		if def := DefaultStore(); def != "" {
@@ -400,6 +409,24 @@ func scalarField(src, key string) string {
 	}
 	return ""
 }
+
+// MainCheckoutOpenspec returns the main checkout's openspec/ when dir is in a
+// linked worktree that has none of its own, else "". A scratch (git-excluded)
+// openspec/ lives only in the main checkout, so this is how verbs run inside a
+// worktree made by start find its change; nothing is copied or moved.
+func MainCheckoutOpenspec(dir string) string {
+	if openspecAbove(dir) {
+		return ""
+	}
+	main := filepath.Join(mainCheckout(dir), "openspec")
+	if info, err := os.Stat(main); err == nil && info.IsDir() {
+		return main
+	}
+	return ""
+}
+
+// OpenspecAbove is openspecAbove for the CLI.
+func OpenspecAbove(dir string) bool { return openspecAbove(dir) }
 
 // openspecAbove reports whether dir or any parent holds an openspec/ directory,
 // so running from a subdirectory of a repo with specs never falls back to the

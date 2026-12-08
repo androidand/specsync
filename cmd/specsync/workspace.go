@@ -78,7 +78,7 @@ func (cm *workspaceCmd) Run(_ context.Context, args []string) error {
 		return err
 	}
 	checkArgs(fs, args[1:], 0)
-	if r := resolveRootUnchecked(fs, cm.openspec, cm.storeFlag); !r.IsStore() && !isDir(r.Dir) {
+	if r := resolveRootUnchecked(fs, cm.openspec, cm.storeFlag); noOpenspec(r) {
 		fmt.Printf("specsync: no openspec/ at %s, so there is no change to %s\n", r.Dir, action)
 		return nil
 	}
@@ -211,6 +211,18 @@ func parseOrcaLinkedIssue(out []byte) string {
 		return strconv.Itoa(*n)
 	}
 	return ""
+}
+
+// noOpenspec reports a repository without OpenSpec: the resolved root is a
+// local one that does not exist, and neither the working directory nor any
+// parent holds openspec/. From a subdirectory of a repository with specs it is
+// false, so the verb goes on and reports what is wrong instead of skipping.
+func noOpenspec(r specsync.ResolvedRoot) bool {
+	if r.IsStore() || isDir(r.Dir) {
+		return false
+	}
+	cwd, _ := os.Getwd()
+	return !specsync.OpenspecAbove(cwd)
 }
 
 // isDir reports whether path is an existing directory.

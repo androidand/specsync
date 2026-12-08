@@ -279,3 +279,34 @@ func TestResolveSpecRootFromSubdirectoryDoesNotUseDefaultStore(t *testing.T) {
 		t.Fatalf("a parent openspec/ must keep the default store out, got %+v", root)
 	}
 }
+
+func TestResolveSpecRootFromALinkedWorktreeUsesTheMainCheckout(t *testing.T) {
+	fakeOpenspecStores(t, "team", t.TempDir())
+	t.Setenv(DefaultStoreEnv, "team")
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	repo := filepath.Join(base, "repo")
+	gitFixture(t, base, "init", "-q", "-b", "main", repo)
+	commitFile(t, repo, "README.md", "x\n")
+	if err := os.MkdirAll(filepath.Join(repo, "openspec", "changes"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wt := filepath.Join(base, "wt")
+	gitFixture(t, repo, "worktree", "add", "-q", "-b", "feat/x", wt)
+	sub := filepath.Join(wt, "pkg")
+	os.MkdirAll(sub, 0o755)
+	for _, cwd := range []string{wt, sub} {
+		root, err := ResolveSpecRoot("openspec", false, "", cwd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if root.Rule != RootRuleMain || root.Dir != filepath.Join(repo, "openspec") {
+			t.Fatalf("%s: want the main checkout's openspec/, got %+v", cwd, root)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(wt, "openspec"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if root, _ := ResolveSpecRoot("openspec", false, "", wt); root.Rule != RootRuleLocal {
+		t.Fatalf("a worktree's own openspec/ wins, got %+v", root)
+	}
+}

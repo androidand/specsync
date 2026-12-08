@@ -86,6 +86,21 @@ func flagVisited(fs *flag.FlagSet, name string) bool {
 	return seen
 }
 
+// topologyOpenspec is the -openspec value for the verbs that read the
+// topology (status, next, flow): when it was not passed and this is a linked
+// worktree without openspec/, the main checkout's, so a scratch change started
+// from there is found inside its worktree.
+func topologyOpenspec(fs *flag.FlagSet, openspec string) string {
+	if flagVisited(fs, "openspec") {
+		return openspec
+	}
+	cwd, _ := os.Getwd()
+	if main := specsync.MainCheckoutOpenspec(cwd); main != "" {
+		return main
+	}
+	return openspec
+}
+
 func resolveRootUnchecked(fs *flag.FlagSet, openspec, store *string) specsync.ResolvedRoot {
 	flagSet := flagVisited(fs, "openspec")
 	cwd, err := os.Getwd()
