@@ -15,9 +15,15 @@ it without an upstream, and SHALL run the configured start hooks.
 - **THEN** the branch starts with `fix/`
 
 ### Requirement: A stale default-branch pointer is not trusted
-specsync SHALL detect a local `origin/HEAD` that names a branch the remote does not have and SHALL use the remote's
-default branch instead, saying so.
+The commands that create a branch (`start`, `pull -worktree`, `slice start`) SHALL fetch origin with pruning first, and
+every command that resolves the default branch SHALL detect a local `origin/HEAD` naming a branch that does not exist
+locally and SHALL use the remote's default branch instead, saying so once per run. When the remote cannot be asked, a
+creating command SHALL refuse and ask for `-base` instead of basing on the current HEAD.
 
 #### Scenario: Pointer to a deleted branch
 - **WHEN** `origin/HEAD` points at a deleted branch and the remote's HEAD is `main`
 - **THEN** `start` bases on `origin/main` and prints that the local pointer was stale
+
+#### Scenario: Re-running an older pull
+- **WHEN** an older `pull -issue 9 -worktree` made a worktree on `feat/9` and it runs again
+- **THEN** it reuses that worktree and creates no second one
