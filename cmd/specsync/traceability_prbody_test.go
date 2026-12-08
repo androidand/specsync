@@ -145,6 +145,18 @@ func TestBranchMatchesChange(t *testing.T) {
 			want:   true,
 		},
 		{
+			name:   "bugfix prefix",
+			branch: "bugfix/update-readme",
+			slug:   "update-readme",
+			want:   true,
+		},
+		{
+			name:   "hotfix prefix",
+			branch: "hotfix/update-readme",
+			slug:   "update-readme",
+			want:   true,
+		},
+		{
 			name:   "unknown prefix",
 			branch: "wip/update-readme",
 			slug:   "update-readme",
@@ -165,5 +177,24 @@ func TestBranchMatchesChange(t *testing.T) {
 				t.Errorf("branchMatchesChange(%q, %q) = %v, want %v", tc.branch, tc.slug, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestBranchBelongsToHonoursStartLinks(t *testing.T) {
+	links := map[string]string{"feat/12-foo": "foo", "wip": "bar"}
+	for _, tc := range []struct {
+		branch, slug string
+		want         bool
+	}{
+		{"docs/foo", "foo", false},   // foo is linked to feat/12-foo
+		{"feat/12-foo", "foo", true}, // the linked branch itself
+		{"wip", "bar", true},         // a link needs no naming convention
+		{"bar", "bar", false},        // bar belongs to wip
+		{"docs/baz", "baz", true},    // no link: the name decides
+		{"wip", "baz", false},        // a linked branch belongs to its change only
+	} {
+		if got := branchBelongsTo(links, tc.branch, tc.slug); got != tc.want {
+			t.Errorf("branchBelongsTo(%q, %q) = %v, want %v", tc.branch, tc.slug, got, tc.want)
+		}
 	}
 }

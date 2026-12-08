@@ -106,9 +106,10 @@ func matchedChange(ctx context.Context, fs *flag.FlagSet, openspec, store *strin
 		return nil
 	}
 	// The link `specsync start` records wins over guessing from the name.
-	if linked, err := exec.CommandContext(ctx, "git", "-C", dir, "config", "branch."+name+".specsyncChange").Output(); err == nil {
+	links := specsync.BranchChangeLinks(ctx, dir)
+	if linked, ok := links[name]; ok {
 		for _, c := range changes {
-			if !c.Archived && c.Slug == strings.TrimSpace(string(linked)) {
+			if !c.Archived && c.Slug == linked {
 				return &c
 			}
 		}
@@ -122,7 +123,7 @@ func matchedChange(ctx context.Context, fs *flag.FlagSet, openspec, store *strin
 		if c.Archived {
 			continue
 		}
-		hit := branchMatchesChange(name, c.Slug)
+		hit := branchBelongsTo(links, name, c.Slug)
 		if !hit && issue != "" {
 			if refs, err := specsync.LoadRefs(c.Dir); err == nil {
 				for _, r := range refs {

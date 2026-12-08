@@ -266,14 +266,14 @@ func ensureNoDuplicateReference(body string, allComplete bool, issueID string) s
 }
 
 // branchMatchesChange reports whether a PR head branch name belongs to a change:
-// the slug itself, or <type>/<slug> for any conventional commit type (and
-// feature/), where the slug may be followed by more path segments.
+// the slug itself, or <prefix>/<slug> for any of specsync.BranchPrefixes, where
+// the slug may be followed by more path segments.
 func branchMatchesChange(branch, slug string) bool {
 	if branch == slug {
 		return true
 	}
 	typ, rest, ok := strings.Cut(branch, "/")
-	if !ok || !branchTypes[typ] {
+	if !ok || !specsync.IsBranchPrefix(typ) {
 		return false
 	}
 	if idx := strings.Index(rest, "/"); idx >= 0 {
@@ -282,7 +282,18 @@ func branchMatchesChange(branch, slug string) bool {
 	return rest == slug
 }
 
-// branchTypes are the branch prefixes branchMatchesChange strips: the
-// conventional commit types, and feature.
-var branchTypes = map[string]bool{"feat": true, "feature": true, "fix": true, "chore": true, "docs": true, "refactor": true,
-	"test": true, "perf": true, "build": true, "ci": true, "style": true, "revert": true}
+// branchBelongsTo is branchMatchesChange with the branch-to-change links start
+// records (specsync.BranchChangeLinks): a linked branch belongs to its linked
+// change only, and a change linked to another branch is not matched by name, so
+// an unlinked docs/foo is not taken for change foo started on feat/12-foo.
+func branchBelongsTo(links map[string]string, branch, slug string) bool {
+	if linked, ok := links[branch]; ok {
+		return linked == slug
+	}
+	for b, s := range links {
+		if s == slug && b != branch {
+			return false
+		}
+	}
+	return branchMatchesChange(branch, slug)
+}

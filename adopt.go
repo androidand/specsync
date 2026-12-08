@@ -31,8 +31,8 @@ type AdoptResult struct {
 }
 
 // adoptBranchPattern mirrors BranchResolver's default: issue-linked branches
-// as "feat/<n>-<slug>" or "fix/<n>-<slug>".
-var adoptBranchPattern = regexp.MustCompile(`^(?:feat|fix)/\d+-(.+)$`)
+// as "<type>/<n>-<slug>" for any of BranchPrefixes.
+var adoptBranchPattern = regexp.MustCompile(`^` + BranchPrefixPattern + `/\d+-(.+)$`)
 
 // resolveAdoptSlug derives the change slug from the current branch name, the
 // same convention sync's branch-based Linker resolves issues from. adopt
@@ -45,7 +45,7 @@ func resolveAdoptSlug() (string, error) {
 	}
 	m := adoptBranchPattern.FindStringSubmatch(branch)
 	if m == nil {
-		return "", fmt.Errorf("-change is required (branch %q doesn't match the issue-linked pattern feat/<n>-<slug> or fix/<n>-<slug>)", branch)
+		return "", fmt.Errorf("-change is required (branch %q doesn't match the issue-linked pattern <type>/<n>-<slug>)", branch)
 	}
 	return m[1], nil
 }

@@ -339,3 +339,22 @@ func (m *mockContextResolver) ResolveFromContext(ctx context.Context) (*LinkerRe
 }
 
 var errBoom = fmt.Errorf("boom")
+
+func TestEveryBranchPrefixResolvesItsIssue(t *testing.T) {
+	prev := currentBranchFn
+	defer func() { currentBranchFn = prev }()
+	for _, typ := range []string{"feat", "fix", "docs", "perf", "ci", "feature", "bugfix", "hotfix"} {
+		currentBranchFn = func() (string, error) { return typ + "/42-my-change", nil }
+		result, err := NewBranchResolver("owner/repo").Resolve(context.Background(), "openspec/changes/my-change")
+		if err != nil || result == nil || result.Ref == nil || result.Ref.ID != "42" {
+			t.Errorf("%s: want issue 42, got %+v (err %v)", typ, result, err)
+		}
+		if slug, err := resolveAdoptSlug(); err != nil || slug != "my-change" {
+			t.Errorf("%s: adopt slug = %q (err %v)", typ, slug, err)
+		}
+	}
+	currentBranchFn = func() (string, error) { return "wip/42-my-change", nil }
+	if result, _ := NewBranchResolver("owner/repo").Resolve(context.Background(), ""); result != nil {
+		t.Errorf("an unknown prefix resolves nothing, got %+v", result)
+	}
+}

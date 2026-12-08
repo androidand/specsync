@@ -321,7 +321,7 @@ func BuildTopology(ctx context.Context, opts TopologyOptions) (*Topology, error)
 			addStatus("git worktree list failed in %s: %v", storePath, err)
 			return nil
 		}
-		links := branchChangeLinks(ctx, storePath)
+		links := BranchChangeLinks(ctx, storePath)
 		for i := range es {
 			es[i].change = links[es[i].branch]
 		}
@@ -749,9 +749,9 @@ type worktreeEntry struct {
 	change string // the change `specsync start` linked the branch to, if any
 }
 
-// branchChangeLinks reads the branch-to-change links `specsync start` records
+// BranchChangeLinks reads the branch-to-change links `specsync start` records
 // (branch.<name>.specsyncChange), keyed by branch. A failed read is no links.
-func branchChangeLinks(ctx context.Context, repoDir string) map[string]string {
+func BranchChangeLinks(ctx context.Context, repoDir string) map[string]string {
 	out, err := gitIn(ctx, repoDir, "config", "--get-regexp", `^branch\..*\.specsyncchange$`)
 	links := map[string]string{}
 	if err != nil {
@@ -815,9 +815,8 @@ func listWorktrees(ctx context.Context, run func(context.Context, string) (strin
 	return entries, nil
 }
 
-// worktreeBranchPattern matches <type>/<issue>-<slug> for every conventional
-// commit type, and feature/.
-var worktreeBranchPattern = regexp.MustCompile(`^(?:feat|feature|fix|chore|docs|refactor|test|perf|build|ci|style|revert)/\d+-(.+)$`)
+// worktreeBranchPattern matches <type>/<issue>-<slug> for any of BranchPrefixes.
+var worktreeBranchPattern = regexp.MustCompile(`^` + BranchPrefixPattern + `/\d+-(.+)$`)
 
 // matchWorktree finds the worktree for a change: first by the link start
 // recorded, then by branch name (<type>/<n>-<slug>), then by directory

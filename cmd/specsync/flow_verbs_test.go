@@ -1193,7 +1193,7 @@ func TestFlowVerbsWithoutOpenspecExitZero(t *testing.T) {
 	}
 }
 
-func TestStartMovesAScratchChangeIntoItsWorktree(t *testing.T) {
+func TestAScratchChangeIsFoundFromTheWorktreeStartMade(t *testing.T) {
 	bin := buildSpecsyncBinary(t)
 	repo, env := plainRepoCLI(t)
 	if out, err := runIn(t, bin, repo, env, "init"); err != nil {
@@ -1204,18 +1204,15 @@ func TestStartMovesAScratchChangeIntoItsWorktree(t *testing.T) {
 	os.WriteFile(filepath.Join(change, "proposal.md"), []byte("# Add x\n"), 0o644)
 	os.WriteFile(filepath.Join(change, "tasks.md"), []byte("- [ ] 1.1 a\n"), 0o644)
 	out, err := runIn(t, bin, repo, env, "start", "add-x")
-	if err != nil || !strings.Contains(out, "moved the scratch change") {
+	if err != nil || !strings.Contains(out, "created") {
 		t.Fatalf("start: err=%v\n%s", err, out)
 	}
 	wt := filepath.Join(filepath.Dir(repo), "worktrees", "clone-add-x")
-	if _, err := os.Stat(filepath.Join(wt, "openspec", "changes", "add-x", "proposal.md")); err != nil {
-		t.Fatalf("the change must live in the worktree now: %v", err)
+	if _, err := os.Stat(filepath.Join(change, "proposal.md")); err != nil {
+		t.Fatalf("the change stays in the main checkout: %v", err)
 	}
-	if info, err := os.Stat(change); err != nil || info.IsDir() {
-		t.Fatalf("the main checkout keeps a stub file, not the change: %v", err)
-	}
-	if st := gitStatus(t, wt); st != "" {
-		t.Fatalf("the moved change stays out of git in the worktree: %q", st)
+	if _, err := os.Stat(filepath.Join(wt, "openspec")); !os.IsNotExist(err) {
+		t.Fatalf("nothing is copied or moved into the worktree: %v", err)
 	}
 	if out, err := runIn(t, bin, wt, env, "next", "-state=off"); err != nil || !strings.Contains(out, "Next: build") {
 		t.Fatalf("next inside the worktree finds the change: err=%v\n%s", err, out)
@@ -1224,12 +1221,40 @@ func TestStartMovesAScratchChangeIntoItsWorktree(t *testing.T) {
 	if err != nil || !strings.Contains(out, "add-x set to backlog") {
 		t.Fatalf("park inside the worktree finds the change: err=%v\n%s", err, out)
 	}
+	if notes, _ := os.ReadFile(filepath.Join(change, "discoveries.md")); !strings.Contains(string(notes), "parked: x") {
+		t.Fatalf("park writes to the change in the main checkout: %q", notes)
+	}
+	os.MkdirAll(filepath.Join(change, ".specsync"), 0o755)
+	os.WriteFile(filepath.Join(change, ".specsync", "refs.json"), []byte(`{"github":{"provider":"github","id":"2","url":"https://github.com/acme/app/issues/2"}}`), 0o644)
+	if out, err := runIn(t, bin, wt, env, "pr-body"); err != nil || !strings.Contains(out, "Part of #2") {
+		t.Fatalf("pr-body inside the worktree uses the branch's change: err=%v\n%s", err, out)
+	}
 	out, err = runIn(t, bin, repo, env, "start", "add-x")
 	if err != nil || !strings.Contains(out, "already has a worktree") || !strings.Contains(out, "clone-add-x") {
-		t.Fatalf("a second start follows the stub: err=%v\n%s", err, out)
+		t.Fatalf("a second start reuses the worktree: err=%v\n%s", err, out)
 	}
-	if info, _ := os.Stat(change); info == nil || info.IsDir() {
-		t.Fatal("a second start must copy nothing back")
+}
+
+func TestNoOpenspecIsJudgedFromTheRepositoryNotTheSubdirectory(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	repo, env, _ := parkRepo(t)
+	sub := filepath.Join(repo, "docs")
+	os.MkdirAll(sub, 0o755)
+	gitIn(t, repo, "checkout", "-q", "-b", "wip-something")
+	if out, err := runIn(t, bin, sub, env, "park", "-m", "x"); err == nil || strings.Contains(out, "commit message only") {
+		t.Fatalf("park in a subdirectory of a repo with specs must not take the no-OpenSpec path: err=%v\n%s", err, out)
+	}
+	if out, err := runIn(t, bin, sub, env, "workspace", "setup"); strings.Contains(out, "no change to setup") {
+		t.Fatalf("workspace in a subdirectory of a repo with specs must not skip: err=%v\n%s", err, out)
+	}
+}
+
+func TestPrBodyWithANamedChangeAndNoOpenspecFails(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	repo, env := plainRepoCLI(t)
+	out, err := runIn(t, bin, repo, env, "pr-body", "-change", "add-x")
+	if err == nil || !strings.Contains(out, `change "add-x" not found`) {
+		t.Fatalf("err=%v\n%s", err, out)
 	}
 }
 
@@ -1241,5 +1266,16 @@ func TestParkPrefersTheBranchLinkStartRecorded(t *testing.T) {
 	out, err := runIn(t, bin, repo, env, "park", "-m", "pausing")
 	if err != nil || !strings.Contains(out, "add-x set to backlog") {
 		t.Fatalf("err=%v\n%s", err, out)
+	}
+}
+
+func TestParkDoesNotTakeAChangeLinkedToAnotherBranch(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	repo, env, _ := parkRepo(t)
+	gitIn(t, repo, "config", "branch.feat/1-add-x.specsyncChange", "add-x")
+	gitIn(t, repo, "checkout", "-q", "-b", "docs/add-x")
+	out, err := runIn(t, bin, repo, env, "park", "-m", "pausing")
+	if err == nil || !strings.Contains(out, "could not tell which change") {
+		t.Fatalf("docs/add-x must not match add-x, which feat/1-add-x was started for: err=%v\n%s", err, out)
 	}
 }

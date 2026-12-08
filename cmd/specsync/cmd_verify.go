@@ -204,13 +204,15 @@ func (cm *verifyCmd) run(args []string) {
 		return
 	}
 
+	cwd, _ := os.Getwd()
+	links := specsync.BranchChangeLinks(context.Background(), cwd)
 	warnings := 0
 	for _, pr := range prs {
 		// Check if the PR's head branch matches any change slug.
 		// Branch naming convention: feat/<issue>-<change-slug> or just <change-slug>.
 		branch := pr.HeadRefName
 		for _, ci := range changeIssues {
-			if branchMatchesChange(branch, ci.slug) {
+			if branchBelongsTo(links, branch, ci.slug) {
 				// This PR belongs to this change. Check if the body references the issue.
 				if !specsync.PRBodyReferencesIssue(pr.Body, ci.issueNum) {
 					fmt.Printf("  WARNING: %s (branch %s) — no reference to #%s in PR body\n", pr.URL, branch, ci.issueNum)
