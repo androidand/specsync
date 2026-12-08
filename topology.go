@@ -463,6 +463,62 @@ func BuildTopology(ctx context.Context, opts TopologyOptions) (*Topology, error)
 		}
 	}
 
+	// isEpicRef asks the tracker once per issue whether it is an epic. An
+	// issue that cannot be found or read (deleted, private) is no epic; any
+	// other gh failure marks gh as down for the rest of the run.
+	isEpicRef := func(ref Ref) (bool, error) {
+		cacheKey := ref.Provider + "#" + ref.ID
+		if isEpic, cached := epicLabel[cacheKey]; cached {
+			return isEpic, nil
+		}
+		isEpic, err := epics.isEpic(ctx, repoFromKey(ref.Provider), ref.ID)
+		if err != nil && issueUnreadable(err) {
+			isEpic, err = false, nil
+		}
+		if err != nil {
+			ghDown = true
+			addStatus("gh unavailable: issue state omitted")
+			return false, err
+		}
+		epicLabel[cacheKey] = isEpic
+		return isEpic, nil
+	}
+
+	// parentOf returns the URL of an issue's native parent. The first ask for
+	// a repository reads the parents of all its changes' issues in one query.
+	// A server whose schema has no parent field (an older GitHub Enterprise)
+	// has no native parents: that is not gh being down, and is not reported.
+	parents := map[string]map[string]string{}
+	noParents := false
+	parentOf := func(repo, id string) string {
+		if noParents || ghDown {
+			return ""
+		}
+		key := strings.ToLower(repo)
+		if got, ok := parents[key]; ok {
+			return got[id]
+		}
+		var numbers []string
+		for _, l := range all {
+			if opts.Slug != "" && l.change.Slug != opts.Slug {
+				continue
+			}
+			if k, ref := firstRef(l.refs); len(l.refs) > 0 && strings.EqualFold(repoFromKey(k), repo) && ref.ID != "" {
+				numbers = append(numbers, ref.ID)
+			}
+		}
+		got, err := NewGitHubProviderFuncWithRepo(repo, opts.run).parentsOf(ctx, repo, numbers)
+		switch {
+		case IsMissingField(err):
+			noParents = true
+		case err != nil:
+			ghDown = true
+			addStatus("gh unavailable: epic parents omitted (%s)", errReason(err))
+		}
+		parents[key] = got
+		return got[id]
+	}
+
 	var rows []ChangeTopology
 	for _, l := range all {
 		c := l.change
@@ -533,6 +589,18 @@ func BuildTopology(ctx context.Context, opts TopologyOptions) (*Topology, error)
 			row.RequestsUnknown = requestsUnknown(row.Repo) // a request could exist for the issue, but was not looked up
 		}
 
+		// A change's epic is its issue's native parent when that parent is an
+		// epic, before any "## Related" link.
+		if row.Issue != nil && repoFromKey(row.Issue.Provider) != "" {
+			if parent := parentOf(repoFromKey(row.Issue.Provider), row.Issue.ID); parent != "" {
+				if pref := refFromURL(parent); pref.ID != "" {
+					if isEpic, err := isEpicRef(*pref); err == nil && isEpic {
+						row.Epic = parent
+					}
+				}
+			}
+		}
+
 		for _, link := range c.Links {
 			if slug, known := urlToSlug[link.URL]; known {
 				row.Linked = append(row.Linked, slug)
@@ -540,31 +608,23 @@ func BuildTopology(ctx context.Context, opts TopologyOptions) (*Topology, error)
 			}
 			ref := refFromURL(link.URL)
 			if row.Epic != "" || ghDown {
-				if ref != nil && refKey(*ref) != "" && link.URL != row.Epic {
+				if ref != nil && refKey(*ref) != "" && !sameIssueURL(link.URL, row.Epic) {
 					row.LinkedRefs = append(row.LinkedRefs, refKey(*ref))
 				}
 				continue
 			}
 			// An unresolved related URL might be the change's coordination
-			// epic (specsync epic never writes a local link back to the
-			// child, only a remote "## Related" edit — see epic.go). Confirm
-			// via the epic's identity marker (or its legacy "type:epic"
-			// label) rather than guessing from text, since a sibling link
-			// renders identically.
+			// epic (without sub-issues, specsync epic never writes a local
+			// link back to the child, only a remote "## Related" edit — see
+			// epic.go). Confirm via the epic's identity marker (or its legacy
+			// "type:epic" label) rather than guessing from text, since a
+			// sibling link renders identically.
 			if ref == nil || ref.ID == "" || ref.Provider == "" {
 				continue
 			}
-			cacheKey := ref.Provider + "#" + ref.ID
-			isEpic, cached := epicLabel[cacheKey]
-			if !cached {
-				var err error
-				isEpic, err = epics.isEpic(ctx, repoFromKey(ref.Provider), ref.ID)
-				if err != nil {
-					ghDown = true
-					addStatus("gh unavailable: issue state omitted")
-					continue
-				}
-				epicLabel[cacheKey] = isEpic
+			isEpic, err := isEpicRef(*ref)
+			if err != nil {
+				continue
 			}
 			if isEpic {
 				row.Epic = link.URL
@@ -875,4 +935,11 @@ func refKey(r Ref) string {
 		return ""
 	}
 	return repo + "#" + r.ID
+}
+
+// issueUnreadable reports whether a gh failure is about one issue (deleted,
+// transferred away, or private to this token) rather than gh or the network.
+func issueUnreadable(err error) bool {
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "could not resolve to") || strings.Contains(msg, "not found") || strings.Contains(msg, "http 404")
 }

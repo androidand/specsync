@@ -39,6 +39,15 @@ func (p *sliceProjProvider) IsSubIssue(_ context.Context, parent, child Ref) (bo
 	return p.linkSet[parent.ID+">"+child.ID], nil
 }
 
+func (p *sliceProjProvider) ParentIssue(_ context.Context, child Ref) (string, error) {
+	for k := range p.linkSet {
+		if parts := strings.SplitN(k, ">", 2); parts[1] == child.ID {
+			return p.urlFor(parts[0]), nil
+		}
+	}
+	return "", nil
+}
+
 func (p *sliceProjProvider) AddBlockedByRef(_ context.Context, issue, blocker Ref) error {
 	if p.depSet == nil {
 		p.depSet = map[string]bool{}

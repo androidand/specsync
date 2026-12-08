@@ -36,6 +36,7 @@ func (*epicCmd) Spec() Spec {
 		Safety: []string{
 			"Use -dry-run to preview before creating or editing issues",
 			"Re-running with the same title converges onto the existing epic instead of duplicating it",
+			"Where the tracker has sub-issues, children become sub-issues of the epic; a child that already has another parent is never moved and is linked through ## Related instead; other nesting errors are reported and retried next run",
 		},
 		Examples: []string{
 			"specsync epic 'Q3 auth rework' --child my-change --child other-org/other-repo#42 --dry-run",
@@ -112,7 +113,7 @@ func (cm *epicCmd) run(args []string) {
 		EpicProvider:     epicProvider,
 		ChildProviderFor: childProviderFor,
 	})
-	if err != nil {
+	if res == nil {
 		fail(err)
 	}
 
@@ -137,7 +138,16 @@ func (cm *epicCmd) run(args []string) {
 		if c.Synced {
 			note = " (synced)"
 		}
+		switch {
+		case c.SubIssue != "":
+			note += " (sub-issue: " + c.SubIssue + ")"
+		case c.Fallback != "":
+			note += " (listed under Related instead: " + c.Fallback + ")"
+		}
 		fmt.Printf("  child  %s%s\n", c.Ref.URL, note)
+	}
+	if err != nil {
+		fail(err) // after the report, so what did get wired is shown
 	}
 	fmt.Printf("specsync epic: %d children wired\n", len(res.Children))
 }

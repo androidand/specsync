@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"flag"
 	"fmt"
@@ -730,6 +731,18 @@ func printPreview(name, content string) {
 	fmt.Println("    └───────────────────────────")
 }
 
+// isParentRead reports whether a gh api graphql call is the read-only query
+// for an issue's parent (a query, not a mutation).
+func isParentRead(args []string) bool {
+	for _, a := range args {
+		if q, ok := strings.CutPrefix(a, "query="); ok {
+			q = strings.TrimSpace(q)
+			return strings.HasPrefix(q, "query") && strings.Contains(q, "parent {") && !strings.Contains(q, "mutation")
+		}
+	}
+	return false
+}
+
 // dryRunner prints what would run instead of calling gh, returning canned output
 // so the orchestration proceeds through the create path.
 func dryRunner(ctx context.Context, args ...string) (string, error) {
@@ -753,6 +766,18 @@ func dryRunner(ctx context.Context, args ...string) (string, error) {
 			return "", err
 		}
 		return strings.TrimSpace(string(out)), nil
+	}
+
+	// Reading an issue's parent is read-only too, so a dry-run epic can say
+	// which children are already attached or have another parent.
+	if len(args) >= 2 && args[0] == "api" && args[1] == "graphql" && isParentRead(args) {
+		var stdout, stderr bytes.Buffer
+		cmd := exec.CommandContext(ctx, "gh", args...)
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		if err := cmd.Run(); err != nil {
+			return "", &specsync.GHError{Args: args, Err: err, Stdout: stdout.String(), Output: stdout.String() + stderr.String()}
+		}
+		return strings.TrimSpace(stdout.String()), nil
 	}
 
 	var inline []string

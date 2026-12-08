@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -1208,7 +1210,32 @@ func (p *GitHubProvider) LinkSubIssue(ctx context.Context, parent, child Ref) er
 			}
 		}
 	`
-	return p.graphql(ctx, "addSubIssue", mutation, nil, "-f", "issueId="+parentID, "-f", "subIssueId="+childID)
+	err = p.graphql(ctx, "addSubIssue", mutation, nil, "-f", "issueId="+parentID, "-f", "subIssueId="+childID)
+	if err != nil && nestRefusal(err) {
+		return fmt.Errorf("%w: %v", ErrNestRefused, err)
+	}
+	return err
+}
+
+// nestRefusal reports whether an addSubIssue error is GitHub refusing the
+// nesting itself (a limit, a cross-repository or cross-organization rule, an
+// existing parent) rather than a transient failure (rate limit, network,
+// access), which a later run should retry.
+func nestRefusal(err error) bool {
+	msg := strings.ToLower(err.Error())
+	for _, transient := range []string{"rate limit", "timeout", "timed out", "connection", "network", "could not resolve",
+		"not found", "forbidden", "permission", "not accessible", "unauthorized", "bad credentials", "http 5"} {
+		if strings.Contains(msg, transient) {
+			return false
+		}
+	}
+	for _, refusal := range []string{"parent", "duplicate", "more than", "limit", "maximum", "cross", "different owner",
+		"different organization", "not supported", "not allowed", "cannot be added", "can not be added"} {
+		if strings.Contains(msg, refusal) {
+			return true
+		}
+	}
+	return false
 }
 
 // AddBlockedByRef records that issue is blocked by blocker.
@@ -1226,9 +1253,15 @@ func (p *GitHubProvider) AddBlockedByRef(ctx context.Context, issue, blocker Ref
 
 // IsSubIssue reports whether child is already nested under parent.
 func (p *GitHubProvider) IsSubIssue(ctx context.Context, parent, child Ref) (bool, error) {
+	got, err := p.ParentIssue(ctx, child)
+	return sameIssueURL(got, parent.URL), err
+}
+
+// ParentIssue returns the URL of child's parent issue, or "" when it has none.
+func (p *GitHubProvider) ParentIssue(ctx context.Context, child Ref) (string, error) {
 	owner, repo, number, err := parseIssueURL(child.URL)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	query := `
 		query($owner: String!, $repo: String!, $number: Int!) {
@@ -1252,9 +1285,133 @@ func (p *GitHubProvider) IsSubIssue(ctx context.Context, parent, child Ref) (boo
 	}
 	if err := p.graphql(ctx, "readParent", query, &out,
 		"-f", "owner="+owner, "-f", "repo="+repo, "-F", fmt.Sprintf("number=%d", number)); err != nil {
-		return false, err
+		return "", err
 	}
-	return out.Repository.Issue.Parent != nil && out.Repository.Issue.Parent.URL == parent.URL, nil
+	if out.Repository.Issue.Parent == nil {
+		return "", nil
+	}
+	return out.Repository.Issue.Parent.URL, nil
+}
+
+// parentsOf reads the parent issue URL of several issues of repo (owner/name)
+// in one query, keyed by issue number; an issue without a parent, or one
+// GitHub could not return, is missing from the map.
+func (p *GitHubProvider) parentsOf(ctx context.Context, repo string, numbers []string) (map[string]string, error) {
+	got, _, err := p.issuesByNumber(ctx, repo, numbers, "parent { url }")
+	if err != nil {
+		return nil, err
+	}
+	parents := map[string]string{}
+	for n, raw := range got {
+		var v struct {
+			Parent *struct {
+				URL string `json:"url"`
+			} `json:"parent"`
+		}
+		if json.Unmarshal(raw, &v) == nil && v.Parent != nil {
+			parents[n] = v.Parent.URL
+		}
+	}
+	return parents, nil
+}
+
+// issuesByNumber reads fields (a GraphQL selection) of several issues of repo
+// (owner/name) with one aliased query per hundred, keyed by issue number. An
+// issue GitHub could not return (deleted, transferred, no access) is missing
+// from the map and its error is among the returned messages; err is set only
+// when a query failed as a whole.
+func (p *GitHubProvider) issuesByNumber(ctx context.Context, repo string, numbers []string, fields string) (map[string]json.RawMessage, []string, error) {
+	owner, name, ok := strings.Cut(repo, "/")
+	if !ok {
+		return nil, nil, fmt.Errorf("repository %q is not owner/name", repo)
+	}
+	got := map[string]json.RawMessage{}
+	var msgs []string
+	for len(numbers) > 0 {
+		chunk := numbers[:min(100, len(numbers))]
+		numbers = numbers[len(chunk):]
+		var b strings.Builder
+		for _, n := range chunk {
+			if num, err := strconv.Atoi(n); err == nil && num > 0 {
+				fmt.Fprintf(&b, "i%d: issue(number: %d) { %s }\n", num, num, fields)
+			}
+		}
+		if b.Len() == 0 {
+			continue
+		}
+		query := "query($owner: String!, $repo: String!) {\nrepository(owner: $owner, name: $repo) {\n" + b.String() + "}\n}"
+		var out struct {
+			Repository map[string]json.RawMessage `json:"repository"`
+		}
+		partial, err := p.graphqlPartial(ctx, "readIssues", query, &out, "-f", "owner="+owner, "-f", "repo="+name)
+		if err != nil {
+			return nil, nil, err
+		}
+		msgs = append(msgs, partial...)
+		for _, n := range chunk {
+			num, _ := strconv.Atoi(n)
+			if v, ok := out.Repository["i"+strconv.Itoa(num)]; ok && string(v) != "null" {
+				got[n] = v
+			}
+		}
+	}
+	return got, msgs, nil
+}
+
+// IsMissingField reports whether err is GitHub rejecting a query because its
+// schema lacks a field (an older GitHub Enterprise without sub-issues, say):
+// the feature is absent, not the server down.
+func IsMissingField(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "doesn't exist on type") || strings.Contains(msg, "does not exist on type")
+}
+
+// graphqlPartial runs a query whose answer may be partial: GitHub returns the
+// data it could read beside an error for each part it could not. It decodes
+// the data into out and returns those errors' messages; err is set only when
+// there is no data at all.
+func (p *GitHubProvider) graphqlPartial(ctx context.Context, op, query string, out any, vars ...string) ([]string, error) {
+	args := append([]string{"api", "graphql", "-f", "query=" + query}, vars...)
+	raw, runErr := p.run(ctx, args...)
+	if runErr != nil {
+		var ghErr *GHError
+		if !errors.As(runErr, &ghErr) || !strings.HasPrefix(strings.TrimSpace(ghErr.Stdout), "{") {
+			return nil, classifyBoardError(op, runErr)
+		}
+		raw = ghErr.Stdout
+	}
+	var env struct {
+		Data   json.RawMessage `json:"data"`
+		Errors []struct {
+			Message string `json:"message"`
+		} `json:"errors"`
+	}
+	if err := json.Unmarshal([]byte(raw), &env); err != nil {
+		if runErr != nil {
+			return nil, classifyBoardError(op, runErr)
+		}
+		return nil, fmt.Errorf("%s: parse graphql response: %w", op, err)
+	}
+	var msgs []string
+	for _, e := range env.Errors {
+		msgs = append(msgs, e.Message)
+	}
+	if len(env.Data) == 0 || string(env.Data) == "null" {
+		if len(msgs) == 0 && runErr != nil {
+			return nil, classifyBoardError(op, runErr)
+		}
+		if len(msgs) == 0 {
+			msgs = []string{"no data"}
+		}
+		return nil, fmt.Errorf("%s: %s", op, strings.Join(msgs, "; "))
+	}
+	if err := json.Unmarshal(env.Data, out); err != nil {
+		return nil, fmt.Errorf("%s: decode graphql data: %w", op, err)
+	}
+	return msgs, nil
 }
 
 // BlockedByRefs lists the issues that block issue.

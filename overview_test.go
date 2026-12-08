@@ -54,6 +54,9 @@ func newEpicWorkspace(t *testing.T) *epicWorkspace {
 		"acme/worker": {Requests: []ChangeRequest{{Number: 31, State: "open", Branch: "hotfix", Author: "someone"}}},
 	}
 	run := func(_ context.Context, args ...string) (string, error) {
+		if strings.Contains(strings.Join(args, " "), "parent { url }") {
+			return `{"data":{"repository":{}}}`, nil // no native parents
+		}
 		if len(args) > 2 && args[0] == "issue" && args[1] == "view" {
 			for i, a := range args {
 				if a == "--json" && args[i+1] == "state" {
