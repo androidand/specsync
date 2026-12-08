@@ -83,7 +83,8 @@ func (r ResolvedRoot) IsStore() bool { return r.StoreID != "" }
 // ResolveSpecRoot locates the openspec/ directory to operate on.
 // Order: -openspec flag → -store id → config.yaml store: → ./openspec → the main
 // checkout's openspec/ (from a linked worktree without one) → default store.
-// The default store applies only when no openspec/ is found, so a repo that
+// The default store applies only when the repository has no openspec/ (an
+// openspec/ in a folder above the repository does not count), so a repo that
 // keeps its own specs always wins.
 //
 // flagSet distinguishes "-openspec was passed" from "-openspec defaulted",
@@ -125,7 +126,7 @@ func ResolveSpecRoot(flagPath string, flagSet bool, storeID, cwd string) (Resolv
 	if main != "" {
 		return ResolvedRoot{Dir: main, Rule: RootRuleMain, StoreID: storeIDAt(main)}, nil
 	}
-	if !openspecAbove(cwd) {
+	if !OpenspecInRepo(cwd) {
 		if def := DefaultStore(); def != "" {
 			dir, err := StoreLocation(def)
 			if err != nil {

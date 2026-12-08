@@ -347,3 +347,49 @@ func TestTheMainCheckoutRuleRefusesATrackedOpenspec(t *testing.T) {
 		t.Fatalf("-openspec is the way out: %+v %v", root, err)
 	}
 }
+
+// An openspec/ in a folder above the repository (a workspace's own planning)
+// does not turn the default store off for the repositories below it.
+func TestResolveSpecRootUsesDefaultStoreBelowAnUnrelatedOpenspec(t *testing.T) {
+	storeRoot := t.TempDir()
+	fakeOpenspecStores(t, "team", storeRoot)
+	t.Setenv(DefaultStoreEnv, "team")
+	workspace := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(workspace, "openspec", "changes"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	repo := filepath.Join(workspace, "app")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, repo, "init", "-q")
+	root, err := ResolveSpecRoot("openspec", false, "", repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if root.Rule != RootRuleDefault || root.StoreID != "team" {
+		t.Fatalf("an openspec/ above the repository must not hide the default store, got %+v", root)
+	}
+}
+
+// A repository subfolder whose repository top holds openspec/ keeps the default store out.
+func TestResolveSpecRootFromARepoSubfolderWithOpenspecAtTheTop(t *testing.T) {
+	fakeOpenspecStores(t, "team", t.TempDir())
+	t.Setenv(DefaultStoreEnv, "team")
+	repo := t.TempDir()
+	gitRun(t, repo, "init", "-q")
+	if err := os.MkdirAll(filepath.Join(repo, "openspec", "changes"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(repo, "pkg", "x")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	root, err := ResolveSpecRoot("openspec", false, "", sub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if root.Rule == RootRuleDefault {
+		t.Fatalf("the repository's own openspec/ must keep the default store out, got %+v", root)
+	}
+}
