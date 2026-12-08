@@ -369,6 +369,21 @@ func stripLeadingMarker(body string) string {
 	return strings.TrimLeft(trimmed[idx+len("-->"):], "\n")
 }
 
+// leadingMarkerSlug is the change slug in body's leading identity marker, or
+// "" when there is none (an empty marker counts as none).
+func leadingMarkerSlug(body string) string {
+	trimmed := strings.TrimLeft(body, "\n")
+	const prefix = "<!-- specsync:change="
+	if !strings.HasPrefix(trimmed, prefix) {
+		return ""
+	}
+	end := strings.Index(trimmed, "-->")
+	if end < 0 {
+		return ""
+	}
+	return strings.TrimSpace(trimmed[len(prefix):end])
+}
+
 // PushRelatedEdit fetches an existing issue by ref, adds others to its
 // "## Related" section (keeping the entries already there), and pushes the
 // edited body back — the reference-edit sequence shared by `link`'s issue-reference path and
@@ -383,6 +398,10 @@ func PushRelatedEdit(ctx context.Context, provider WorkProvider, ref Ref, slug s
 	item, err := reader.Get(ctx, ref.ID)
 	if err != nil {
 		return Ref{}, fmt.Errorf("fetch issue %s: %w", ref.URL, err)
+	}
+	if slug == "" {
+		// A bare reference may still be another checkout's change: keep its identity.
+		slug = leadingMarkerSlug(item.Body)
 	}
 	edited := AddRelatedSection(stripLeadingMarker(item.Body), others)
 	// The edit only touches the body: the child's labels are someone else's

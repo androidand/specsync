@@ -233,6 +233,10 @@ func (p *GitHubProvider) Get(ctx context.Context, id string) (FetchedItem, error
 func marker(slug string) string { return fmt.Sprintf("<!-- specsync:change=%s -->", slug) }
 
 func (p *GitHubProvider) renderBody(item WorkItem) string {
+	if item.Slug == "" {
+		// An issue no change owns carries no marker: an empty one would be an identity of its own.
+		return item.Body
+	}
 	return marker(item.Slug) + "\n\n" + item.Body
 }
 
