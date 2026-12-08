@@ -130,11 +130,12 @@ func uniqueStrings(in []string) []string {
 }
 
 // IncompleteReasons drops the status lines that only report an unresolved
-// link, which say nothing is missing from a source.
+// link or a tracker without sub-issues, which say nothing is missing from a
+// source.
 func IncompleteReasons(status []string) []string {
 	var out []string
 	for _, s := range status {
-		if !strings.HasPrefix(s, "unresolved link:") {
+		if !strings.HasPrefix(s, "unresolved link:") && !strings.HasPrefix(s, NoSubIssuesNote) {
 			out = append(out, s)
 		}
 	}

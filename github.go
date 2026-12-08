@@ -730,6 +730,9 @@ func (p *GitHubProvider) findLegacySlice(ctx context.Context, slug string) ([]Re
 // identity marker.
 func (p *GitHubProvider) subIssueMarkers(ctx context.Context, parent Ref, slug string) ([]Ref, error) {
 	subs, _, err := p.SubIssues(ctx, parent)
+	if IsMissingField(err) {
+		return nil, nil // no sub-issues on this server: the other lookups remain
+	}
 	if err != nil {
 		return nil, err
 	}

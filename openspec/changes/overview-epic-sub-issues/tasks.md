@@ -27,3 +27,4 @@
 - [x] 4.6 The checklist skips fenced code blocks and accepts issue URLs and a bare `#N` in the epic's repository
 - [x] 4.7 Tests: unreadable sub-issues or body, branch-number matching, `-state=off` with `owner/repo#N`
 - [x] 4.8 A sub-issue in the provider's own repository keeps the configured provider key, whatever case GitHub spells it in
+- [x] 4.9 A tracker whose schema has no `subIssues` lists the epic's checklist with one note that does not mark the result incomplete; slice lookup skips the sub-issue read there

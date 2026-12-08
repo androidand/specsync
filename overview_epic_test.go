@@ -21,6 +21,7 @@ type epicFake struct {
 	calls        []string
 	requestCalls map[string]int
 	subIssuesErr bool
+	noSubIssues  bool // the schema has no subIssues field
 	bodyErr      bool
 	body         string
 	checklist    string // the aliased title/state answer for acme/web
@@ -58,6 +59,8 @@ func epicTrackerWorkspace(t *testing.T) (OverviewOptions, *epicFake) {
 		joined := strings.Join(args, " ")
 		f.calls = append(f.calls, joined)
 		switch {
+		case strings.Contains(joined, "subIssues") && f.noSubIssues:
+			return `{"errors":[{"message":"Field 'subIssues' doesn't exist on type 'Issue'"}]}`, nil
 		case strings.Contains(joined, "subIssues") && f.subIssuesErr:
 			return "", errors.New("HTTP 502")
 		case strings.Contains(joined, "subIssues") && strings.Contains(joined, "after=c1"):
@@ -228,6 +231,31 @@ func TestBuildOverview_EpicSubIssuesUnreadableScansEverything(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(ov.Status, "\n"), "sub-issues of acme/plan#1 unavailable") || !f.scanned("acme/docs") {
 		t.Errorf("falls back to every clone and says why: %v", ov.Status)
+	}
+}
+
+func TestBuildOverview_EpicOnATrackerWithoutSubIssuesListsTheChecklist(t *testing.T) {
+	opts, f := epicTrackerWorkspace(t)
+	f.noSubIssues = true
+	ov, err := BuildOverview(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := epicRowsByKey(t, ov)
+	if _, ok := rows["acme/web#9"]; !ok {
+		t.Errorf("the checklist children are listed: %v", keysOf(ov.Epics[0].Items))
+	}
+	if _, ok := rows["acme/web#7"]; ok {
+		t.Error("there are no sub-issues")
+	}
+	var notes int
+	for _, s := range ov.Status {
+		if strings.HasPrefix(s, NoSubIssuesNote) {
+			notes++
+		}
+	}
+	if notes != 1 || f.scanned("acme/docs") || len(IncompleteReasons([]string{NoSubIssuesNote + "x"})) != 0 {
+		t.Errorf("one note that is not a missing source, and a narrow scan: %v", ov.Status)
 	}
 }
 

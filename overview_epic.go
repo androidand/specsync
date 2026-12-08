@@ -56,15 +56,24 @@ func checklistChildren(body string, epic Ref) []Ref {
 	return out
 }
 
+// NoSubIssuesNote starts the status line said when the tracker's schema has
+// no sub-issues: a fact about the tracker, so it does not make a result
+// incomplete.
+const NoSubIssuesNote = "no sub-issues on this tracker: "
+
 // epicChildren reads the children an epic names on the tracker: its native
 // sub-issues, then the issues on its body's checklist for children that
 // cannot be sub-issues, deduped by repository and number. err is set only when
-// the sub-issues cannot be read. When the body cannot be read the checklist is
+// the sub-issues cannot be read; a tracker without sub-issues only has the
+// checklist. When the body cannot be read the checklist is
 // skipped; a checklist issue that cannot be read keeps a row with no state.
 // Either is said in the returned status.
 func epicChildren(ctx context.Context, run func(context.Context, ...string) (string, error), epic Ref) ([]SubIssue, []string, error) {
 	gh := NewGitHubProviderFuncWithRepo(repoFromKey(epic.Provider), run)
 	subs, status, err := gh.SubIssues(ctx, epic)
+	if IsMissingField(err) {
+		subs, status, err = nil, []string{NoSubIssuesNote + "listed the checklist of " + refKey(epic) + " only"}, nil
+	}
 	if err != nil {
 		return nil, nil, err
 	}
