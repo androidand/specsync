@@ -350,6 +350,9 @@ func tableState(r ChangeTopology) string {
 			if r.RequestsUnknown {
 				return "Unknown" // a request may exist for the issue, but was not looked up
 			}
+			if r.TrackerOnly {
+				return "No clone"
+			}
 			return "No branch" // a change nobody has started: nothing local to describe
 		}
 		if l := r.Local; l != nil {

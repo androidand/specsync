@@ -54,6 +54,9 @@ type ChangeTopology struct {
 	Sync *SyncAdvice `json:"sync,omitempty"`
 	// NoChange marks the row for a branch that belongs to no change (Slug is empty).
 	NoChange bool `json:"noChange,omitempty"`
+	// TrackerOnly marks an epic's child whose repository has no local clone:
+	// everything on the row comes from the tracker.
+	TrackerOnly bool `json:"trackerOnly,omitempty"`
 	// Tasks counts the change's checklist items.
 	Tasks *TaskCount `json:"tasks,omitempty"`
 	// Slice is the slice a `slice start` bound this row's branch to.

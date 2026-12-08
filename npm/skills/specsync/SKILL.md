@@ -67,6 +67,7 @@ specsync status -everything    # every change; -state=off for local git facts on
 specsync status -table         # the work, its related issues and their PRs as one table: checks, requested reviewers, review state, size
 specsync status -table -urls   # plus a plain URL list for pasting; on a terminal the numbers are clickable links anyway
 specsync overview -table       # the same table for all work in all repositories
+specsync overview -epic owner/repo#N  # every sub-issue and checklist child of an epic, also with no local change
 ```
 `attention` lists what needs a person; `sync` is advice (commands as text) that status never runs. `resume` says how to pick the work up again (`cd <worktree>`, or an agent session when `-sessions-cmd` / `SPECSYNC_SESSIONS_CMD` names a provider) and `lastNote` is the last `specsync note`.
 

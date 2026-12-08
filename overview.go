@@ -54,6 +54,10 @@ type OverviewOptions struct {
 	SessionsTimeout time.Duration
 
 	viewer func(ctx context.Context) (string, error)
+
+	// onlyRepos, when set, limits the clones scanned to these repositories
+	// (lower case owner/name).
+	onlyRepos map[string]bool
 }
 
 // WorkRows is every row of every discovered clone.
@@ -73,6 +77,9 @@ func CollectWorkRows(ctx context.Context, opts OverviewOptions) (*WorkRows, erro
 	}
 	out := &WorkRows{Workspace: ws, Status: append([]string(nil), ws.Status...)}
 	for _, clone := range ws.Clones {
+		if opts.onlyRepos != nil && !opts.onlyRepos[strings.ToLower(clone.Repo)] {
+			continue
+		}
 		to := opts.Topology
 		to.OpenSpecDir = filepath.Join(clone.Path, "openspec")
 		to.NoCoordination = true
@@ -151,10 +158,48 @@ type Overview struct {
 }
 
 // BuildOverview lists all work in the workspace under the scope.
+//
+// With an -epic that names its repository and the tracker reachable, the
+// epic's children come from the tracker (see epicChildren) and only their
+// repositories are scanned. When the children cannot be read, the scan falls
+// back to every clone and the reason is said under the output.
 func BuildOverview(ctx context.Context, opts OverviewOptions) (*Overview, error) {
+	var epic *Ref
+	var children []SubIssue
+	var epicStatus []string
+	if ref := resolveEpicRef(opts.Scope.Epic); ref != nil && !opts.Topology.LocalOnly {
+		run := opts.Topology.run
+		if run == nil {
+			run = runGH
+		}
+		kids, status, err := epicChildren(ctx, run, *ref)
+		if err != nil {
+			epicStatus = append(epicStatus, "sub-issues of "+refKey(*ref)+" unavailable, scanned every clone: "+errReason(err))
+		} else {
+			epic, children, epicStatus = ref, kids, status
+			if len(kids) > 0 {
+				opts.onlyRepos = map[string]bool{}
+				for _, c := range kids {
+					opts.onlyRepos[strings.ToLower(repoFromKey(c.Ref.Provider))] = true
+				}
+			}
+		}
+	}
 	work, err := CollectWorkRows(ctx, opts)
 	if err != nil {
 		return nil, err
+	}
+	work.Status = append(work.Status, epicStatus...)
+	if epic != nil {
+		cloned := map[string]bool{}
+		for _, c := range work.Workspace.Clones {
+			if c.Repo != "" {
+				cloned[strings.ToLower(c.Repo)] = true
+			}
+		}
+		var status []string
+		work.Rows, status = epicChildRows(ctx, opts, *epic, children, work.Rows, cloned)
+		work.Status = uniqueStrings(append(work.Status, status...))
 	}
 	ov := &Overview{Scope: opts.Scope.Describe(), Roots: work.Workspace.Roots, Status: work.Status, RequestState: work.RequestState,
 		Epics: []EpicGroup{}, NoEpic: []ChangeTopology{}, Unlinked: []ChangeTopology{}}
@@ -178,7 +223,7 @@ func BuildOverview(ctx context.Context, opts OverviewOptions) (*Overview, error)
 			continue
 		}
 		switch {
-		case row.NoChange:
+		case row.NoChange && row.Epic == "":
 			ov.Unlinked = append(ov.Unlinked, row)
 		case row.Epic != "":
 			key := epicKeyOf(row.Epic)
