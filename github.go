@@ -680,8 +680,8 @@ func (p *GitHubProvider) FindSlice(ctx context.Context, parent Ref, slug string)
 	if err != nil {
 		return nil, err
 	}
-	if owner, repo, number, perr := parseIssueURL(parent.URL); len(matches) == 0 && perr == nil {
-		if matches, err = p.subIssueMarkers(ctx, owner, repo, number, slug); err != nil {
+	if _, _, _, perr := parseIssueURL(parent.URL); len(matches) == 0 && perr == nil {
+		if matches, err = p.subIssueMarkers(ctx, parent, slug); err != nil {
 			return nil, fmt.Errorf("read sub-issues of %s: %w", parent.URL, err)
 		}
 	}
@@ -727,49 +727,139 @@ func (p *GitHubProvider) findLegacySlice(ctx context.Context, slug string) ([]Re
 }
 
 // subIssueMarkers returns the sub-issues of an issue whose body carries slug's
-// identity marker. It reads the first 100 sub-issues, GitHub's page size and
-// far more slices than a change declares.
-func (p *GitHubProvider) subIssueMarkers(ctx context.Context, owner, repo string, number int, slug string) ([]Ref, error) {
+// identity marker.
+func (p *GitHubProvider) subIssueMarkers(ctx context.Context, parent Ref, slug string) ([]Ref, error) {
+	subs, _, err := p.SubIssues(ctx, parent)
+	if IsMissingField(err) {
+		return nil, nil // no sub-issues on this server: the other lookups remain
+	}
+	if err != nil {
+		return nil, err
+	}
+	want := marker(slug)
+	var matches []Ref
+	for _, s := range subs {
+		if strings.Contains(s.Body, want) {
+			matches = append(matches, s.Ref)
+		}
+	}
+	return matches, nil
+}
+
+// SubIssue is one native sub-issue of an issue.
+type SubIssue struct {
+	Ref   Ref
+	Title string
+	State string // lower case: open or closed
+	Body  string
+}
+
+// SubIssues lists parent's native sub-issues, every page of them, in whatever
+// repositories they live. GitHub leaves out (or nulls) a sub-issue the token
+// cannot read and says why beside the rest: those reasons come back as notes
+// and the readable sub-issues are still returned. err is set only when no
+// page could be read.
+func (p *GitHubProvider) SubIssues(ctx context.Context, parent Ref) ([]SubIssue, []string, error) {
+	owner, repo, number, err := parseIssueURL(parent.URL)
+	if err != nil {
+		return nil, nil, err
+	}
 	query := `
-		query($owner: String!, $repo: String!, $number: Int!) {
+		query($owner: String!, $repo: String!, $number: Int!, $after: String) {
 			repository(owner: $owner, name: $repo) {
 				issue(number: $number) {
-					subIssues(first: 100) {
+					subIssues(first: 100, after: $after) {
+						pageInfo {
+							hasNextPage
+							endCursor
+						}
 						nodes {
 							number
 							url
+							title
+							state
 							body
+							repository {
+								nameWithOwner
+							}
 						}
 					}
 				}
 			}
 		}
 	`
-	var out struct {
-		Repository struct {
-			Issue struct {
-				SubIssues struct {
-					Nodes []struct {
-						Number int    `json:"number"`
-						URL    string `json:"url"`
-						Body   string `json:"body"`
-					} `json:"nodes"`
-				} `json:"subIssues"`
-			} `json:"issue"`
-		} `json:"repository"`
-	}
-	if err := p.graphql(ctx, "readSubIssues", query, &out,
-		"-f", "owner="+owner, "-f", "repo="+repo, "-F", fmt.Sprintf("number=%d", number)); err != nil {
-		return nil, err
-	}
-	want := marker(slug)
-	var matches []Ref
-	for _, n := range out.Repository.Issue.SubIssues.Nodes {
-		if strings.Contains(n.Body, want) {
-			matches = append(matches, Ref{Provider: p.Name(), ID: fmt.Sprintf("%d", n.Number), URL: n.URL})
+	var subs []SubIssue
+	var notes []string
+	skipped := 0
+	after := ""
+	for {
+		var out struct {
+			Repository struct {
+				Issue *struct {
+					SubIssues struct {
+						PageInfo struct {
+							HasNextPage bool   `json:"hasNextPage"`
+							EndCursor   string `json:"endCursor"`
+						} `json:"pageInfo"`
+						Nodes []*struct {
+							Number     int    `json:"number"`
+							URL        string `json:"url"`
+							Title      string `json:"title"`
+							State      string `json:"state"`
+							Body       string `json:"body"`
+							Repository struct {
+								NameWithOwner string `json:"nameWithOwner"`
+							} `json:"repository"`
+						} `json:"nodes"`
+					} `json:"subIssues"`
+				} `json:"issue"`
+			} `json:"repository"`
 		}
+		vars := []string{"-f", "owner=" + owner, "-f", "repo=" + repo, "-F", fmt.Sprintf("number=%d", number)}
+		if after != "" {
+			vars = append(vars, "-f", "after="+after)
+		}
+		partial, err := p.graphqlPartial(ctx, "readSubIssues", query, &out, vars...)
+		if err != nil && after != "" {
+			notes = append(notes, fmt.Sprintf("sub-issues of %s after the first %d could not be read: %s", parent.URL, len(subs)+skipped, errReason(err)))
+			break
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		notes = append(notes, partial...)
+		if out.Repository.Issue == nil {
+			if len(partial) == 0 {
+				return nil, nil, fmt.Errorf("readSubIssues: %s not found", parent.URL)
+			}
+			return nil, nil, fmt.Errorf("readSubIssues: %s", strings.Join(partial, "; "))
+		}
+		page := out.Repository.Issue.SubIssues
+		for _, n := range page.Nodes {
+			if n == nil || n.Number == 0 || n.URL == "" {
+				skipped++
+				continue
+			}
+			provider := p.Name()
+			if nwo := n.Repository.NameWithOwner; nwo != "" && !strings.EqualFold("github:"+nwo, provider) {
+				provider = "github:" + nwo
+			}
+			subs = append(subs, SubIssue{
+				Ref:   Ref{Provider: provider, ID: fmt.Sprintf("%d", n.Number), URL: n.URL},
+				Title: n.Title,
+				State: strings.ToLower(n.State),
+				Body:  n.Body,
+			})
+		}
+		if !page.PageInfo.HasNextPage || page.PageInfo.EndCursor == "" || page.PageInfo.EndCursor == after {
+			break
+		}
+		after = page.PageInfo.EndCursor
 	}
-	return matches, nil
+	if skipped > 0 {
+		notes = append(notes, fmt.Sprintf("%d sub-issue(s) of %s could not be read", skipped, parent.URL))
+	}
+	return subs, notes, nil
 }
 
 // findMarker runs an issue listing and keeps the issues whose body carries

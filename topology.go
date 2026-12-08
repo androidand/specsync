@@ -26,6 +26,10 @@ type Topology struct {
 	// (a provider failed) or "off" (-state=off). Empty when none was needed.
 	// An absent pr block only means "no request" when this is "ok".
 	RequestState string `json:"requestState,omitempty"`
+
+	// requests are the request listings this run read, by lower-case repo;
+	// a repo whose listing failed maps to nil.
+	requests map[string]*ChangeRequestSet
 }
 
 // ChangeTopology is one row of the join.
@@ -54,6 +58,9 @@ type ChangeTopology struct {
 	Sync *SyncAdvice `json:"sync,omitempty"`
 	// NoChange marks the row for a branch that belongs to no change (Slug is empty).
 	NoChange bool `json:"noChange,omitempty"`
+	// TrackerOnly marks an epic's child whose repository has no local clone:
+	// everything on the row comes from the tracker.
+	TrackerOnly bool `json:"trackerOnly,omitempty"`
 	// Tasks counts the change's checklist items.
 	Tasks *TaskCount `json:"tasks,omitempty"`
 	// Slice is the slice a `slice start` bound this row's branch to.
@@ -662,7 +669,17 @@ func BuildTopology(ctx context.Context, opts TopologyOptions) (*Topology, error)
 		return a.Slug < b.Slug
 	})
 
-	return &Topology{Changes: rows, Status: status, RequestState: requestState}, nil
+	listed := map[string]*ChangeRequestSet{}
+	for repo, set := range requestSets {
+		if set == nil {
+			set = &ChangeRequestSet{Repo: repo} // the provider cannot list requests: there are none to know of
+		}
+		listed[strings.ToLower(repo)] = set
+	}
+	for repo := range requestsFailed {
+		listed[strings.ToLower(repo)] = nil
+	}
+	return &Topology{Changes: rows, Status: status, RequestState: requestState, requests: listed}, nil
 }
 
 // fetchIssueState returns an issue's open/closed state via gh.

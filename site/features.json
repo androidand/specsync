@@ -39,7 +39,7 @@
     "group": "plan",
     "icon": "flow",
     "title": "All your work, across repos",
-    "body": "<code>specsync overview</code> lists every change, worktree and open request in the clones under your workspace, grouped by epic, then work under no epic, then branches with no change. Scope it with <code>-repo</code>, <code>-epic</code>, <code>-mine</code>, <code>-attention</code>, <code>-stage</code> or <code>-unattached</code>. Read-only; <code>-json</code> for agents."
+    "body": "<code>specsync overview</code> lists every change, worktree and open request in the clones under your workspace, grouped by epic, then work under no epic, then branches with no change. <code>-epic owner/repo#N</code> lists every sub-issue and checklist child of the epic from the tracker, with or without a local change, and scans only the clones that hold them. Scope it with <code>-repo</code>, <code>-epic</code>, <code>-mine</code>, <code>-attention</code>, <code>-stage</code> or <code>-unattached</code>. Read-only; <code>-json</code> for agents."
   },
   {
     "group": "plan",

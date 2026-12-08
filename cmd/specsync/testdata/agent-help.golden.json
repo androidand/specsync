@@ -1412,7 +1412,7 @@
           "type": "string",
           "required": false,
           "default": "",
-          "description": "only work under this epic: an issue URL, owner/repo#N or #N"
+          "description": "only work under this epic: an issue URL, owner/repo#N or #N; a URL or owner/repo#N lists its sub-issues and checklist children from the tracker, also those with no local change, and scans only their clones, the epic's and those whose links.md names it"
         },
         {
           "name": "exclude",
@@ -1508,7 +1508,8 @@
       ],
       "safety_rules": [
         "Never modifies a clone, worktree, index, ref or the tracker; it may write a short-lived request cache outside the repo",
-        "Looks only under the roots (-root, SPECSYNC_ROOTS, or the folder holding the current clone), two levels deep; nothing is remembered"
+        "Looks only under the roots (-root, SPECSYNC_ROOTS, or the folder holding the current clone), two levels deep; nothing is remembered",
+        "With -epic owner/repo#N, a repository whose tracker calls fail marks only its own rows incomplete and is named once under the output"
       ],
       "examples": [
         "specsync overview",

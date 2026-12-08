@@ -33,6 +33,7 @@ func (*overviewCmd) Spec() Spec {
 		Safety: []string{
 			"Never modifies a clone, worktree, index, ref or the tracker; it may write a short-lived request cache outside the repo",
 			"Looks only under the roots (-root, SPECSYNC_ROOTS, or the folder holding the current clone), two levels deep; nothing is remembered",
+			"With -epic owner/repo#N, a repository whose tracker calls fail marks only its own rows incomplete and is named once under the output",
 		},
 		Examples: []string{
 			"specsync overview",
@@ -47,7 +48,7 @@ func (*overviewCmd) Spec() Spec {
 
 func (cm *overviewCmd) Flags(fs *flag.FlagSet) {
 	cm.root = fs.String("root", "", "folders to look in, separated by the path list separator (default: $SPECSYNC_ROOTS, else the folder holding the current clone)")
-	cm.epic = fs.String("epic", "", "only work under this epic: an issue URL, owner/repo#N or #N")
+	cm.epic = fs.String("epic", "", "only work under this epic: an issue URL, owner/repo#N or #N; a URL or owner/repo#N lists its sub-issues and checklist children from the tracker, also those with no local change, and scans only their clones, the epic's and those whose links.md names it")
 	cm.repo = fs.String("repo", "", "only work in this repository: owner/name or name")
 	cm.stage = fs.String("stage", "", "only changes at this stage")
 	cm.state = fs.String("state", "", "on (default), fresh to bypass the request cache, or off for local facts only")
@@ -165,7 +166,16 @@ func printWorkRow(r specsync.ChangeTopology, indent, mark string) {
 	head := specsync.RowKey(r)
 	switch {
 	case r.NoChange:
+		if r.Title != "" {
+			head += "  " + r.Title
+		}
 		head += "  (no change)"
+		if r.Issue != nil && r.Issue.State != "" {
+			head += "  issue " + r.Issue.State
+		}
+		if r.TrackerOnly {
+			head += "  (tracker only: no local clone)"
+		}
 	default:
 		head += "  " + r.Slug + "  " + r.Stage
 		if r.Tasks != nil {
