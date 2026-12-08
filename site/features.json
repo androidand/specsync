@@ -157,7 +157,7 @@
     "group": "collaborate",
     "icon": "flow",
     "title": "The same steps every time",
-    "body": "<code>new</code>, <code>start</code>, <code>save</code>, <code>gates</code>, <code>update</code> and <code>pr prep</code>/<code>open</code> do the mechanical parts of starting, checking and opening work, each with a dry run. They refuse secrets, forbidden trailers, unsafe pushes, a PR from the default branch, a second PR, forbidden PR title or body lines and unconfirmed PRs; <code>pr open -push -sync</code> pushes first and marks the change in review; the conventions come from <code>openspec/specsync.yml</code>."
+    "body": "<code>new</code>, <code>start</code>, <code>save</code>, <code>gates</code>, <code>update</code> and <code>pr prep</code>/<code>open</code> do the mechanical parts of starting, checking and opening work, each with a dry run. They refuse secrets, forbidden trailers, unsafe pushes, a PR from the default branch, a second PR, forbidden PR title or body lines, unconfirmed PRs and work on closed issues; a bug gets a <code>fix/</code> branch, <code>pr open -push -sync</code> pushes first and marks the change in review, and the conventions come from <code>openspec/specsync.yml</code>."
   },
   {
     "group": "review",

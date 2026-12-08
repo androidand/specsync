@@ -196,3 +196,11 @@ func TestStartSlice_StacksOnARemoteOnlyBranch(t *testing.T) {
 		t.Fatalf("head = %q", subj)
 	}
 }
+
+func TestStartSlice_BranchTypeIsTheOneGiven(t *testing.T) {
+	repo, changeDir := sliceRepo(t)
+	r, err := StartSlice(context.Background(), StartSliceOptions{RepoDir: repo, ChangeDir: changeDir, Slug: "big-thing", IssueID: "7", Type: "fix", N: 1, Base: "main", DryRun: true})
+	if err != nil || r.Branch != "fix/7-big-thing-slice-1" {
+		t.Fatalf("got %+v %v", r, err)
+	}
+}

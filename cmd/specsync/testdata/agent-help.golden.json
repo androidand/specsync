@@ -1858,6 +1858,13 @@
           "description": "show what would be written without touching disk"
         },
         {
+          "name": "force",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "description": "pull a closed issue instead of refusing it"
+        },
+        {
           "name": "init",
           "type": "boolean",
           "required": false,
@@ -1924,6 +1931,7 @@
       "safety_rules": [
         "Use -dry-run to preview before pulling",
         "Verify the issue number is correct",
+        "Refuses a closed issue and creates nothing unless -force; with -worktree the branch type is fix for an issue labelled bug or titled \"fix …\", else feat",
         "No openspec/ in the repo is normal, not a blocker: run `specsync init` (or pass -init) for a scratch spec kept out of git, then pull. Never commit the scratch openspec/",
         "Work each issue in its own branch (feat/\u003cn\u003e-\u003cslug\u003e) and, ideally, its own worktree — pass -worktree to have pull set both up automatically, rather than accumulating unrelated changes on whatever branch happens to be checked out"
       ],
@@ -2685,6 +2693,13 @@
           "description": "show the worktree and branch and create nothing"
         },
         {
+          "name": "force",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "description": "start work on a closed issue instead of refusing"
+        },
+        {
           "name": "json",
           "type": "boolean",
           "required": false,
@@ -2738,13 +2753,14 @@
           "type": "string",
           "required": false,
           "default": "feat",
-          "description": "branch type for the {type} placeholder"
+          "description": "branch type for the {type} placeholder (default: fix for an issue labelled bug or titled \"fix …\", else feat)"
         }
       ],
       "safety_rules": [
         "Reuses the change's worktree when it exists and creates nothing; otherwise creates one from the worktrees: directory and branch pattern in openspec/specsync.yml",
         "Start hooks run only in a newly created worktree, and only after `specsync trust -yes`",
         "Refuses when the session provider reports a live session in the worktree, or cannot be asked while one is configured",
+        "Reads the change's issue first: a closed issue is refused and nothing is created unless -force; an issue that cannot be read is warned about, not refused",
         "Records the branch-to-change link in the repository's git config; -dry-run changes nothing",
         "With the orca launcher (worktrees.launcher or -launcher), Orca creates the worktree linked to the change's issue; start fails if Orca put it on a different branch, and removes any upstream it set",
         "Orca is found via $ORCA_CLI_COMMAND, then orca-ide on Linux (a bare orca there is the screen reader), then orca"

@@ -956,3 +956,73 @@ func TestParkRejectsSyncAndYesInsteadOfIgnoringThem(t *testing.T) {
 		t.Fatal("nothing may be written on a bad flag")
 	}
 }
+
+// ghIssueStub puts a gh first on PATH whose `issue view` returns one issue.
+func ghIssueStub(t *testing.T, env []string, issueJSON string) []string {
+	t.Helper()
+	bin := t.TempDir()
+	stub := "#!/bin/sh\ncase \"$1 $2\" in\n  \"issue view\") echo '" + issueJSON + "' ;;\n  *) echo '[]' ;;\nesac\n"
+	os.WriteFile(filepath.Join(bin, "gh"), []byte(stub), 0o755)
+	return append(env, "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func linkAddX(t *testing.T, repo string) {
+	t.Helper()
+	linked := filepath.Join(repo, "openspec", "changes", "add-x", ".specsync")
+	os.MkdirAll(linked, 0o755)
+	os.WriteFile(filepath.Join(linked, "refs.json"), []byte(`{"github":{"provider":"github","id":"2","url":"https://github.com/acme/app/issues/2"}}`), 0o644)
+}
+
+func TestStartRefusesAClosedIssueAndCreatesNothing(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	repo, env := startRepoCLI(t, "worktrees:\n  dir: ../wt\n")
+	linkAddX(t, repo)
+	env = ghIssueStub(t, env, `{"number":2,"url":"https://github.com/acme/app/issues/2","title":"Add x","body":"","state":"CLOSED","labels":[]}`)
+	for _, ref := range []string{"2", "add-x"} {
+		out, err := runIn(t, bin, repo, env, "start", ref)
+		if err == nil || !strings.Contains(out, "closed") {
+			t.Fatalf("start %s: want a refusal, err=%v\n%s", ref, err, out)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(repo), "wt")); err == nil {
+		t.Fatal("a refused start must create no worktree")
+	}
+	if b, _ := exec.Command("git", "-C", repo, "branch", "--list", "*add-x*").Output(); len(b) > 0 {
+		t.Fatalf("a refused start must create no branch: %s", b)
+	}
+	if out, err := runIn(t, bin, repo, env, "start", "2", "-force", "-dry-run"); err != nil {
+		t.Fatalf("-force starts it: %v\n%s", err, out)
+	}
+}
+
+func TestStartBranchTypeFollowsTheIssueUnlessTypeIsGiven(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	repo, env := startRepoCLI(t, "worktrees:\n  dir: ../wt\n")
+	linkAddX(t, repo)
+	env = ghIssueStub(t, env, `{"number":2,"url":"https://github.com/acme/app/issues/2","title":"Add x","body":"","state":"OPEN","labels":[{"name":"bug"}]}`)
+	out, err := runIn(t, bin, repo, env, "start", "2", "-dry-run")
+	if err != nil || !strings.Contains(out, "fix/2-add-x") {
+		t.Fatalf("a bug issue starts a fix branch: err=%v\n%s", err, out)
+	}
+	out, err = runIn(t, bin, repo, env, "start", "2", "-type", "feat", "-dry-run")
+	if err != nil || !strings.Contains(out, "feat/2-add-x") {
+		t.Fatalf("an explicit -type feat wins: err=%v\n%s", err, out)
+	}
+}
+
+func TestPullWorktreeRefusesAClosedIssueAndInfersTheType(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	repo, env := startRepoCLI(t, "worktrees:\n  dir: ../wt\n")
+	closed := ghIssueStub(t, env, `{"number":9,"url":"https://github.com/acme/app/issues/9","title":"Fix the header","body":"","state":"CLOSED","labels":[]}`)
+	if out, err := runIn(t, bin, repo, closed, "pull", "-issue", "9", "-worktree", "-repo", "acme/app"); err == nil || !strings.Contains(out, "closed") {
+		t.Fatalf("want a refusal, err=%v\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(repo), "wt")); err == nil {
+		t.Fatal("a refused pull -worktree must create no worktree")
+	}
+	open := ghIssueStub(t, env, `{"number":9,"url":"https://github.com/acme/app/issues/9","title":"Fix the header","body":"","state":"OPEN","labels":[]}`)
+	out, err := runIn(t, bin, repo, open, "pull", "-issue", "9", "-worktree", "-repo", "acme/app", "-dry-run")
+	if err != nil || !strings.Contains(out, "branch: fix/9") {
+		t.Fatalf("a fix title makes a fix branch: err=%v\n%s", err, out)
+	}
+}

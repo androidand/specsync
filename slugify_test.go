@@ -1,6 +1,12 @@
 package specsync
 
-import "testing"
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
 
 func TestSlugify(t *testing.T) {
 	tests := []struct {
@@ -102,5 +108,86 @@ func TestCapSlug(t *testing.T) {
 				t.Errorf("capSlug(%q, %d) = %q, want %q", tt.in, tt.max, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestSlugifyFoldsDiacritics(t *testing.T) {
+	for title, want := range map[string]string{
+		"Översikt för företag":   "oversikt-for-foretag",
+		"Café crème brûlée":      "cafe-creme-brulee",
+		"Søknad om ærlig straße": "soknad-om-aerlig-strasse",
+		"Översikt":              "oversikt", // decomposed: o + combining diaeresis
+	} {
+		if got := slugify(title); got != want {
+			t.Errorf("slugify(%q) = %q, want %q", title, got, want)
+		}
+	}
+	if got := unfoldedSlug("Översikt för företag"); got != "versikt-f-r-f-retag" {
+		t.Errorf("unfoldedSlug = %q, want the slug made before folding", got)
+	}
+}
+
+func TestPullKeepsAChangeMadeWithTheUnfoldedSlug(t *testing.T) {
+	dir := t.TempDir()
+	issue := fakeIssue{Number: 5, URL: "https://github.com/o/r/issues/5", Title: "Översikt", State: "open", Body: "## Why\nx\n"}
+	old := filepath.Join(dir, "changes", "versikt")
+	if err := saveRef(old, "github", Ref{Provider: "github", ID: "5", URL: issue.URL}); err != nil {
+		t.Fatal(err)
+	}
+	var calls [][]string
+	prov := NewGitHubProviderFunc(ghRunner(issue, &calls))
+	res, err := Pull(context.Background(), PullOptions{OpenSpecDir: dir, Provider: prov, IssueID: "5", DryRun: true})
+	if err != nil || res.Slug != "versikt" {
+		t.Fatalf("pull slug = %q (%v), want the existing change versikt", res.Slug, err)
+	}
+	item, _ := ReadIssue(context.Background(), prov, "5")
+	if slug, _ := IssueSlug(item, dir); slug != "versikt" {
+		t.Fatalf("IssueSlug = %q, want versikt", slug)
+	}
+	if slug, _ := IssueSlug(item, ""); slug != "oversikt" {
+		t.Fatalf("IssueSlug without a spec dir = %q, want oversikt", slug)
+	}
+	other := t.TempDir() // an unlinked old folder is not this issue's change
+	if err := os.MkdirAll(filepath.Join(other, "changes", "versikt"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if res, _ := Pull(context.Background(), PullOptions{OpenSpecDir: other, Provider: prov, IssueID: "5", DryRun: true}); res.Slug != "oversikt" {
+		t.Fatalf("slug = %q, want oversikt", res.Slug)
+	}
+}
+
+func TestPullRefusesAClosedIssueUnlessForced(t *testing.T) {
+	dir := t.TempDir()
+	issue := fakeIssue{Number: 6, URL: "https://github.com/o/r/issues/6", Title: "Old work", State: "CLOSED", Body: "x\n"}
+	var calls [][]string
+	prov := NewGitHubProviderFunc(ghRunner(issue, &calls))
+	if _, err := Pull(context.Background(), PullOptions{OpenSpecDir: dir, Provider: prov, IssueID: "6"}); err == nil || !strings.Contains(err.Error(), "closed") {
+		t.Fatalf("want a refusal naming the closed state, got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "changes")); err == nil {
+		t.Fatal("a refused pull must create nothing")
+	}
+	if _, err := Pull(context.Background(), PullOptions{OpenSpecDir: dir, Provider: prov, IssueID: "6", Force: true}); err != nil {
+		t.Fatalf("-force pulls it: %v", err)
+	}
+}
+
+func TestIssueBranchType(t *testing.T) {
+	for _, tc := range []struct {
+		item FetchedItem
+		want string
+	}{
+		{FetchedItem{Title: "Add export"}, "feat"},
+		{FetchedItem{Title: "Fix login"}, "fix"},
+		{FetchedItem{Title: "fix: crash"}, "fix"},
+		{FetchedItem{Title: "Fixtures for tests"}, "feat"},
+		{FetchedItem{Title: "Crash", Labels: []string{"Bug"}}, "fix"},
+		{FetchedItem{Title: "Crash", Labels: []string{"type:bug"}}, "fix"},
+		{FetchedItem{Title: "Crash", Labels: []string{"kind/bug"}}, "fix"},
+		{FetchedItem{Title: "Crash", Labels: []string{"debugging"}}, "feat"},
+	} {
+		if got := IssueBranchType(tc.item); got != tc.want {
+			t.Errorf("IssueBranchType(%+v) = %q, want %q", tc.item, got, tc.want)
+		}
 	}
 }
