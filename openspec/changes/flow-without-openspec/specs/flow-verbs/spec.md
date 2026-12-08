@@ -11,7 +11,8 @@ apply instead of failing.
 ### Requirement: A worktree without openspec/ reads the main checkout's
 When a verb runs in a linked worktree that has no `openspec/` of its own, it SHALL resolve changes from the main
 checkout's `openspec/`, so a change that exists only in a git-excluded scratch `openspec/` is found from the worktree
-`start` created for it. Nothing SHALL be copied or moved.
+`start` created for it. Nothing SHALL be copied or moved. When the main checkout tracks its `openspec/`, the verb
+SHALL refuse with a hint to bring the default branch in or pass `-openspec`, instead of writing into the main checkout.
 
 #### Scenario: Park inside the new worktree
 - **WHEN** a scratch change was started and `park -m x` runs inside its worktree

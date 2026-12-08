@@ -127,10 +127,7 @@ func (cm *newCmd) Run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	syncArgs := []string{"-change", slug, "-openspec", *cm.openspec}
-	if *cm.storeFlag != "" {
-		syncArgs = append(syncArgs, "-store", *cm.storeFlag)
-	}
+	syncArgs := append([]string{"-change", slug}, childRootArgs(fs, cm.openspec, cm.storeFlag)...)
 	sync := exec.CommandContext(ctx, exe, syncArgs...)
 	sync.Stdout, sync.Stderr = os.Stdout, os.Stderr
 	return sync.Run()

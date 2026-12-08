@@ -1174,6 +1174,8 @@ func plainRepoCLI(t *testing.T) (repo string, env []string) {
 func TestFlowVerbsWithoutOpenspecExitZero(t *testing.T) {
 	bin := buildSpecsyncBinary(t)
 	repo, env := plainRepoCLI(t)
+	// An unrelated openspec/ in a folder above the repository does not count.
+	os.MkdirAll(filepath.Join(filepath.Dir(repo), "openspec"), 0o755)
 	out, err := runIn(t, bin, repo, env, "workspace", "setup")
 	if err != nil || !strings.Contains(out, "no change to setup") {
 		t.Fatalf("workspace setup: err=%v\n%s", err, out)
@@ -1277,5 +1279,36 @@ func TestParkDoesNotTakeAChangeLinkedToAnotherBranch(t *testing.T) {
 	out, err := runIn(t, bin, repo, env, "park", "-m", "pausing")
 	if err == nil || !strings.Contains(out, "could not tell which change") {
 		t.Fatalf("docs/add-x must not match add-x, which feat/1-add-x was started for: err=%v\n%s", err, out)
+	}
+}
+
+func TestChildCommandsInAWorktreeUseTheMainCheckoutsScratchSpec(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	repo, env := plainRepoCLI(t)
+	if out, err := runIn(t, bin, repo, env, "init"); err != nil {
+		t.Fatalf("init: %v\n%s", err, out)
+	}
+	change := filepath.Join(repo, "openspec", "changes", "add-x")
+	os.MkdirAll(filepath.Join(change, ".specsync"), 0o755)
+	os.WriteFile(filepath.Join(change, "proposal.md"), []byte("# Add x\n\n## Why\n\nBecause.\n"), 0o644)
+	os.WriteFile(filepath.Join(change, "tasks.md"), []byte("- [x] 1.1 a\n"), 0o644)
+	if out, err := runIn(t, bin, repo, env, "start", "add-x"); err != nil {
+		t.Fatalf("start: %v\n%s", err, out)
+	}
+	os.WriteFile(filepath.Join(change, ".specsync", "refs.json"), []byte(`{"github":{"provider":"github","id":"2","url":"https://github.com/acme/app/issues/2"}}`), 0o644)
+	wt := filepath.Join(filepath.Dir(repo), "worktrees", "clone-add-x")
+	source := string(filepath.Separator) + filepath.Join(filepath.Base(repo), "openspec") + " (1 changes)"
+	os.WriteFile(filepath.Join(wt, "x.txt"), []byte("x\n"), 0o644)
+	gitIn(t, wt, "add", "x.txt")
+	if out, err := runIn(t, bin, wt, env, "save", "-m", "x", "-sync"); err != nil || !strings.Contains(out, source) {
+		t.Fatalf("save -sync syncs the main checkout's change: err=%v\n%s", err, out)
+	}
+	if out, err := runIn(t, bin, wt, env, "new", "Add x", "-yes", "-anyway"); err != nil || !strings.Contains(out, source) {
+		t.Fatalf("new -yes syncs the main checkout's change: err=%v\n%s", err, out)
+	}
+	gitIn(t, wt, "push", "-q", "-u", "origin", "feat/add-x")
+	out, err := runIn(t, bin, wt, env, "pr", "open", "-dry-run")
+	if err != nil || !strings.Contains(out, "## Closes") || strings.Contains(out, "no closing reference") {
+		t.Fatalf("pr open's body names the change's issue: err=%v\n%s", err, out)
 	}
 }

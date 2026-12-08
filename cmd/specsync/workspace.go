@@ -222,7 +222,7 @@ func noOpenspec(r specsync.ResolvedRoot) bool {
 		return false
 	}
 	cwd, _ := os.Getwd()
-	return !specsync.OpenspecAbove(cwd)
+	return !specsync.OpenspecInRepo(cwd)
 }
 
 // isDir reports whether path is an existing directory.

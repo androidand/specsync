@@ -234,10 +234,7 @@ func (cm *saveCmd) Run(ctx context.Context, args []string) error {
 	if exeErr != nil {
 		return exeErr
 	}
-	syncArgs := []string{"-change", slug, "-openspec", *cm.openspec}
-	if *cm.storeFlag != "" {
-		syncArgs = append(syncArgs, "-store", *cm.storeFlag)
-	}
+	syncArgs := append([]string{"-change", slug}, childRootArgs(fs, cm.openspec, cm.storeFlag)...)
 	preview := exec.CommandContext(ctx, exe, append(syncArgs, "-dry-run")...)
 	preview.Stdout, preview.Stderr = os.Stdout, os.Stderr
 	if err := preview.Run(); err != nil {

@@ -5,6 +5,7 @@
 - [x] 1.3 `park` and `pr-body` without a change; "no `openspec/`" judged from the repository, not the working directory; `pr-body -change` with no `openspec/` fails; tests
 - [x] 1.4 `branchMatchesChange` (cmd/specsync/traceability.go, the hard-coded prefix list): all conventional types, `branch.<b>.specsyncChange` first; one shared prefix list for traceability, topology, relate, adopt and the branch linker; a change linked to another branch is not matched by name; tests
 - [x] 1.5 README, `site/features.json`
+- [x] 1.6 Second review: child commands (`pr open`'s body, `save -sync`, `new -yes`) forward `-openspec` only when it was passed, so they keep the main-checkout rule; the lookups stop at the repository top, so an `openspec/` in a folder above does not count; a main checkout that tracks `openspec/` is refused with a hint instead of written into; tests
 
 ## Notes
 
@@ -24,3 +25,8 @@
   (relate took `bugfix/` and `hotfix/`, traceability `feature/`) is lost. `verify` and the branch-change lookup used by
   `park`, `save` and `pr-body` skip a name match for a change linked to another branch; an issue-number match still
   counts.
+- 1.6: the main-checkout rule applies only when the main checkout's `openspec/` has no tracked files (`git ls-files`),
+  the scratch kind `init` makes. If it tracks one, the worktree's branch is merely behind: `ResolveSpecRoot` fails with
+  "bring the default branch into this branch (merge or rebase it), or pass -openspec <dir>". `OpenspecInRepo` (used
+  for the rule and for "no `openspec/`") walks from the working directory up to `git rev-parse --show-toplevel` only;
+  outside git it walks to the filesystem root as before. The default-store check still uses the unbounded walk.

@@ -86,6 +86,21 @@ func flagVisited(fs *flag.FlagSet, name string) bool {
 	return seen
 }
 
+// childRootArgs are the spec-root flags to hand a specsync child command:
+// -openspec only when the user passed it, so the child resolves the root the
+// same way this command did (the main-checkout rule included), and -store when
+// set.
+func childRootArgs(fs *flag.FlagSet, openspec, store *string) []string {
+	var args []string
+	if flagVisited(fs, "openspec") {
+		args = append(args, "-openspec", *openspec)
+	}
+	if *store != "" {
+		args = append(args, "-store", *store)
+	}
+	return args
+}
+
 // topologyOpenspec is the -openspec value for the verbs that read the
 // topology (status, next, flow): when it was not passed and this is a linked
 // worktree without openspec/, the main checkout's, so a scratch change started
@@ -95,7 +110,11 @@ func topologyOpenspec(fs *flag.FlagSet, openspec string) string {
 		return openspec
 	}
 	cwd, _ := os.Getwd()
-	if main := specsync.MainCheckoutOpenspec(cwd); main != "" {
+	main, err := specsync.MainCheckoutOpenspec(cwd)
+	if err != nil {
+		fail(err)
+	}
+	if main != "" {
 		return main
 	}
 	return openspec

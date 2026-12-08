@@ -26,6 +26,7 @@ type prCmd struct {
 	draft, dryRun       *bool
 	push, sync          *bool
 	asJSON              *bool
+	rootArgs            []string // the spec-root flags for the pr-body child
 }
 
 func init() { Register(&prCmd{}) }
@@ -77,6 +78,7 @@ func (cm *prCmd) Run(ctx context.Context, args []string) error {
 	if err := fs.Parse(reorderKnownFlags(fs, args)); err != nil {
 		return err
 	}
+	cm.rootArgs = childRootArgs(fs, cm.openspec, cm.storeFlag)
 	if fs.NArg() != 1 || (fs.Arg(0) != "prep" && fs.Arg(0) != "open") {
 		return fmt.Errorf("usage: specsync pr prep or open (prep or open)")
 	}
@@ -310,10 +312,7 @@ func (cm *prCmd) titleAndBody(ctx context.Context, change *specsync.Change) (tit
 	if err != nil {
 		return "", "", err
 	}
-	genArgs := []string{"pr-body", "-change", change.Slug, "-template", "-openspec", *cm.openspec}
-	if *cm.storeFlag != "" {
-		genArgs = append(genArgs, "-store", *cm.storeFlag)
-	}
+	genArgs := append([]string{"pr-body", "-change", change.Slug, "-template"}, cm.rootArgs...)
 	gen := exec.CommandContext(ctx, exe, genArgs...)
 	var out, errb bytes.Buffer
 	gen.Stdout, gen.Stderr = &out, &errb

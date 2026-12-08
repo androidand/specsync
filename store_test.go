@@ -310,3 +310,40 @@ func TestResolveSpecRootFromALinkedWorktreeUsesTheMainCheckout(t *testing.T) {
 		t.Fatalf("a worktree's own openspec/ wins, got %+v", root)
 	}
 }
+
+func TestTheMainCheckoutRuleIgnoresAnOpenspecAboveTheRepository(t *testing.T) {
+	t.Setenv(DefaultStoreEnv, "")
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	os.MkdirAll(filepath.Join(base, "openspec"), 0o755) // an unrelated folder above the repository
+	repo := filepath.Join(base, "repo")
+	gitFixture(t, base, "init", "-q", "-b", "main", repo)
+	commitFile(t, repo, "README.md", "x\n")
+	if OpenspecInRepo(repo) {
+		t.Fatal("an openspec/ above the repository is not the repository's")
+	}
+	os.MkdirAll(filepath.Join(repo, "openspec", "changes"), 0o755)
+	wt := filepath.Join(base, "wt")
+	gitFixture(t, repo, "worktree", "add", "-q", "-b", "feat/x", wt)
+	root, err := ResolveSpecRoot("openspec", false, "", wt)
+	if err != nil || root.Rule != RootRuleMain || root.Dir != filepath.Join(repo, "openspec") {
+		t.Fatalf("want the main checkout's openspec/, got %+v %v", root, err)
+	}
+}
+
+func TestTheMainCheckoutRuleRefusesATrackedOpenspec(t *testing.T) {
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	repo := filepath.Join(base, "repo")
+	gitFixture(t, base, "init", "-q", "-b", "main", repo)
+	commitFile(t, repo, "README.md", "x\n")
+	gitFixture(t, repo, "branch", "old")
+	os.MkdirAll(filepath.Join(repo, "openspec"), 0o755)
+	commitFile(t, repo, filepath.Join("openspec", "project.md"), "x\n")
+	wt := filepath.Join(base, "wt")
+	gitFixture(t, repo, "worktree", "add", "-q", wt, "old")
+	if _, err := ResolveSpecRoot("openspec", false, "", wt); err == nil || !strings.Contains(err.Error(), "merge or rebase") {
+		t.Fatalf("a branch merely missing the tracked openspec/ must not write into the main checkout: %v", err)
+	}
+	if root, err := ResolveSpecRoot(filepath.Join(repo, "openspec"), true, "", wt); err != nil || root.Rule != RootRuleFlag {
+		t.Fatalf("-openspec is the way out: %+v %v", root, err)
+	}
+}

@@ -1,6 +1,7 @@
 package specsync
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -103,7 +104,10 @@ func ResolveSpecRoot(flagPath string, flagSet bool, storeID, cwd string) (Resolv
 		return ResolvedRoot{Dir: filepath.Join(dir, "openspec"), Rule: RootRuleStore, StoreID: storeID}, nil
 	}
 	local := filepath.Join(cwd, "openspec")
-	main := MainCheckoutOpenspec(cwd)
+	main, err := MainCheckoutOpenspec(cwd)
+	if err != nil {
+		return ResolvedRoot{}, err
+	}
 	if main != "" {
 		local = main
 	}
@@ -411,22 +415,58 @@ func scalarField(src, key string) string {
 }
 
 // MainCheckoutOpenspec returns the main checkout's openspec/ when dir is in a
-// linked worktree that has none of its own, else "". A scratch (git-excluded)
-// openspec/ lives only in the main checkout, so this is how verbs run inside a
-// worktree made by start find its change; nothing is copied or moved.
-func MainCheckoutOpenspec(dir string) string {
-	if openspecAbove(dir) {
-		return ""
+// linked worktree that has none of its own, else "". A scratch openspec/ (one
+// git does not track) lives only in the main checkout, so this is how verbs run
+// inside a worktree made by start find its change; nothing is copied or moved.
+// When the main checkout tracks its openspec/, the worktree's branch is merely
+// missing it, and writing into the main checkout would be wrong: that is an
+// error naming the way out.
+func MainCheckoutOpenspec(dir string) (string, error) {
+	top := repoTop(dir)
+	if top == "" || OpenspecInRepo(dir) {
+		return "", nil
 	}
-	main := filepath.Join(mainCheckout(dir), "openspec")
-	if info, err := os.Stat(main); err == nil && info.IsDir() {
-		return main
+	main := mainCheckout(dir)
+	if resolved(main) == resolved(top) {
+		return "", nil
 	}
-	return ""
+	spec := filepath.Join(main, "openspec")
+	if info, err := os.Stat(spec); err != nil || !info.IsDir() {
+		return "", nil
+	}
+	if tracked, _ := gitIn(context.Background(), main, "ls-files", "--", "openspec"); tracked != "" {
+		return "", fmt.Errorf("this worktree has no openspec/, but the main checkout (%s) tracks one: bring the default branch into this branch (merge or rebase it), or pass -openspec <dir>", main)
+	}
+	return spec, nil
 }
 
-// OpenspecAbove is openspecAbove for the CLI.
-func OpenspecAbove(dir string) bool { return openspecAbove(dir) }
+// OpenspecInRepo reports whether dir or a parent up to the top of its git
+// repository holds openspec/, so an unrelated openspec/ in a folder above the
+// repository does not count. Outside git it is openspecAbove.
+func OpenspecInRepo(dir string) bool {
+	top := repoTop(dir)
+	if top == "" {
+		return openspecAbove(dir)
+	}
+	top = resolved(top)
+	for d := dir; ; d = filepath.Dir(d) {
+		if info, err := os.Stat(filepath.Join(d, "openspec")); err == nil && info.IsDir() {
+			return true
+		}
+		if resolved(d) == top || filepath.Dir(d) == d {
+			return false
+		}
+	}
+}
+
+// repoTop is the top of dir's git working tree, or "" outside git.
+func repoTop(dir string) string {
+	top, err := gitIn(context.Background(), dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return ""
+	}
+	return top
+}
 
 // openspecAbove reports whether dir or any parent holds an openspec/ directory,
 // so running from a subdirectory of a repo with specs never falls back to the
