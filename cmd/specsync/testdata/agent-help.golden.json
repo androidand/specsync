@@ -1614,6 +1614,7 @@
       "safety_rules": [
         "Runs the same guards as save before anything is written; nothing is discarded, reset or deleted",
         "Sets the change's stage (default backlog) and appends a `parked:` line to its discoveries.md, then commits",
+        "In a repository without openspec/ the note goes into the commit message only",
         "Pushes only with -push, with the same rules as save"
       ],
       "examples": [
@@ -1778,9 +1779,9 @@
         {
           "name": "change",
           "type": "string",
-          "required": true,
+          "required": false,
           "default": "",
-          "description": "change slug (required)"
+          "description": "change slug (default: the change the current branch belongs to)"
         },
         {
           "name": "openspec",
@@ -1812,6 +1813,7 @@
         }
       ],
       "safety_rules": [
+        "Without -change it uses the change the branch belongs to; with none, or no openspec/, it says so and exits 0",
         "Always include the output in your PR body",
         "Part of or Closes depends on task completion"
       ],
@@ -2783,6 +2785,7 @@
         "Start hooks run only in a newly created worktree, and only after `specsync trust -yes`",
         "Refuses when the session provider reports a live session in the worktree, or cannot be asked while one is configured",
         "Reads the change's issue first: a closed issue is refused and nothing is created unless -force; an issue that cannot be read is warned about, not refused",
+        "A change in a git-excluded scratch openspec/ is moved into the new worktree; the main checkout keeps a one-line stub naming it, which a second start follows",
         "Records the branch-to-change link in the repository's git config; -dry-run changes nothing",
         "With the orca launcher (worktrees.launcher or -launcher), Orca creates the worktree linked to the change's issue; start fails if Orca put it on a different branch, and removes any upstream it set",
         "Orca is found via $ORCA_CLI_COMMAND, then orca-ide on Linux (a bare orca there is the screen reader), then orca"
@@ -3497,7 +3500,7 @@
         }
       ],
       "safety_rules": [
-        "Meant for orca.yaml scripts.setup / scripts.archive; exits 0 and writes nothing when the workspace names no change",
+        "Meant for orca.yaml scripts.setup / scripts.archive; exits 0 and writes nothing when the workspace names no change or the repository has no openspec/",
         "setup pulls the linked issue into a new change only when no local change is linked to it",
         "Never syncs the tracker unless -sync is passed; use -sync on archive, since the stage is kept per checkout and Orca removes the worktree"
       ],

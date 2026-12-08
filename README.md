@@ -813,6 +813,10 @@ change nothing then. See `docs/flow-verbs.md` for moving a personal script onto 
   branch's own name), and not onto a branch with an open pull request without `-push-to-request`.
   `-sync` previews the tracker sync first and creates a new issue only with `-yes`.
   It scans only the lines a change adds (and the message), refuses a detached HEAD, and takes `-allow <file>` for a reviewed false positive. `specsync park -m <note>` saves, sets the stage and leaves a note.
+  In a repository without `openspec/`, `park` puts the note in the commit message only, `pr-body` says there is no
+  change, and the `workspace` hook exits 0. A scratch change (`specsync init`) moves into the worktree `start` creates,
+  leaving a one-line stub in the main checkout that a second `start` follows. A branch matches its change by the link
+  `start` records, then by any conventional type prefix (`docs/…`, `perf/…`, `test/…`, `build/…`, `ci/…`).
 - `specsync gates` runs the configured gates after trust and stamps the commit when a full run passes on a clean tree. `-if-stale` runs nothing when the stamp already names HEAD, so a `pre-push` hook can call it on every push (see `docs/flow-verbs.md`).
 - `specsync update` plans how to bring the branch current (the `sync:` strategy); `-apply` runs it,
   stops at a conflict, and `-push` publishes a rebase of a pushed branch only with `-force-with-lease`, leased on a freshly fetched sha; shared branches, and branches whose pull request state is open or unknown, are merged, never rewritten.

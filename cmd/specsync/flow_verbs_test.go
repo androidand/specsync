@@ -1151,3 +1151,95 @@ func TestPullWorktreeRerunFindsTheWorktreeAnOlderVersionMade(t *testing.T) {
 		t.Fatalf("a re-run uses the existing worktree: err=%v\n%s", err, out)
 	}
 }
+
+// plainRepoCLI is a clone with an origin and no openspec/ and no specsync.yml.
+func plainRepoCLI(t *testing.T) (repo string, env []string) {
+	t.Helper()
+	root := t.TempDir()
+	origin := filepath.Join(root, "origin.git")
+	gitIn(t, root, "init", "-q", "--bare", "-b", "main", origin)
+	repo = filepath.Join(root, "clone")
+	gitIn(t, root, "clone", "-q", origin, repo)
+	_, env = firstUseEnv(t)
+	env = withIdentity(env)
+	env = append(env, "SPECSYNC_TRUST_FILE="+filepath.Join(t.TempDir(), "trust.json"))
+	gitIn(t, repo, "checkout", "-q", "-b", "main")
+	os.WriteFile(filepath.Join(repo, "README.md"), []byte("x\n"), 0o644)
+	commitAll(t, repo, "base")
+	gitIn(t, repo, "push", "-q", "-u", "origin", "main")
+	gitIn(t, repo, "remote", "set-head", "origin", "main")
+	return repo, env
+}
+
+func TestFlowVerbsWithoutOpenspecExitZero(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	repo, env := plainRepoCLI(t)
+	out, err := runIn(t, bin, repo, env, "workspace", "setup")
+	if err != nil || !strings.Contains(out, "no change to setup") {
+		t.Fatalf("workspace setup: err=%v\n%s", err, out)
+	}
+	out, err = runIn(t, bin, repo, env, "pr-body")
+	if err != nil || !strings.Contains(out, "no change for this branch") {
+		t.Fatalf("pr-body: err=%v\n%s", err, out)
+	}
+	gitIn(t, repo, "checkout", "-q", "-b", "docs/readme")
+	os.WriteFile(filepath.Join(repo, "README.md"), []byte("y\n"), 0o644)
+	out, err = runIn(t, bin, repo, env, "park", "-m", "halfway through the readme")
+	if err != nil || !strings.Contains(out, "commit message only") {
+		t.Fatalf("park: err=%v\n%s", err, out)
+	}
+	if msg, _ := exec.Command("git", "-C", repo, "log", "-1", "--format=%s").Output(); !strings.Contains(string(msg), "park: halfway through the readme") {
+		t.Fatalf("the note must be in the commit: %s", msg)
+	}
+}
+
+func TestStartMovesAScratchChangeIntoItsWorktree(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	repo, env := plainRepoCLI(t)
+	if out, err := runIn(t, bin, repo, env, "init"); err != nil {
+		t.Fatalf("init: %v\n%s", err, out)
+	}
+	change := filepath.Join(repo, "openspec", "changes", "add-x")
+	os.MkdirAll(change, 0o755)
+	os.WriteFile(filepath.Join(change, "proposal.md"), []byte("# Add x\n"), 0o644)
+	os.WriteFile(filepath.Join(change, "tasks.md"), []byte("- [ ] 1.1 a\n"), 0o644)
+	out, err := runIn(t, bin, repo, env, "start", "add-x")
+	if err != nil || !strings.Contains(out, "moved the scratch change") {
+		t.Fatalf("start: err=%v\n%s", err, out)
+	}
+	wt := filepath.Join(filepath.Dir(repo), "worktrees", "clone-add-x")
+	if _, err := os.Stat(filepath.Join(wt, "openspec", "changes", "add-x", "proposal.md")); err != nil {
+		t.Fatalf("the change must live in the worktree now: %v", err)
+	}
+	if info, err := os.Stat(change); err != nil || info.IsDir() {
+		t.Fatalf("the main checkout keeps a stub file, not the change: %v", err)
+	}
+	if st := gitStatus(t, wt); st != "" {
+		t.Fatalf("the moved change stays out of git in the worktree: %q", st)
+	}
+	if out, err := runIn(t, bin, wt, env, "next", "-state=off"); err != nil || !strings.Contains(out, "Next: build") {
+		t.Fatalf("next inside the worktree finds the change: err=%v\n%s", err, out)
+	}
+	out, err = runIn(t, bin, wt, env, "park", "-m", "x")
+	if err != nil || !strings.Contains(out, "add-x set to backlog") {
+		t.Fatalf("park inside the worktree finds the change: err=%v\n%s", err, out)
+	}
+	out, err = runIn(t, bin, repo, env, "start", "add-x")
+	if err != nil || !strings.Contains(out, "already has a worktree") || !strings.Contains(out, "clone-add-x") {
+		t.Fatalf("a second start follows the stub: err=%v\n%s", err, out)
+	}
+	if info, _ := os.Stat(change); info == nil || info.IsDir() {
+		t.Fatal("a second start must copy nothing back")
+	}
+}
+
+func TestParkPrefersTheBranchLinkStartRecorded(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	repo, env, _ := parkRepo(t)
+	gitIn(t, repo, "checkout", "-q", "-b", "wip-something")
+	gitIn(t, repo, "config", "branch.wip-something.specsyncChange", "add-x")
+	out, err := runIn(t, bin, repo, env, "park", "-m", "pausing")
+	if err != nil || !strings.Contains(out, "add-x set to backlog") {
+		t.Fatalf("err=%v\n%s", err, out)
+	}
+}

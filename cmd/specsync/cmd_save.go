@@ -286,6 +286,7 @@ func (*parkCmd) Spec() Spec {
 		Safety: []string{
 			"Runs the same guards as save before anything is written; nothing is discarded, reset or deleted",
 			"Sets the change's stage (default backlog) and appends a `parked:` line to its discoveries.md, then commits",
+			"In a repository without openspec/ the note goes into the commit message only",
 			"Pushes only with -push, with the same rules as save",
 		},
 		Examples: []string{
@@ -322,6 +323,9 @@ func (cm *parkCmd) Run(ctx context.Context, args []string) error {
 		change = mutableChange(resolveRoot(fs, cm.openspec, cm.storeFlag).Dir, *cm.change, false)
 	} else {
 		change = matchedChange(ctx, fs, cm.openspec, cm.storeFlag, cwd, "HEAD")
+	}
+	if r := resolveRootUnchecked(fs, cm.openspec, cm.storeFlag); change == nil && !r.IsStore() && !isDir(r.Dir) {
+		return parkWithoutChange(ctx, cm, cwd, ways)
 	}
 	if change == nil {
 		return fmt.Errorf("park could not tell which change this branch belongs to; pass -change <slug>")
@@ -389,6 +393,31 @@ func (cm *parkCmd) Run(ctx context.Context, args []string) error {
 	if res.Committed {
 		printSave(res, false, false, *cm.push)
 	}
+	return err
+}
+
+// parkWithoutChange parks work in a repository without OpenSpec: the note goes
+// into the commit message only, and no stage is set.
+func parkWithoutChange(ctx context.Context, cm *parkCmd, cwd string, ways specsync.Ways) error {
+	if specsync.ScanSecrets(*cm.message) {
+		return fmt.Errorf("the message contains what looks like a key or token; nothing was written")
+	}
+	opts := specsync.SaveOptions{Dir: cwd, Message: "park: " + *cm.message, Ways: ways, Push: *cm.push,
+		PushToRequest: *cm.pushToRequest, OpenRequest: openRequestFor(""), DryRun: *cm.dryRun, Add: cm.add, Allow: cm.allow}
+	res, err := specsync.Save(ctx, opts)
+	if err != nil && !res.Committed && strings.Contains(err.Error(), "nothing to commit") {
+		fmt.Println("specsync: no openspec/ here, and nothing to commit, so the note was not recorded")
+		return nil
+	}
+	if err != nil && !res.Committed {
+		return err
+	}
+	if *cm.dryRun {
+		fmt.Printf("DRY RUN — no openspec/ here: would save with the note in the commit message only\n")
+		return nil
+	}
+	fmt.Println("specsync: no openspec/ here: the note is in the commit message only, no stage was set")
+	printSave(res, false, false, *cm.push)
 	return err
 }
 
