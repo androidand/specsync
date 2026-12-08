@@ -20,6 +20,10 @@ letters with diacritics to their base letter, while lookups also match the slug 
 - **WHEN** `start 42 -type feat` runs and issue 42 is labelled bug
 - **THEN** the branch starts with `feat/`
 
-#### Scenario: Epic made before folding
-- **WHEN** an epic titled `Översikt` exists with marker `epic:versikt` and `epic -title Översikt` runs
-- **THEN** specsync finds that epic and creates no second one
+#### Scenario: Change pulled before folding
+- **WHEN** a change `versikt` is linked to issue 5, titled `Översikt`, and `pull -issue 5` runs
+- **THEN** it updates `versikt` and creates no `oversikt`
+
+#### Scenario: Branch of another type exists
+- **WHEN** `feat/42-add-x` exists and issue 42 is now labelled bug
+- **THEN** `start 42` resumes `feat/42-add-x`
