@@ -347,7 +347,7 @@ func (s *stringSlice) Set(v string) error {
 
 // runPullWithWorktree creates or reuses a git worktree, checks out a feature
 // branch, and runs the pull operation inside it.
-func runPullWithWorktree(issue, change, repo string, dryRun bool, project specsync.BoardTarget, worktreeDir string) {
+func runPullWithWorktree(fs *flag.FlagSet, issue, change, repo string, dryRun, force bool, project specsync.BoardTarget, worktreeDir string) {
 	ctx := context.Background()
 
 	repoName, err := getRepoName(ctx, repo)
@@ -365,25 +365,38 @@ func runPullWithWorktree(issue, change, repo string, dryRun bool, project specsy
 	if len(issues) > 0 {
 		fail(fmt.Errorf("fix the config first (specsync doctor config): %s", issues[0]))
 	}
-	// With worktrees.path the folder is named after the change, so learn the slug the
-	// pull will derive before making the folder. Pull still derives it itself, so a
-	// collision with another change is still resolved there.
-	name := change
-	if name == "" && ways.Worktrees.Path != "" && issue != "" {
-		slug, err := specsync.IssueSlug(ctx, makeProvider(repo, false, "github", ""), issue)
+	// Read the issue before making anything: a closed issue is refused, the branch type
+	// follows it, and with worktrees.path the folder is named after the change, so learn
+	// the slug the pull will derive. Pull still derives it itself, so a collision with
+	// another change is still resolved there.
+	name, typ := change, "feat"
+	if issue != "" {
+		item, err := specsync.ReadIssue(ctx, makeProvider(repo, false, "github", ""), issue)
 		if err != nil {
 			fail(fmt.Errorf("worktree: read issue %s: %w", issue, err))
 		}
-		name = slug
+		if err := specsync.CheckIssueOpen(item, force); err != nil {
+			fail(err)
+		}
+		typ = branchTypeFor(fs, typ, &item)
+		if name == "" && ways.Worktrees.Path != "" {
+			// The main checkout's spec dir, so a change pulled there under an older slug keeps it.
+			if name, err = specsync.IssueSlug(item, filepath.Join(specsync.MainCheckout(cwd0), "openspec")); err != nil {
+				fail(fmt.Errorf("worktree: %w", err))
+			}
+		}
 	}
-	worktreePath, branchName := specsync.PullWorktreePlan(ways, specsync.MainCheckout(cwd0), repoName, issue, name, worktreeDir, os.Getenv("SPECSYNC_WORKTREE_DIR"))
+	worktreePath, branchName := specsync.PullWorktreePlan(ways, specsync.MainCheckout(cwd0), repoName, issue, name, typ, worktreeDir, os.Getenv("SPECSYNC_WORKTREE_DIR"))
+	branchName = specsync.ResumeBranch(ctx, specsync.MainCheckout(cwd0), branchName, typ)
 
 	if dryRun {
 		fmt.Printf("DRY RUN — worktree setup:\n")
 		fmt.Printf("  worktree dir: %s\n", worktreePath)
 		fmt.Printf("  branch: %s\n", branchName)
-		if name != "" {
-			fmt.Printf("  would run: specsync pull -issue %s -change %s\n", issue, name)
+		if change != "" {
+			fmt.Printf("  would run: specsync pull -issue %s -change %s\n", issue, change)
+		} else if name != "" {
+			fmt.Printf("  would run: specsync pull -issue %s (change %s, or a free name if that one is taken)\n", issue, name)
 		} else {
 			fmt.Printf("  would run: specsync pull -issue %s\n", issue)
 		}
@@ -416,9 +429,12 @@ func runPullWithWorktree(issue, change, repo string, dryRun bool, project specsy
 		OpenSpecDir: abs,
 		Provider:    makeProvider(repo, false, "github", ""),
 		IssueID:     issue,
-		Slug:        change,
-		DryRun:      dryRun,
-		Project:     project,
+		// Only an explicit -change is passed: a derived name keeps pull's own collision rules
+		// (a free -2 suffix), so a hand-written change of the same name is never overwritten.
+		Slug:    change,
+		DryRun:  dryRun,
+		Project: project,
+		Force:   force,
 	})
 	if err != nil {
 		fail(err)
@@ -426,9 +442,6 @@ func runPullWithWorktree(issue, change, repo string, dryRun bool, project specsy
 
 	dest := filepath.Join("openspec", "changes", res.Slug)
 	fmt.Printf("specsync: pulled issue %s -> %s\n", issue, dest)
-	if name != "" && res.Slug != name {
-		fmt.Fprintf(os.Stderr, "specsync: the change is %s (another change already had %s), but the worktree is named after %s\n", res.Slug, name, name)
-	}
 	fmt.Println("  + proposal.md")
 	if res.Tasks != "" {
 		fmt.Println("  + tasks.md")

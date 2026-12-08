@@ -192,3 +192,29 @@ func TestRepoConfigRootIsTheRepoTopOrTheMainCheckoutWhenTheWorktreeHasNone(t *te
 		t.Fatalf("a worktree's own config wins, got %q", got)
 	}
 }
+
+func TestStartResumesABranchOfAnotherTypeInsteadOfStartingASecond(t *testing.T) {
+	clone := startRepo(t, "flow: minimal\n")
+	gitFixture(t, clone, "branch", "feat/42-add-x", "main")
+	res, err := startIn(t, clone, StartOptions{Issue: "42", Type: "fix"})
+	if err != nil || res.Branch != "feat/42-add-x" {
+		t.Fatalf("the existing feat branch is resumed: %+v %v", res, err)
+	}
+	if got := ResumeBranch(context.Background(), clone, "fix/43-other", "fix"); got != "fix/43-other" {
+		t.Fatalf("with no branch of any type the name stays: %q", got)
+	}
+}
+
+func TestStartResumesABranchOfAnotherTypeThatIsOnlyOnOrigin(t *testing.T) {
+	clone := startRepo(t, "flow: minimal\n")
+	gitFixture(t, clone, "branch", "feat/44-add-x", "main")
+	gitFixture(t, clone, "push", "-q", "origin", "feat/44-add-x")
+	gitFixture(t, clone, "branch", "-D", "feat/44-add-x")
+	res, err := startIn(t, clone, StartOptions{Issue: "44", Type: "fix"})
+	if err != nil || res.Branch != "feat/44-add-x" || !res.Created {
+		t.Fatalf("the feat branch on origin is resumed: %+v %v", res, err)
+	}
+	if up := gitFixture(t, res.Path, "rev-parse", "--abbrev-ref", "@{upstream}"); up != "origin/feat/44-add-x" {
+		t.Fatalf("the local branch tracks its origin branch, got %q", up)
+	}
+}

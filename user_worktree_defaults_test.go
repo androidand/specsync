@@ -130,7 +130,11 @@ func TestIssueSlugMatchesWhatPullDerives(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var calls [][]string
 			prov := NewGitHubProviderFunc(ghRunner(issue, &calls))
-			slug, err := IssueSlug(context.Background(), prov, fmt.Sprint(issue.Number))
+			item, err := ReadIssue(context.Background(), prov, fmt.Sprint(issue.Number))
+			if err != nil {
+				t.Fatal(err)
+			}
+			slug, err := IssueSlug(item, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -153,7 +157,7 @@ func TestPullWorktreePlanNamesTheFolderAfterTheChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	w, _ := LoadWays(repo)
-	p, branch := PullWorktreePlan(w, repo, "portal", "4656", "organisation-info", "", "")
+	p, branch := PullWorktreePlan(w, repo, "portal", "4656", "organisation-info", "", "", "")
 	if p != filepath.Join(ws, "worktrees", "portal", "4656-organisation-info") || branch != "feat/4656-organisation-info" {
 		t.Fatalf("got %s on %s", p, branch)
 	}
@@ -183,7 +187,11 @@ func TestIssueSlugRefusesSlicesAndUnsafeMarkers(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			issue := fakeIssue{Number: 9, URL: "https://github.com/o/r/issues/9", Title: "Something", State: "open", Body: body}
 			var calls [][]string
-			if _, err := IssueSlug(context.Background(), NewGitHubProviderFunc(ghRunner(issue, &calls)), "9"); err == nil {
+			item, err := ReadIssue(context.Background(), NewGitHubProviderFunc(ghRunner(issue, &calls)), "9")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := IssueSlug(item, ""); err == nil {
 				t.Fatal("want an error before any worktree is made")
 			}
 		})

@@ -799,6 +799,11 @@ change nothing then. See `docs/flow-verbs.md` for moving a personal script onto 
 - `specsync start <slug|issue>` reuses the change's worktree or creates one from `worktrees:`
   (`worktrees.path` sets the layout, and `pull -worktree` reads the same config),
   runs the start hooks there (after trust) and refuses when the session provider reports a live session.
+  It refuses a closed issue (`pull -issue N` too) unless `-force`. Without `-type`, `start`, `pull -worktree` and
+  `slice start` name the branch `fix/…` for an issue of type Bug, labelled `bug` or titled "fix …", else `feat/…`,
+  and resume a branch the change already has under another type.
+  Slugs fold accented letters to their base letter (`Översikt` → `oversikt`); a change pulled with the
+  older slug is still found by `pull`, `spinoff` and `pull -worktree`.
   With `worktrees.launcher: orca` (or `-launcher orca`) Orca creates it, linked to the change's issue; see Working with Orca.
 - `specsync save -m <msg>` commits tracked changes (untracked files only with `-add`), refuses
   secret-looking files and forbidden trailers, pushes only with `-push` (by explicit refspec to the

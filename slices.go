@@ -345,7 +345,8 @@ type StartSliceOptions struct {
 	RepoDir     string
 	ChangeDir   string
 	Slug        string
-	IssueID     string // optional; names the branch feat/<issue>-<slug>-slice-<n>
+	IssueID     string // optional; names the branch <type>/<issue>-<slug>-slice-<n>
+	Type        string // branch type; default feat
 	N           int
 	WorktreeDir string // folder that holds the worktrees; default ../worktrees next to RepoDir
 	Base        string // base for a slice with no `after`; default origin/HEAD
@@ -400,7 +401,11 @@ func StartSlice(ctx context.Context, opts StartSliceOptions) (*StartSliceResult,
 	if opts.IssueID != "" {
 		name = opts.IssueID + "-" + opts.Slug
 	}
-	res := &StartSliceResult{Branch: fmt.Sprintf("feat/%s-slice-%d", name, s.N)}
+	typ := opts.Type
+	if typ == "" {
+		typ = "feat"
+	}
+	res := &StartSliceResult{Branch: fmt.Sprintf("%s/%s-slice-%d", typ, name, s.N)}
 	wtDir := opts.WorktreeDir
 	if wtDir == "" {
 		wtDir = filepath.Join(filepath.Dir(root), "worktrees")

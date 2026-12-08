@@ -12,10 +12,11 @@ type is always the default even for a bug. Slugs turn letters such as å, ä, ö
 - When `-type` is not given (checked with `fs.Visit`, so an explicit `-type feat` is kept), every command that creates
   a worktree (`start`, `pull -worktree`, `slice start`) uses `fix` when the issue has a label matching `bug` or a title
   starting with `fix`. The inference is one shared step, so the three commands agree.
+- The type is `fix` for an issue whose GitHub issue type is Bug, ahead of labels and title. A branch that already
+  exists for the change under another type is resumed, not replaced by a second one.
 - `slugify` folds Latin letters with diacritics to their base letter (å→a, ö→o, é→e) before replacing other
-  characters, so `Översikt` becomes `oversikt`. Existing identities keep resolving: change folders keep their names, and
-  every lookup that compares a slug derived from a title (the epic marker `epic:<slug>`, `IssueSlug`, `pull`) also tries
-  the old unfolded slug, so an epic created before this change is found, not duplicated.
+  characters, so `Översikt` becomes `oversikt`. Existing change folders keep their names: `pull`, `IssueSlug` and
+  `spinoff` also try the old unfolded slug, and `epic -title` finds an epic whose marker carries it.
 
 ## Out of scope
 

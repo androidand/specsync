@@ -153,3 +153,16 @@ func TestWorkspaceChangeUnrelatedWorkspace(t *testing.T) {
 		t.Fatalf("got %+v, %v", res, err)
 	}
 }
+
+func TestWorkspaceChangePullsAClosedLinkedIssue(t *testing.T) {
+	root := workspaceFixture(t)
+	issue := fakeIssue{Number: 43, URL: "https://github.com/o/r/issues/43", Title: "Old work", State: "CLOSED", Body: "x\n"}
+	var calls [][]string
+	res, err := WorkspaceChange(context.Background(), WorkspaceChangeOptions{
+		OpenSpecDir: root, Branch: "someuser/old", DefaultBranch: "main", LinkedIssue: "43",
+		Provider: NewGitHubProviderFunc(ghRunner(issue, &calls)), PullMissing: true,
+	})
+	if err != nil || res.Slug != "old-work" || res.Source != "pulled" {
+		t.Fatalf("the workspace hook pulls the issue Orca linked, closed or not: %+v %v", res, err)
+	}
+}

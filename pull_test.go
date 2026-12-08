@@ -17,6 +17,8 @@ type fakeIssue struct {
 	Body   string `json:"body"`
 	State  string `json:"state"`
 	Labels []any  `json:"labels"`
+	// IssueType is the issue type object gh returns, e.g. {"name": "Bug"}.
+	IssueType any `json:"issueType,omitempty"`
 }
 
 // ghRunner records calls and answers `issue view` with the given issue plus the

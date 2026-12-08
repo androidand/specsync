@@ -221,6 +221,35 @@ func TestEpic_IdempotentRerun(t *testing.T) {
 	}
 }
 
+// An epic made before diacritics were folded carries the old slug in its
+// marker; re-running with the same title converges onto it and keeps the marker.
+func TestEpic_FindsEpicMadeWithTheUnfoldedSlug(t *testing.T) {
+	planning := newFakeEpicProvider("org/planning")
+	title := "Översikt"
+	oldSlug := "epic:" + unfoldedSlug(title)
+	if oldSlug == "epic:"+slugify(title) {
+		t.Fatalf("test needs a title whose slugs differ, both are %q", oldSlug)
+	}
+	planning.seed("7", title, marker(oldSlug)+"\n\nold epic", nil)
+
+	res, err := Epic(context.Background(), EpicOptions{
+		OpenSpecDir:      filepath.Join(t.TempDir(), "openspec"),
+		Title:            title,
+		Repo:             "org/planning",
+		EpicProvider:     planning,
+		ChildProviderFor: func(string) WorkProvider { return planning },
+	})
+	if err != nil {
+		t.Fatalf("Epic: %v", err)
+	}
+	if res.Created || res.Ref.ID != "7" || planning.creates != 0 {
+		t.Fatalf("want the old epic #7 reused, got created=%v id=%s creates=%d", res.Created, res.Ref.ID, planning.creates)
+	}
+	if body := planning.issues["7"].body; !strings.Contains(body, marker(oldSlug)) {
+		t.Errorf("old marker rewritten:\n%s", body)
+	}
+}
+
 func TestEpic_MixedSlugAndIssueRefChildren(t *testing.T) {
 	root := t.TempDir()
 	openspecDir := filepath.Join(root, "openspec")

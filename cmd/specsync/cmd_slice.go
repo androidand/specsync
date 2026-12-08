@@ -87,12 +87,13 @@ func (cm *sliceCmd) Run(ctx context.Context, args []string) error {
 	if wtDir == "" {
 		wtDir = os.Getenv("SPECSYNC_WORKTREE_DIR")
 	}
-	issue := ""
+	issue, typ := "", "feat"
 	if ref, ok := specsync.ChangeIssueRef(c.Dir); ok {
 		issue = ref.ID
 	}
+	typ = branchTypeFor(fs, typ, linkedIssue(ctx, c.Dir))
 	res, err := specsync.StartSlice(ctx, specsync.StartSliceOptions{
-		RepoDir: strings.TrimSpace(string(top)), ChangeDir: c.Dir, Slug: c.Slug, IssueID: issue,
+		RepoDir: strings.TrimSpace(string(top)), ChangeDir: c.Dir, Slug: c.Slug, IssueID: issue, Type: typ,
 		N: n, WorktreeDir: wtDir, Base: *cm.base, DryRun: *cm.dryRun,
 	})
 	if err != nil {

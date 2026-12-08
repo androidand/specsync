@@ -152,6 +152,7 @@ type FetchedItem struct {
 	Body   string
 	Closed bool
 	Labels []string
+	Type   string // the issue type, e.g. Bug; "" when none or the tracker has no types
 }
 
 // IssueReader is an optional provider capability: reading an existing item by

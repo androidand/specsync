@@ -85,8 +85,9 @@ func orcaWorkspaceName(cfg WorktreeConfig, issue, slug string) string {
 
 // PullWorktreePlan says where `pull -worktree` puts the worktree and which branch it uses, from the
 // same config `start` reads. flagDir and envDir (the -worktree-dir flag and $SPECSYNC_WORKTREE_DIR)
-// win over worktrees.dir. Without worktrees.path the layout stays <dir>/<repoName>-<issue>.
-func PullWorktreePlan(ways Ways, root, repoName, issue, change, flagDir, envDir string) (path, branch string) {
+// win over worktrees.dir; typ is the branch type. Without worktrees.path the layout stays
+// <dir>/<repoName>-<issue>.
+func PullWorktreePlan(ways Ways, root, repoName, issue, change, typ, flagDir, envDir string) (path, branch string) {
 	cfg := ways.Worktrees
 	switch {
 	case flagDir != "":
@@ -94,9 +95,12 @@ func PullWorktreePlan(ways Ways, root, repoName, issue, change, flagDir, envDir 
 	case envDir != "":
 		cfg.Dir = envDir
 	}
-	branch = "feat/" + issue
+	if typ == "" {
+		typ = "feat"
+	}
+	branch = typ + "/" + issue
 	if change != "" {
-		branch = BranchName(cfg.Branch, "feat", issue, change)
+		branch = BranchName(cfg.Branch, typ, issue, change)
 	}
 	if p, ok := WorktreePath(cfg, root, issue, change); ok {
 		return p, branch

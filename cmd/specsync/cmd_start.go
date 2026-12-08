@@ -20,6 +20,7 @@ type startCmd struct {
 	launcher            *string
 	agent, prompt       *string
 	dryRun, asJSON      *bool
+	force               *bool
 	sessions            sessionFlags
 }
 
@@ -38,6 +39,7 @@ func (*startCmd) Spec() Spec {
 			"Reuses the change's worktree when it exists and creates nothing; otherwise creates one from the worktrees: directory and branch pattern in openspec/specsync.yml",
 			"Start hooks run only in a newly created worktree, and only after `specsync trust -yes`",
 			"Refuses when the session provider reports a live session in the worktree, or cannot be asked while one is configured",
+			"Reads the change's issue first: a closed issue is refused and nothing is created unless -force; an issue that cannot be read is warned about, not refused",
 			"Records the branch-to-change link in the repository's git config; -dry-run changes nothing",
 			"With the orca launcher (worktrees.launcher or -launcher), Orca creates the worktree linked to the change's issue; start fails if Orca put it on a different branch, and removes any upstream it set",
 			"Orca is found via $ORCA_CLI_COMMAND, then orca-ide on Linux (a bare orca there is the screen reader), then orca",
@@ -53,7 +55,8 @@ func (*startCmd) Spec() Spec {
 
 func (cm *startCmd) Flags(fs *flag.FlagSet) {
 	cm.openspec, cm.storeFlag = addRootFlags(fs)
-	cm.typ = fs.String("type", "feat", "branch type for the {type} placeholder")
+	cm.typ = fs.String("type", "feat", "branch type for the {type} placeholder (default: fix for an issue labelled bug or titled \"fix …\", else feat)")
+	cm.force = fs.Bool("force", false, "start work on a closed issue instead of refusing")
 	cm.base = fs.String("base", "", "start point for a new branch (default: the repository's default branch)")
 	cm.launcher = fs.String("launcher", "", "git, orca or auto (Orca when installed) to create a new worktree (default: worktrees.launcher, else git)")
 	cm.agent = fs.String("agent", "", "Orca only: agent to launch in the new workspace, e.g. claude or codex")
@@ -101,6 +104,10 @@ func (cm *startCmd) Run(ctx context.Context, args []string) error {
 	if change == nil {
 		return fmt.Errorf("no change matches %q: pull the issue first (specsync pull -issue N) or create one (specsync new <title>)", ref)
 	}
+	typ, err := startIssueType(ctx, fs, change, *cm.typ, *cm.force)
+	if err != nil {
+		return err
+	}
 	cwd, _ := os.Getwd()
 	repoRoot := configRoot(ctx, fs, cwd)
 	ways := loadWaysOrFail(repoRoot)
@@ -111,7 +118,7 @@ func (cm *startCmd) Run(ctx context.Context, args []string) error {
 	if orca == "" && (*cm.agent != "" || *cm.prompt != "") {
 		return fmt.Errorf("-agent and -prompt need the orca launcher")
 	}
-	opts := specsync.StartOptions{RepoDir: cwd, ConfigRoot: repoRoot, Ways: ways, Slug: change.Slug, Issue: issue, Type: *cm.typ, Base: *cm.base, DryRun: *cm.dryRun,
+	opts := specsync.StartOptions{RepoDir: cwd, ConfigRoot: repoRoot, Ways: ways, Slug: change.Slug, Issue: issue, Type: typ, Base: *cm.base, DryRun: *cm.dryRun,
 		Orca: orca, Agent: *cm.agent, Prompt: *cm.prompt}
 	if cmdline := cm.sessions.command(fs); cmdline != "" {
 		opts.SessionsChecked = true
@@ -140,6 +147,47 @@ func (cm *startCmd) Run(ctx context.Context, args []string) error {
 		fmt.Printf("next: cd %s\n", shellQuote(res.Path))
 	}
 	return nil
+}
+
+// startIssueType reads the GitHub issue a change is linked to: it refuses a
+// closed one unless force, and returns the branch type (see branchTypeFor). A
+// change without a GitHub issue, or an issue that cannot be read, keeps typ.
+func startIssueType(ctx context.Context, fs *flag.FlagSet, change *specsync.Change, typ string, force bool) (string, error) {
+	item := linkedIssue(ctx, change.Dir)
+	if item == nil {
+		return typ, nil
+	}
+	if err := specsync.CheckIssueOpen(*item, force); err != nil {
+		return "", err
+	}
+	return branchTypeFor(fs, typ, item), nil
+}
+
+// linkedIssue reads the GitHub issue a change is linked to. It is nil for a
+// change without one, and for an issue that cannot be read, which is warned about.
+func linkedIssue(ctx context.Context, changeDir string) *specsync.FetchedItem {
+	ref, ok := specsync.ChangeIssueRef(changeDir)
+	if !ok || (ref.Provider != "github" && specsync.RepoFromProviderKey(ref.Provider) == "") {
+		return nil
+	}
+	item, err := specsync.ReadIssue(ctx, makeProvider(specsync.RepoFromProviderKey(ref.Provider), false, "github", ""), ref.ID)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "specsync: could not read issue %s (%v); its state and labels are not checked\n", ref.ID, err)
+		return nil
+	}
+	return &item
+}
+
+// branchTypeFor is the branch type of a new worktree: -type when it was given
+// on the command line, else the type the issue implies, else typ. start, pull
+// -worktree and slice start all use it, so they agree for the same issue.
+func branchTypeFor(fs *flag.FlagSet, typ string, item *specsync.FetchedItem) string {
+	explicit := false
+	fs.Visit(func(f *flag.Flag) { explicit = explicit || f.Name == "type" })
+	if explicit || item == nil {
+		return typ
+	}
+	return specsync.IssueBranchType(*item)
 }
 
 // startLauncher returns the Orca CLI that should create a new worktree, or ""
