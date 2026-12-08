@@ -663,10 +663,11 @@ type (see [Issue types](#issue-types)).
 Mints a coordination issue and attaches every child as a native sub-issue
 where the tracker has them (GitHub). A child that is already a sub-issue of the
 epic is skipped; one that has another parent is never moved. That child, a child
-the tracker refuses to nest, and every child on a tracker without sub-issues get
-a `## Related` backlink to the epic instead, added to any related links the child
-already has; without sub-issues the epic lists its children under `## Related`
-too. The run says which children fell back. Children's labels are left as they are. A new epic
+the tracker refuses to nest, and every child on a tracker without sub-issues are
+linked through `## Related` instead: the epic lists them, and each gets a backlink
+added to any related links it already has. Any other nesting error (network, rate
+limit, access) is reported and retried on the next run. The run says which
+children fell back. Children's labels are left as they are. A new epic
 gets the `Epic` issue type where the repo offers it. Pass `-labels` to give it the
 `specsync` label too, and `type:epic` when the repo has no `Epic` type; without
 either the epic is found by its body marker alone. Labels are set only when the epic is created: a

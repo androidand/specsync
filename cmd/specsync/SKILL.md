@@ -86,8 +86,8 @@ specsync link <change1> <change2>
 specsync epic "Feature X" --repo owner/planning --child owner/backend#12 --child frontend-slug
 ```
 On GitHub the children become sub-issues of the epic. A child that already has
-another parent, or that GitHub refuses to nest, gets a `## Related` backlink
-instead, and the run says which.
+another parent, or that GitHub refuses to nest, is linked through `## Related`
+instead (listed on the epic, with a backlink on the child), and the run says which.
 
 **Get help on any command:**
 ```bash

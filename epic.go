@@ -2,7 +2,9 @@ package specsync
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -59,9 +61,10 @@ type EpicChildResult struct {
 	// attach" when the child is (to be) a native sub-issue of the epic; ""
 	// when it is wired through a "## Related" backlink instead.
 	SubIssue string
-	// Fallback says why a child got a "## Related" backlink although the
-	// provider has sub-issues: the tracker refused to nest it, or it already
-	// has another parent, which specsync never changes.
+	// Fallback says why a child is linked through "## Related" (listed in
+	// the epic's section, with a backlink on the child) although the provider
+	// has sub-issues: the tracker refused to nest it, or it already has
+	// another parent, which specsync never changes.
 	Fallback string
 }
 
@@ -137,13 +140,6 @@ func Epic(ctx context.Context, opts EpicOptions) (*EpicResult, error) {
 		return nil, fmt.Errorf("find existing epic: %w", err)
 	}
 
-	// With native sub-issues the tracker shows the children itself, so the
-	// epic gets no "## Related" list duplicating them.
-	nester, nests := opts.EpicProvider.(SubIssueNester)
-	body := epicBaseBody(opts.Title, nests)
-	if !nests {
-		body = UpsertRelatedSection(body, childRefs)
-	}
 	// A new epic gets the Epic type where the repo offers it; its kind label
 	// only under the -labels opt-in and without the type. A provider with the
 	// KindTyper capability decides both when it creates the epic; one without
@@ -156,20 +152,88 @@ func Epic(ctx context.Context, opts EpicOptions) (*EpicResult, error) {
 	if !typed && opts.Labels {
 		labels = append(labels, opts.Kinds.LabelFor(KindEpic))
 	}
-	pushedRef, err := opts.EpicProvider.Push(ctx, WorkItem{
-		Slug:          epicSlug,
-		Title:         opts.Title,
-		Body:          body,
-		Labels:        labels,
-		KeepLabels:    true,
-		Kind:          KindEpic,
-		ManagedLabels: opts.Labels,
-	}, epicRef)
-	if err != nil {
-		return nil, fmt.Errorf("push epic issue: %w", err)
+	// With native sub-issues the tracker shows the attached children itself,
+	// so the epic's "## Related" section lists only the children that fell
+	// back; without them it lists every child.
+	nester, nests := opts.EpicProvider.(SubIssueNester)
+	push := func(existing *Ref, related []Ref) (Ref, error) {
+		ref, err := opts.EpicProvider.Push(ctx, WorkItem{
+			Slug:          epicSlug,
+			Title:         opts.Title,
+			Body:          UpsertRelatedSection(epicBaseBody(opts.Title, nests), related),
+			Labels:        labels,
+			KeepLabels:    true,
+			Kind:          KindEpic,
+			ManagedLabels: opts.Labels,
+		}, existing)
+		if err != nil {
+			return Ref{}, fmt.Errorf("push epic issue: %w", err)
+		}
+		return ref, nil
 	}
 
-	result := &EpicResult{Ref: pushedRef, Created: epicRef == nil, Children: children}
+	result := &EpicResult{Created: epicRef == nil, Children: children}
+	var failed []string
+	// nest attaches each child to epic as a sub-issue and returns the
+	// children that fall back to a "## Related" link: one that already has
+	// another parent (never moved) or that the tracker refuses to nest. Any
+	// other error is reported for that child and leaves it unwired, so the
+	// next run retries it. A dry run only reads.
+	nest := func(epic Ref) []Ref {
+		var related []Ref
+		for i, c := range children {
+			r := &result.Children[i]
+			parent, err := nester.ParentIssue(ctx, c.Ref)
+			switch {
+			case err != nil && opts.DryRun:
+				r.SubIssue = "would attach"
+			case err != nil:
+				failed = append(failed, fmt.Sprintf("%s: read its parent: %v", c.Ref.URL, err))
+			case sameIssueURL(parent, epic.URL):
+				r.SubIssue = "already attached"
+			case parent != "":
+				r.Fallback = "already a sub-issue of " + parent
+				related = append(related, c.Ref)
+			case opts.DryRun:
+				r.SubIssue = "would attach"
+			default:
+				err := nester.LinkSubIssue(ctx, epic, c.Ref)
+				switch {
+				case err == nil:
+					r.SubIssue = "attached"
+				case errors.Is(err, ErrNestRefused):
+					r.Fallback = err.Error()
+					related = append(related, c.Ref)
+				default:
+					failed = append(failed, fmt.Sprintf("%s: nest under %s: %v", c.Ref.URL, epic.URL, err))
+				}
+			}
+		}
+		return related
+	}
+
+	var related []Ref
+	var pushedRef Ref
+	switch {
+	case !nests:
+		related = childRefs
+		pushedRef, err = push(epicRef, related)
+	case epicRef != nil:
+		related = nest(*epicRef)
+		pushedRef, err = push(epicRef, related)
+	default:
+		// A new epic has to exist before children can nest under it; the
+		// fallback children, if any, are listed by a second push.
+		if pushedRef, err = push(nil, nil); err == nil {
+			if related = nest(pushedRef); len(related) > 0 {
+				_, err = push(&pushedRef, related)
+			}
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	result.Ref = pushedRef
 	if result.Created {
 		result.Labels = labels
 		if pushedRef.KindLabel != "" && !slices.Contains(labels, pushedRef.KindLabel) {
@@ -178,41 +242,21 @@ func Epic(ctx context.Context, opts EpicOptions) (*EpicResult, error) {
 		result.Type = pushedRef.ItemType
 	}
 
-	// Wire each child to the epic: as a native sub-issue when the provider
-	// has them, else (or when the child cannot be nested) through a
-	// "## Related" backlink on the child.
+	// Every child the epic lists under "## Related" gets a backlink to it,
+	// added to the child's own related links.
 	for i, c := range children {
-		if nests {
-			if opts.DryRun {
-				result.Children[i].SubIssue = "would attach"
-				continue
-			}
-			parent, err := nester.ParentIssue(ctx, c.Ref)
-			if err != nil {
-				return nil, fmt.Errorf("read parent of %s: %w", c.Ref.URL, err)
-			}
-			switch {
-			case parent == pushedRef.URL:
-				result.Children[i].SubIssue = "already attached"
-				continue
-			case parent != "":
-				result.Children[i].Fallback = "already a sub-issue of " + parent
-			default:
-				if err := nester.LinkSubIssue(ctx, pushedRef, c.Ref); err != nil {
-					result.Children[i].Fallback = "tracker refused to nest it: " + err.Error()
-				} else {
-					result.Children[i].SubIssue = "attached"
-					continue
-				}
-			}
+		if nests && result.Children[i].Fallback == "" {
+			continue
 		}
 		updated, err := PushRelatedEdit(ctx, opts.ChildProviderFor(c.Repo), c.Ref, c.Slug, []Ref{pushedRef})
 		if err != nil {
-			return nil, fmt.Errorf("wire child %s to epic: %w", c.Ref.URL, err)
+			return result, fmt.Errorf("wire child %s to epic: %w", c.Ref.URL, err)
 		}
 		result.Children[i].Ref = updated
 	}
-
+	if len(failed) > 0 {
+		return result, fmt.Errorf("%d child(ren) not wired to the epic, rerun to retry: %s", len(failed), strings.Join(failed, "; "))
+	}
 	return result, nil
 }
 
@@ -272,7 +316,7 @@ func classifyChild(ctx context.Context, arg, openspecDir, repo string, dryRun, l
 func epicBaseBody(title string, subIssues bool) string {
 	where := "in the Related section below"
 	if subIssues {
-		where = "as sub-issues"
+		where = "as sub-issues; any that cannot be nested are listed in the Related section below"
 	}
 	return fmt.Sprintf(
 		"Coordination epic for **%s**, created by `specsync epic`.\n\n"+
@@ -314,7 +358,7 @@ func PushRelatedEdit(ctx context.Context, provider WorkProvider, ref Ref, slug s
 	if err != nil {
 		return Ref{}, fmt.Errorf("fetch issue %s: %w", ref.URL, err)
 	}
-	edited := addRelated(stripLeadingMarker(item.Body), others)
+	edited := AddRelatedSection(stripLeadingMarker(item.Body), others)
 	// The edit only touches the body: the child's labels are someone else's
 	// (its own sync's, or the team's), so they are left exactly as they are.
 	workItem := WorkItem{
@@ -326,34 +370,77 @@ func PushRelatedEdit(ctx context.Context, provider WorkProvider, ref Ref, slug s
 	return provider.Push(ctx, workItem, &ref)
 }
 
-// addRelated adds refs to body's "## Related" section, keeping the entries
-// already listed there and skipping a ref that is already among them.
-func addRelated(body string, refs []Ref) string {
-	var lines []string
-	const header = "\n\n## Related\n\n"
-	if idx := strings.Index(body, header); idx >= 0 {
-		block := body[idx+len(header):]
-		if end := strings.Index(block, "\n\n## "); end >= 0 {
-			block = block[:end]
-		}
-		for _, l := range strings.Split(block, "\n") {
-			if strings.TrimSpace(l) != "" {
-				lines = append(lines, l)
+// relatedHeading matches a "## Related" heading line, spacing and case aside.
+var relatedHeading = regexp.MustCompile(`(?i)^##\s+related\s*$`)
+
+// AddRelatedSection adds refs to body's "## Related" section, keeping every
+// line already there (blank lines included) and skipping a ref the section
+// already names, as a link, a URL or owner/repo#N. Without a section it
+// appends one. CRLF line endings are read as LF.
+func AddRelatedSection(body string, refs []Ref) string {
+	body = strings.ReplaceAll(body, "\r\n", "\n")
+	lines := strings.Split(body, "\n")
+	start := slices.IndexFunc(lines, func(l string) bool { return relatedHeading.MatchString(strings.TrimSpace(l)) })
+	end := len(lines)
+	if start >= 0 {
+		for i := start + 1; i < len(lines); i++ {
+			if strings.HasPrefix(strings.TrimSpace(lines[i]), "#") {
+				end = i
+				break
 			}
 		}
 	}
-	added := false
+	var section []string
+	if start >= 0 {
+		section = lines[start+1 : end]
+	}
+	var add []string
 	for _, r := range refs {
-		line := "- " + refLabel(r)
-		if !slices.ContainsFunc(lines, func(l string) bool {
-			return strings.Contains(l, "("+r.URL+")") || strings.TrimPrefix(strings.TrimSpace(l), "- ") == r.URL
-		}) {
-			lines = append(lines, line)
-			added = true
+		if !relatedNames(section, r) && !relatedNames(add, r) {
+			add = append(add, "- "+refLabel(r))
 		}
 	}
-	if !added {
+	if len(add) == 0 {
 		return body
 	}
-	return upsertSection(body, "## Related", lines)
+	if start < 0 {
+		return strings.TrimRight(body, "\n") + "\n\n## Related\n\n" + strings.Join(add, "\n") + "\n"
+	}
+	// Insert after the section's last non-blank line.
+	at := start + 1
+	for i := end - 1; i > start; i-- {
+		if strings.TrimSpace(lines[i]) != "" {
+			at = i + 1
+			break
+		}
+	}
+	if at == start+1 {
+		add = append([]string{""}, add...) // a heading with nothing under it yet
+	}
+	out := append(append(append([]string{}, lines[:at]...), add...), lines[at:]...)
+	return strings.Join(out, "\n")
+}
+
+// relatedNames reports whether one of lines names ref: its URL, or its
+// owner/repo#N as a whole token.
+func relatedNames(lines []string, ref Ref) bool {
+	var key *regexp.Regexp
+	if k := refKey(ref); k != "" {
+		key = regexp.MustCompile(`(?i)(^|[^\w./-])` + regexp.QuoteMeta(k) + `(\D|$)`)
+	}
+	for _, l := range lines {
+		t := strings.TrimSpace(l)
+		if ref.URL != "" && (strings.Contains(strings.ToLower(t), "("+strings.ToLower(ref.URL)+")") || strings.EqualFold(strings.TrimPrefix(t, "- "), ref.URL)) {
+			return true
+		}
+		if key != nil && key.MatchString(t) {
+			return true
+		}
+	}
+	return false
+}
+
+// sameIssueURL compares two issue URLs, ignoring case and a trailing slash.
+func sameIssueURL(a, b string) bool {
+	return a != "" && strings.EqualFold(strings.TrimSuffix(a, "/"), strings.TrimSuffix(b, "/"))
 }

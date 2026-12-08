@@ -2,6 +2,7 @@ package specsync
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -16,6 +17,12 @@ type SubIssueNester interface {
 	// ParentIssue returns the URL of child's parent issue, or "" when it has none.
 	ParentIssue(ctx context.Context, child Ref) (string, error)
 }
+
+// ErrNestRefused wraps a LinkSubIssue error where the tracker answered and
+// refused to nest the child: a sub-issue limit, a cross-repository or
+// cross-organization rule, an existing parent. Any other error (network, rate
+// limit, access) is transient and does not wrap it.
+var ErrNestRefused = errors.New("tracker refused to nest it")
 
 // SliceProjector is an optional provider capability: nest one issue under
 // another as a sub-issue, record that one issue is blocked by another, and read

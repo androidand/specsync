@@ -3,6 +3,7 @@ package specsync
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +15,7 @@ type nestingEpicProvider struct {
 	*fakeEpicProvider
 	parents map[string]string // child URL -> parent URL
 	refuse  bool
+	linkErr error // a transient failure, when set
 	links   int
 }
 
@@ -23,7 +25,10 @@ func newNestingEpicProvider(repo string) *nestingEpicProvider {
 
 func (p *nestingEpicProvider) LinkSubIssue(_ context.Context, parent, child Ref) error {
 	if p.refuse {
-		return errors.New("sub-issue limit reached")
+		return fmt.Errorf("%w: sub-issue limit reached", ErrNestRefused)
+	}
+	if p.linkErr != nil {
+		return p.linkErr
 	}
 	p.links++
 	p.parents[child.URL] = parent.URL
@@ -124,6 +129,94 @@ func TestEpic_RefusedNestFallsBackToRelated(t *testing.T) {
 	if body := p.issues["12"].body; !strings.Contains(body, "## Related") || !strings.Contains(body, res.Ref.URL) {
 		t.Errorf("refused child must get a Related backlink:\n%s", body)
 	}
+	if body := p.issues[res.Ref.ID].body; !strings.Contains(body, "## Related") || !strings.Contains(body, "issues/12") {
+		t.Errorf("the epic must list a refused child under Related:\n%s", body)
+	}
+}
+
+func TestEpic_TransientNestErrorIsReportedNotTurnedIntoABacklink(t *testing.T) {
+	p := newNestingEpicProvider("org/app")
+	p.seed("12", "Child", "child body", nil)
+	p.seed("14", "Other child", "other body", nil)
+	p.linkErr = errors.New("API rate limit exceeded")
+
+	res, err := Epic(context.Background(), epicSubIssueOpts(t, p, "org/app#12"))
+	if err == nil || !strings.Contains(err.Error(), "issues/12") || !strings.Contains(err.Error(), "rate limit") {
+		t.Fatalf("a transient failure must be reported for the child: %v", err)
+	}
+	if res == nil || res.Children[0].Fallback != "" || res.Children[0].SubIssue != "" {
+		t.Fatalf("the child is neither attached nor fallen back: %+v", res)
+	}
+	if body := p.issues["12"].body; body != "child body" {
+		t.Errorf("no backlink on a transient failure:\n%s", body)
+	}
+	if body := p.issues[res.Ref.ID].body; strings.Contains(body, "## Related") {
+		t.Errorf("the epic must not list a child that only failed for now:\n%s", body)
+	}
+}
+
+func TestEpic_ParentURLComparedIgnoringCase(t *testing.T) {
+	p := newNestingEpicProvider("org/app")
+	p.seed("12", "Child", "child body", nil)
+	opts := epicSubIssueOpts(t, p, "org/app#12")
+	first, err := Epic(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.parents["https://github.com/org/app/issues/12"] = strings.Replace(first.Ref.URL, "org/app", "Org/App", 1)
+	res, err := Epic(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Children[0].SubIssue != "already attached" || p.links != 1 {
+		t.Errorf("the same epic in other case is this epic: %+v, links %d", res.Children[0], p.links)
+	}
+}
+
+func TestEpic_DryRunReadsParents(t *testing.T) {
+	p := newNestingEpicProvider("org/app")
+	p.seed("12", "Attached", "a", nil)
+	p.seed("14", "Elsewhere", "b", nil)
+	p.seed("16", "New", "c", nil)
+	opts := epicSubIssueOpts(t, p, "org/app#12")
+	if _, err := Epic(context.Background(), opts); err != nil {
+		t.Fatal(err)
+	}
+	p.parents["https://github.com/org/app/issues/14"] = "https://github.com/org/app/issues/5"
+	opts.Children = []string{"org/app#12", "org/app#14", "org/app#16"}
+	opts.DryRun = true
+	res, err := Epic(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := []string{res.Children[0].SubIssue, res.Children[1].Fallback, res.Children[2].SubIssue}
+	if got[0] != "already attached" || !strings.Contains(got[1], "issues/5") || got[2] != "would attach" || p.links != 1 {
+		t.Errorf("dry run = %q, links %d", got, p.links)
+	}
+}
+
+func TestEpic_FallbackSlugChildStaysReachableAfterItsOwnSync(t *testing.T) {
+	p := newNestingEpicProvider("org/app")
+	p.refuse = true
+	opts := epicSubIssueOpts(t, p, "child-part")
+	cdir := filepath.Join(opts.OpenSpecDir, "changes", "child-part")
+	mustWrite(t, filepath.Join(cdir, "proposal.md"), "# Child part\n\nbody\n")
+	mustWrite(t, filepath.Join(cdir, "tasks.md"), "- [ ] task\n")
+
+	res, err := Epic(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := res.Children[0].Ref
+	if _, err := Sync(context.Background(), Options{OpenSpecDir: opts.OpenSpecDir, Provider: p, Slug: "child-part"}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(p.issues[child.ID].body, res.Ref.URL) {
+		t.Log("the child's own sync kept its backlink")
+	}
+	if body := p.issues[res.Ref.ID].body; !strings.Contains(body, child.URL) {
+		t.Errorf("the epic must still list the fallback child after the child's sync:\n%s", body)
+	}
 }
 
 func TestEpic_DryRunListsAttaches(t *testing.T) {
@@ -161,6 +254,96 @@ func TestPushRelatedEdit_KeepsExistingRelatedEntries(t *testing.T) {
 	}
 }
 
+func TestAddRelatedSection(t *testing.T) {
+	epic := Ref{Provider: "github:org/app", ID: "1", URL: "https://github.com/org/app/issues/1"}
+	cases := []struct{ name, body, want string }{
+		{"heading at body start", "## Related\n\n- [org/app#3](https://github.com/org/app/issues/3)\n",
+			"## Related\n\n- [org/app#3](https://github.com/org/app/issues/3)\n- [org/app#1](https://github.com/org/app/issues/1)\n"},
+		{"CRLF and loose spacing", "body\r\n\r\n##  Related \r\n\r\n- x\r\n\r\n- y\r\n\r\n## Notes\r\nn",
+			"body\n\n##  Related \n\n- x\n\n- y\n- [org/app#1](https://github.com/org/app/issues/1)\n\n## Notes\nn"},
+		{"owner/repo#N entry is the same issue", "body\n\n## Related\n\n- org/app#1\n", "body\n\n## Related\n\n- org/app#1\n"},
+		{"org/app#12 is not org/app#1", "b\n\n## Related\n\n- org/app#12",
+			"b\n\n## Related\n\n- org/app#12\n- [org/app#1](https://github.com/org/app/issues/1)"},
+		{"no section", "body\n", "body\n\n## Related\n\n- [org/app#1](https://github.com/org/app/issues/1)\n"},
+	}
+	for _, tc := range cases {
+		if got := AddRelatedSection(tc.body, []Ref{epic}); got != tc.want {
+			t.Errorf("%s:\n got %q\nwant %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestGitHubLinkSubIssueWrapsOnlyRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		msg     string
+		refused bool
+	}{
+		{"Parent cannot have more than 100 sub-issues", true},
+		{"Sub-issue may only have one parent", true},
+		{"Cross-organization sub-issues are not supported", true},
+		{"API rate limit exceeded for user", false},
+		{"dial tcp: connection refused", false},
+		{"Resource not accessible by integration", false},
+	} {
+		fake := func(_ context.Context, args ...string) (string, error) {
+			joined := strings.Join(args, " ")
+			if strings.Contains(joined, "addSubIssue") {
+				return `{"errors":[{"message":"` + tc.msg + `"}]}`, nil
+			}
+			return `{"data":{"repository":{"issue":{"id":"I_x"}}}}`, nil
+		}
+		p := NewGitHubProviderFuncWithRepo("acme/app", fake)
+		err := p.LinkSubIssue(context.Background(), Ref{URL: "https://github.com/acme/app/issues/1"}, Ref{URL: "https://github.com/acme/app/issues/2"})
+		if got := errors.Is(err, ErrNestRefused); got != tc.refused {
+			t.Errorf("%q: refused = %v, want %v (%v)", tc.msg, got, tc.refused, err)
+		}
+	}
+	fake := func(_ context.Context, args ...string) (string, error) {
+		return "", errors.New("could not resolve node id")
+	}
+	err := NewGitHubProviderFuncWithRepo("acme/app", fake).LinkSubIssue(context.Background(), Ref{URL: "https://github.com/acme/app/issues/1"}, Ref{URL: "https://github.com/acme/app/issues/2"})
+	if err == nil || errors.Is(err, ErrNestRefused) {
+		t.Errorf("a node id failure is transient: %v", err)
+	}
+}
+
+func TestBuildTopology_NonEpicParentFallsBackToRelated(t *testing.T) {
+	const epicURL = "https://github.com/acme/planning/issues/88"
+	root := t.TempDir()
+	mustWrite(t, filepath.Join(root, "changes", "child-part", "proposal.md"), "# Child part\n")
+	mustWrite(t, filepath.Join(root, "changes", "child-part", "links.md"), "- "+epicURL+"\n")
+	opts := TopologyOptions{
+		OpenSpecDir:      root,
+		readCoordination: func(context.Context) (*Coordination, error) { return nil, nil },
+		gitWorktreeList:  fakeGitWorktreeList(map[string]string{root: ""}, nil),
+		gitRemoteOrigin:  fakeGitRemoteOrigin(map[string]string{root: "acme/portal"}),
+		loadRefs: func(string) (map[string]Ref, error) {
+			return map[string]Ref{"github:acme/portal": {ID: "7", URL: "https://github.com/acme/portal/issues/7"}}, nil
+		},
+		run: func(_ context.Context, args ...string) (string, error) {
+			joined := strings.Join(args, " ")
+			switch {
+			case strings.Contains(joined, "parent { url }"):
+				return `{"data":{"repository":{"i7":{"parent":{"url":"https://github.com/acme/portal/issues/3"}}}}}`, nil
+			case strings.Contains(joined, "88") && strings.Contains(joined, "--json labels,body"):
+				return `{"body":"<!-- specsync:change=epic:q3 -->\n\nx","labels":[]}`, nil
+			case strings.Contains(joined, "--json labels,body"):
+				return `{"body":"<!-- specsync:change=change-x -->","labels":[]}`, nil
+			case strings.Contains(joined, "--json state"):
+				return "OPEN", nil
+			}
+			return "", nil
+		},
+	}
+	topo, err := BuildTopology(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(topo.Changes) != 1 || topo.Changes[0].Epic != epicURL || strings.Contains(strings.Join(topo.Status, "\n"), "gh unavailable") {
+		t.Fatalf("epic = %q status %v, want the Related epic %s", topo.Changes[0].Epic, topo.Status, epicURL)
+	}
+}
+
 func TestBuildTopology_EpicFromNativeParent(t *testing.T) {
 	const epicURL = "https://github.com/acme/planning/issues/88"
 	root := t.TempDir()
@@ -176,8 +359,8 @@ func TestBuildTopology_EpicFromNativeParent(t *testing.T) {
 		run: func(_ context.Context, args ...string) (string, error) {
 			joined := strings.Join(args, " ")
 			switch {
-			case strings.Contains(joined, "parent {"):
-				return `{"data":{"repository":{"issue":{"parent":{"url":"` + epicURL + `"}}}}}`, nil
+			case strings.Contains(joined, "parent { url }"):
+				return `{"data":{"repository":{"i7":{"parent":{"url":"` + epicURL + `"}}}}}`, nil
 			case strings.Contains(joined, "88") && strings.Contains(joined, "--json labels,body"):
 				return `{"body":"<!-- specsync:change=epic:q3 -->\n\nx","labels":[]}`, nil
 			case strings.Contains(joined, "--json state"):

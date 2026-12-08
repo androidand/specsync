@@ -550,20 +550,6 @@ func BuildTopology(ctx context.Context, opts TopologyOptions) (*Topology, error)
 			row.RequestsUnknown = requestsUnknown(row.Repo) // a request could exist for the issue, but was not looked up
 		}
 
-		// A change's epic is its issue's native parent when that parent is an
-		// epic; the "## Related" links below are the fallback. A parent that
-		// cannot be read (no sub-issues on this tracker) just falls back.
-		if row.Issue != nil && !ghDown && repoFromKey(row.Issue.Provider) != "" {
-			gh := NewGitHubProviderFuncWithRepo(repoFromKey(row.Issue.Provider), opts.run)
-			if parent, err := gh.ParentIssue(ctx, Ref{URL: row.Issue.URL}); err == nil && parent != "" {
-				if pref := refFromURL(parent); pref.ID != "" {
-					if isEpic, err := isEpicRef(*pref); err == nil && isEpic {
-						row.Epic = parent
-					}
-				}
-			}
-		}
-
 		for _, link := range c.Links {
 			if slug, known := urlToSlug[link.URL]; known {
 				row.Linked = append(row.Linked, slug)
@@ -597,6 +583,51 @@ func BuildTopology(ctx context.Context, opts TopologyOptions) (*Topology, error)
 		}
 
 		rows = append(rows, row)
+	}
+
+	// A change's epic is its issue's native parent when that parent is an
+	// epic, before any "## Related" link: one query per repository reads the
+	// parents of all its rows' issues.
+	if !ghDown {
+		byRepo := map[string][]int{}
+		for i, r := range rows {
+			if r.Issue != nil && repoFromKey(r.Issue.Provider) != "" {
+				byRepo[repoFromKey(r.Issue.Provider)] = append(byRepo[repoFromKey(r.Issue.Provider)], i)
+			}
+		}
+		repoNames := make([]string, 0, len(byRepo))
+		for repo := range byRepo {
+			repoNames = append(repoNames, repo)
+		}
+		sort.Strings(repoNames)
+		for _, repo := range repoNames {
+			if ghDown {
+				break
+			}
+			parents, err := NewGitHubProviderFuncWithRepo(repo, opts.run).parentsOf(ctx, repo, rowIssueNumbers(rows, byRepo[repo]))
+			if err != nil {
+				ghDown = true
+				addStatus("gh unavailable: epic parents omitted (%s)", errReason(err))
+				break
+			}
+			for _, i := range byRepo[repo] {
+				parent := parents[rows[i].Issue.ID]
+				pref := refFromURL(parent)
+				if parent == "" || pref.ID == "" || sameIssueURL(parent, rows[i].Epic) {
+					continue
+				}
+				if isEpic, err := isEpicRef(*pref); err != nil || !isEpic {
+					continue
+				}
+				if old := rows[i].Epic; old != "" {
+					if ref := refFromURL(old); ref != nil && refKey(*ref) != "" {
+						rows[i].LinkedRefs = append(rows[i].LinkedRefs, refKey(*ref))
+					}
+				}
+				rows[i].Epic = parent
+				rows[i].LinkedRefs = slices.DeleteFunc(rows[i].LinkedRefs, func(k string) bool { return strings.EqualFold(k, refKey(*pref)) })
+			}
+		}
 	}
 
 	if opts.IncludeUnlinked && !scoped {
@@ -898,4 +929,13 @@ func refKey(r Ref) string {
 		return ""
 	}
 	return repo + "#" + r.ID
+}
+
+// rowIssueNumbers returns the issue numbers of the rows at idx.
+func rowIssueNumbers(rows []ChangeTopology, idx []int) []string {
+	out := make([]string, 0, len(idx))
+	for _, i := range idx {
+		out = append(out, rows[i].Issue.ID)
+	}
+	return out
 }

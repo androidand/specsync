@@ -12,10 +12,13 @@ interface that no provider implements, so it always falls back to `## Related`.
 
 - `epic` attaches each child as a native sub-issue through the same capability slices use. It skips children that
   are already attached and never re-parents a child that has another parent.
-- With sub-issues, the epic gets no `## Related` section and its children get no backlink to it. The epic's body is
-  regenerated on every sync as today; children's existing sections are left alone.
-- `## Related` stays the fallback when a provider has no sub-issues or refuses to nest a child. The run reports
-  which children fell back.
+- With sub-issues, attached children get no backlink and the epic's `## Related` section lists only the children that
+  fell back, so it is absent when all are attached. The epic's body is regenerated on every sync as today; attached
+  children's existing sections are left alone.
+- `## Related` stays the fallback when a provider has no sub-issues, when the tracker refuses to nest a child, or when
+  the child already has another parent: the epic lists the child and the child gets a backlink added to its own
+  related links. The run reports which children fell back. Any other nesting error (network, rate limit, access) is
+  reported for that child and retried on the next run, not turned into a backlink.
 - `topology` finds a child's epic through its native parent first, then through `## Related`.
 
 ## Out of scope

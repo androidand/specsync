@@ -8,7 +8,7 @@
 - [x] 1.5 The fallback backlink adds the epic to the child's existing `## Related` list instead of replacing the list (today `PushRelatedEdit` overwrites it with the epic alone). Note: the fix is in `PushRelatedEdit`, so `link`'s issue-reference path also adds instead of replacing
 
 ## 2. No duplicate Related lists
-- [x] 2.1 With sub-issues available, the epic body has no `## Related` section; without them it keeps today's list
+- [x] 2.1 With sub-issues available, the epic body has no `## Related` section; without them it keeps today's list. Changed by 5.1: it lists the children that fell back
 - [x] 2.2 Attached children get no `## Related` backlink to the epic
 - [x] 2.3 `-dry-run` lists the attaches it would make
 
@@ -18,3 +18,12 @@
 ## 4. Tests and docs
 - [x] 4.1 Fake-runner tests: attach, already attached, refused-nest fallback, provider without sub-issues
 - [x] 4.2 Update `agent-help epic`, the specsync skill and `site/features.json` / README where they describe `## Related` on epics
+
+## 5. Review fixes
+- [x] 5.1 With sub-issues, the epic's `## Related` lists the children that fell back, so their link survives the child's own sync (which rebuilds its `## Related` from `links.md`)
+- [x] 5.2 `link -dry-run` previews the additive Related edit the real run makes
+- [x] 5.3 Only a real refusal (`ErrNestRefused`: limit, cross-repo/org rule, existing parent) falls back; other nesting errors are reported for the child and retried next run
+- [x] 5.4 `topology` reads parents with one aliased query per repository after the rows are built, sets `ghDown` when it fails, and a non-epic parent leaves the `## Related` epic in place
+- [x] 5.5 Parent and epic URLs compare ignoring case and a trailing slash
+- [x] 5.6 Dry run reads parents (the dry-run gh runner lets the read-only parent query through), so it tells already attached, other parent and would attach apart
+- [x] 5.7 The Related edit tolerates a heading at body start, CRLF and spacing, keeps blank lines, and treats `owner/repo#N` entries as the same issue

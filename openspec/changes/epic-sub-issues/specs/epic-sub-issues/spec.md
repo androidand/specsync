@@ -16,14 +16,22 @@ When the provider supports sub-issues, `specsync epic` SHALL attach each child a
 - **THEN** specsync leaves it there and reports it
 
 ### Requirement: No Related list duplicates the sub-issues
-When sub-issues are used, specsync SHALL NOT write a `## Related` section on the epic or a `## Related` backlink to the epic on its attached children. A child's existing `## Related` section is left as it is.
+When sub-issues are used, the epic's `## Related` section SHALL list only the children that are not attached, and specsync SHALL NOT write a `## Related` backlink to the epic on its attached children. An attached child's existing `## Related` section is left as it is.
 
 #### Scenario: Epic re-synced with sub-issues
-- **WHEN** an epic whose children are attached as sub-issues is synced
+- **WHEN** an epic whose children are all attached as sub-issues is synced
 - **THEN** its regenerated body has no `## Related` section, and no child's body is edited
 
+#### Scenario: A child fell back
+- **WHEN** one child could not be attached
+- **THEN** the epic's `## Related` section lists that child only, so the link survives the child's own next sync
+
 ### Requirement: Related list as fallback
-specsync SHALL keep the `## Related` list for a provider without sub-issues and for a child the tracker refuses to nest, SHALL add the epic to a child's existing `## Related` list rather than replace it, and SHALL report which children fell back.
+specsync SHALL keep the `## Related` list for a provider without sub-issues, for a child the tracker refuses to nest and for a child with another parent, SHALL add the epic to a child's existing `## Related` list rather than replace it, and SHALL report which children fell back. A nesting error that is not a refusal SHALL be reported for that child and SHALL NOT produce a backlink.
+
+#### Scenario: Transient nesting error
+- **WHEN** nesting a child fails for a network, rate-limit or access reason
+- **THEN** the run reports the child as not wired and neither the epic nor the child lists the other
 
 #### Scenario: Provider without sub-issues
 - **WHEN** the provider does not support sub-issues
