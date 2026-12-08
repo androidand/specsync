@@ -57,7 +57,7 @@ func TestCleanupNeverRemovesAProtectedBranch(t *testing.T) {
 
 func TestCleanupIgnoredFilesAreRealData(t *testing.T) {
 	f := newCleanupFixture(t)
-	writeCommit(t, f.wt, ".gitignore", "*.log\nnode_modules/\ndist/\n")
+	writeCommit(t, f.wt, ".gitignore", "*.log\nnode_modules/\ndist/\n*.tsbuildinfo\n")
 	if err := os.WriteFile(filepath.Join(f.wt, "debug.log"), []byte("keep me"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -80,8 +80,11 @@ func TestCleanupIgnoredFilesAreRealData(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := os.WriteFile(filepath.Join(f.wt, "tsconfig.app.tsbuildinfo"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if it := planOne(t, row, CleanupOptions{}); it.Status != CleanupCandidate {
-		t.Fatalf("build output directories alone do not block: %+v", it)
+		t.Fatalf("build output alone does not block: %+v", it)
 	}
 }
 

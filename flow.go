@@ -198,6 +198,8 @@ func (w Ways) reviewState(f FlowFacts, strict bool) (done bool, command, reason 
 		return false, "", fmt.Sprintf("checks failing on #%d: %s", pr.Number, strings.Join(pr.Checks.Failing, ", "))
 	case pr.Checks.Pending > 0:
 		return false, "", fmt.Sprintf("checks still running on #%d", pr.Number)
+	case pr.Checks.Unknown:
+		return false, "", fmt.Sprintf("checks on #%d could not be read", pr.Number)
 	case pr.ReviewDecision == "changes_requested":
 		return false, "", fmt.Sprintf("changes requested on #%d", pr.Number)
 	case strict && (pr.UnresolvedThreads == nil || *pr.UnresolvedThreads > 0):

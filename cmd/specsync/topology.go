@@ -212,7 +212,11 @@ func requestLine(pr *specsync.ChangeRequest) string {
 	if pr.Draft {
 		return line + " (draft)"
 	}
-	line += fmt.Sprintf(": checks %d pass, %d fail, %d pending", pr.Checks.Pass, pr.Checks.Fail, pr.Checks.Pending)
+	if pr.Checks.Unknown {
+		line += ": checks unknown"
+	} else {
+		line += fmt.Sprintf(": checks %d pass, %d fail, %d pending", pr.Checks.Pass, pr.Checks.Fail, pr.Checks.Pending)
+	}
 	if pr.ReviewDecision != "" {
 		line += "; review " + pr.ReviewDecision
 	}

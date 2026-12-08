@@ -50,7 +50,7 @@ func (*cleanupCmd) Spec() Spec {
 func (cm *cleanupCmd) Flags(fs *flag.FlagSet) {
 	cm.root = fs.String("root", "", "folders to look in, separated by the path list separator (default: $SPECSYNC_ROOTS, else the folder holding the current clone)")
 	cm.state = fs.String("state", "", "on (default), fresh to bypass the request cache, or off for local facts only (then only work whose head is in the base is recognised)")
-	cm.ignored = fs.Bool("include-ignored", false, "also remove worktrees whose only extra files are ignored ones (build output such as node_modules, dist, build, target, .next, vendor and __pycache__ never blocks)")
+	cm.ignored = fs.Bool("include-ignored", false, "also remove worktrees whose only extra files are ignored ones (build output such as node_modules, dist, build, target, .next, vendor, __pycache__ and *.tsbuildinfo never blocks)")
 	cm.assume = fs.Bool("assume-no-sessions", false, "with -apply, proceed although live sessions could not be verified (no session provider, -state off, or it failed)")
 	cm.apply = fs.Bool("apply", false, "remove the candidates; without it nothing changes")
 	cm.asJSON = fs.Bool("json", false, "output as JSON")

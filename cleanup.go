@@ -63,6 +63,10 @@ type CleanupOptions struct {
 	IncludeIgnored bool
 	// RunHook runs one configured hook in dir. nil uses the shell.
 	RunHook func(ctx context.Context, dir, command string, env []string) error
+	// RequestContainsHead reports whether the merged request's head contains
+	// the local head, for a branch updated on the forge after its last push.
+	// nil checks locally, then asks the forge unless the topology is local-only.
+	RequestContainsHead func(ctx context.Context, row ChangeTopology) bool
 }
 
 // CleanupReport is the result of PlanCleanup plus, with Apply, its effects.
@@ -150,7 +154,8 @@ func classifyCleanup(ctx context.Context, row ChangeTopology, opts CleanupOption
 	}
 
 	remotes := remoteNames(ctx, row.Store)
-	mergedHead := pr != nil && pr.State == "merged" && pr.HeadSHA != "" && ls.Head == pr.HeadSHA && baseIsRequestBase(ls.Base, pr.Base, remotes)
+	mergedRequest := pr != nil && pr.State == "merged" && pr.HeadSHA != "" && baseIsRequestBase(ls.Base, pr.Base, remotes)
+	sameHead := mergedRequest && ls.Head == pr.HeadSHA
 	inBase := false
 	if ls.Base != "" {
 		if _, err := gitIn(ctx, row.Worktree, "merge-base", "--is-ancestor", ls.Head, ls.Base); err == nil {
@@ -159,6 +164,9 @@ func classifyCleanup(ctx context.Context, row ChangeTopology, opts CleanupOption
 	}
 	hasCommit, resetFrom := branchReflog(ctx, row.Worktree, row.Branch)
 	ownCommits := inBase && hasCommit && resetFrom == ""
+	// A request head that contains the local head proves the work only when nothing cheaper does, and never
+	// after a reset: commits made and then reset away would be lost with the branch.
+	mergedHead := sameHead || (mergedRequest && !ownCommits && resetFrom == "" && opts.requestContainsHead(ctx, row))
 	unpushed := unpushedCommits(ctx, row.Worktree, ls, mergedHead)
 
 	closedUnmerged := pr != nil && pr.State == "closed"
@@ -174,8 +182,11 @@ func classifyCleanup(ctx context.Context, row ChangeTopology, opts CleanupOption
 	}
 
 	it.Reason = "its work is in " + ls.Base
-	if mergedHead {
+	switch {
+	case sameHead:
 		it.Reason = fmt.Sprintf("request #%d merged with this head", pr.Number)
+	case mergedHead:
+		it.Reason = fmt.Sprintf("request #%d merged with a head that contains this one (the branch was updated on the forge)", pr.Number)
 	}
 	if _, issues := LoadWays(row.Store); len(issues) > 0 {
 		it.Status = CleanupSkipped
@@ -216,6 +227,35 @@ func followUps(row ChangeTopology) []string {
 		return []string{"archive pending: specsync archive -change " + row.Slug}
 	}
 	return nil
+}
+
+func (o CleanupOptions) requestContainsHead(ctx context.Context, row ChangeTopology) bool {
+	if o.RequestContainsHead != nil {
+		return o.RequestContainsHead(ctx, row)
+	}
+	head, requestHead := row.Local.Head, row.PR.HeadSHA
+	if _, err := gitIn(ctx, row.Worktree, "cat-file", "-e", requestHead+"^{commit}"); err == nil {
+		_, err := gitIn(ctx, row.Worktree, "merge-base", "--is-ancestor", head, requestHead)
+		return err == nil
+	}
+	if o.Overview.Topology.LocalOnly || row.Repo == "" {
+		return false
+	}
+	return forgeHeadContains(ctx, row.Repo, head, requestHead)
+}
+
+// forgeHeadContains asks GitHub whether requestHead descends from head. It
+// reads only, so a dry run still changes nothing. A head the forge does not
+// know was never pushed, and is not contained.
+func forgeHeadContains(ctx context.Context, repo, head, requestHead string) bool {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "gh", "api", "repos/"+repo+"/compare/"+head+"..."+requestHead, "--jq", ".status").Output()
+	if err != nil {
+		return false
+	}
+	status := strings.TrimSpace(string(out))
+	return status == "ahead" || status == "identical"
 }
 
 // baseIsRequestBase reports whether the branch the work is measured against is
@@ -446,8 +486,16 @@ func firstSegments(s string, n int) string {
 	return strings.Join(parts, "/")
 }
 
-// defaultIgnored are build output folders whose loss costs only a rebuild.
-var defaultIgnored = []string{"node_modules", "dist", "build", "target", ".next", "vendor", "__pycache__"}
+// defaultIgnored are top-level build output whose loss costs only a rebuild.
+// Entries are path.Match patterns.
+var defaultIgnored = []string{"node_modules", "dist", "build", "target", ".next", "vendor", "__pycache__", "*.tsbuildinfo"}
+
+func isDefaultIgnored(name string) bool {
+	return slices.ContainsFunc(defaultIgnored, func(pattern string) bool {
+		ok, _ := path.Match(pattern, name)
+		return ok
+	})
+}
 
 // ignoredFiles lists ignored paths in the worktree other than common build
 // output, a few at most.
@@ -462,7 +510,7 @@ func ignoredFiles(ctx context.Context, dir string) ([]string, error) {
 			continue
 		}
 		p := strings.TrimSuffix(strings.TrimPrefix(line, "!! "), "/")
-		if !strings.Contains(p, "/") && slices.Contains(defaultIgnored, p) {
+		if !strings.Contains(p, "/") && isDefaultIgnored(p) {
 			continue
 		}
 		{

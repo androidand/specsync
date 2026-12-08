@@ -584,7 +584,7 @@
           "type": "boolean",
           "required": false,
           "default": false,
-          "description": "also remove worktrees whose only extra files are ignored ones (build output such as node_modules, dist, build, target, .next, vendor and __pycache__ never blocks)"
+          "description": "also remove worktrees whose only extra files are ignored ones (build output such as node_modules, dist, build, target, .next, vendor, __pycache__ and *.tsbuildinfo never blocks)"
         },
         {
           "name": "json",
