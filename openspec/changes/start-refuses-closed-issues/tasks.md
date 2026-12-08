@@ -7,6 +7,7 @@
 - [ ] 1.3c Follow-up, blocked: the epic marker `epic:<slug>` in `epic.go` also matches the old unfolded slug; test that re-running `epic -title Översikt` finds the epic made with `epic:versikt` (epic.go is being changed in parallel)
 - [x] 1.4 README, `site/features.json`
 - [x] 1.5 Review fixes: `workspace setup` pulls a closed linked issue; `pull -worktree` names the worktree from the main checkout's spec so it matches the pulled folder; the old linked folder wins over a folded one; an existing branch of another type is resumed; the GitHub issue type Bug gives `fix`; Romanian, Vietnamese, ŋ and ĳ fold
+- [x] 1.6 Second review: `pull -worktree` without `-change` keeps pull's own collision rule (a free `-2` name); a GitHub Enterprise Server without issue types is retried without the field; a branch of another type that exists only on origin is resumed, tracking itself; tests
 
 ## Notes
 
@@ -25,3 +26,7 @@
   type comes from the same `gh issue view` call (`issueType`); a gh too old for that field is retried without it. An
   issue type other than Bug falls through to labels and title. `ResumeBranch` resumes an existing branch of any
   conventional type, also when `-type` was given. Letters outside the fold table (other scripts) still separate words.
+- 1.6: `pull -worktree` derives the name only to place the worktree; the pull itself gets `-change` only when the user
+  passed it, so a hand-written change with that name is never overwritten (the issue lands in `<slug>-2`, and the
+  worktree keeps the derived name). The issue type is retried without the field on gh's `Unknown JSON field` and on the
+  server's "Field 'issueType' doesn't exist". A branch resumed from origin is created with `--track` to itself.

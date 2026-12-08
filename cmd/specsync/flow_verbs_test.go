@@ -1047,7 +1047,24 @@ func TestPullWorktreeKeepsTheOldLinkedFolderName(t *testing.T) {
 	os.WriteFile(filepath.Join(old, "refs.json"), []byte(`{"github":{"provider":"github","id":"5","url":"https://github.com/acme/app/issues/5"}}`), 0o644)
 	env = ghIssueStub(t, env, `{"number":5,"url":"https://github.com/acme/app/issues/5","title":"Översikt","body":"","state":"OPEN","labels":[]}`)
 	out, err := runIn(t, bin, repo, env, "pull", "-issue", "5", "-worktree", "-repo", "acme/app", "-dry-run")
-	if err != nil || !strings.Contains(out, "5-versikt") || !strings.Contains(out, "-change versikt") {
+	if err != nil || !strings.Contains(out, "5-versikt") || !strings.Contains(out, "change versikt") {
 		t.Fatalf("the worktree and the pull use the old linked name: err=%v\n%s", err, out)
+	}
+}
+
+func TestPullWorktreeKeepsADerivedNameFromOverwritingAChange(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	repo, env := startRepoCLI(t, "worktrees:\n  dir: ../wt\n  path: \"{dir}/{name}\"\n")
+	env = ghIssueStub(t, env, `{"number":7,"url":"https://github.com/acme/app/issues/7","title":"Add x","body":"","state":"OPEN","labels":[]}`)
+	out, err := runIn(t, bin, repo, env, "pull", "-issue", "7", "-worktree", "-repo", "acme/app")
+	if err != nil {
+		t.Fatalf("a taken derived name gets a free one, not an error: %v\n%s", err, out)
+	}
+	wt := filepath.Join(filepath.Dir(repo), "wt", "7-add-x")
+	if b, _ := os.ReadFile(filepath.Join(wt, "openspec", "changes", "add-x", "proposal.md")); string(b) != "# Add x\n" {
+		t.Fatalf("the hand-written add-x must be left alone: %q\n%s", b, out)
+	}
+	if _, err := os.Stat(filepath.Join(wt, "openspec", "changes", "add-x-2", "proposal.md")); err != nil {
+		t.Fatalf("the issue is pulled into add-x-2: %v\n%s", err, out)
 	}
 }

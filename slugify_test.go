@@ -141,17 +141,22 @@ func TestGetReadsTheIssueType(t *testing.T) {
 }
 
 func TestGetFallsBackWhenGhDoesNotKnowIssueTypes(t *testing.T) {
-	var calls [][]string
-	prov := NewGitHubProviderFuncWithRepo("o/r", func(_ context.Context, args ...string) (string, error) {
-		calls = append(calls, args)
-		if strings.Contains(strings.Join(args, " "), "issueType") {
-			return "", fmt.Errorf("gh issue view 3\nUnknown JSON field: \"issueType\"")
+	for _, msg := range []string{
+		"gh issue view 3\nUnknown JSON field: \"issueType\"",                                    // an old gh
+		"GraphQL: Field 'issueType' doesn't exist on type 'Issue' (repository.issue.issueType)", // an old GHES
+	} {
+		var calls [][]string
+		prov := NewGitHubProviderFuncWithRepo("o/r", func(_ context.Context, args ...string) (string, error) {
+			calls = append(calls, args)
+			if strings.Contains(strings.Join(args, " "), "issueType") {
+				return "", fmt.Errorf("%s", msg)
+			}
+			return `{"number":3,"url":"u","title":"Crash","state":"OPEN","labels":[{"name":"bug"}]}`, nil
+		})
+		item, err := ReadIssue(context.Background(), prov, "3")
+		if err != nil || item.Title != "Crash" || len(calls) != 2 {
+			t.Fatalf("%s: item = %+v, %v, calls %v", msg, item, err, calls)
 		}
-		return `{"number":3,"url":"u","title":"Crash","state":"OPEN","labels":[{"name":"bug"}]}`, nil
-	})
-	item, err := ReadIssue(context.Background(), prov, "3")
-	if err != nil || item.Title != "Crash" || len(calls) != 2 {
-		t.Fatalf("item = %+v, %v, calls %v", item, err, calls)
 	}
 }
 

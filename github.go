@@ -188,8 +188,9 @@ func (p *GitHubProvider) repoFlag() []string {
 func (p *GitHubProvider) Get(ctx context.Context, id string) (FetchedItem, error) {
 	args := append([]string{"issue", "view", id}, p.repoFlag()...)
 	out, err := p.run(ctx, append(args, "--json", "number,url,title,body,state,labels,issueType")...)
-	if err != nil && strings.Contains(err.Error(), "Unknown JSON field") {
-		// A gh too old to know issue types: read the issue without one.
+	if err != nil && (strings.Contains(err.Error(), "Unknown JSON field") ||
+		strings.Contains(err.Error(), "issueType") && strings.Contains(err.Error(), "doesn't exist")) {
+		// A gh, or a GitHub Enterprise Server, too old to know issue types: read the issue without one.
 		out, err = p.run(ctx, append(args, "--json", "number,url,title,body,state,labels")...)
 	}
 	if err != nil {

@@ -98,24 +98,33 @@ func BranchName(pattern, typ, issue, slug string) string {
 var BranchTypes = []string{"feat", "fix", "chore", "docs", "refactor", "test", "perf", "build", "ci", "style", "revert"}
 
 // ResumeBranch returns branch, unless it does not exist and the same name with
-// another conventional type in place of typ does: then that one, so a branch
-// type inferred differently than before resumes the existing branch instead of
-// starting a second one.
+// another conventional type in place of typ does, locally or on origin: then
+// that one, so a branch type inferred differently than before resumes the
+// existing branch instead of starting a second one.
 func ResumeBranch(ctx context.Context, dir, branch, typ string) string {
 	rest, ok := strings.CutPrefix(branch, typ+"/")
-	if !ok || localBranchExists(ctx, dir, branch) {
+	if !ok || branchExists(ctx, dir, branch) {
 		return branch
 	}
 	for _, t := range BranchTypes {
-		if t != typ && localBranchExists(ctx, dir, t+"/"+rest) {
+		if t != typ && branchExists(ctx, dir, t+"/"+rest) {
 			return t + "/" + rest
 		}
 	}
 	return branch
 }
 
+func branchExists(ctx context.Context, dir, branch string) bool {
+	return localBranchExists(ctx, dir, branch) || remoteBranchExists(ctx, dir, branch)
+}
+
 func localBranchExists(ctx context.Context, dir, branch string) bool {
 	_, err := gitIn(ctx, dir, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
+	return err == nil
+}
+
+func remoteBranchExists(ctx context.Context, dir, branch string) bool {
+	_, err := gitIn(ctx, dir, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+branch)
 	return err == nil
 }
 
@@ -206,9 +215,13 @@ func StartWork(ctx context.Context, o StartOptions) (StartResult, error) {
 		if err := os.MkdirAll(filepath.Dir(res.Path), 0o755); err != nil {
 			return res, err
 		}
-		if _, err := gitIn(ctx, root, "rev-parse", "--verify", "--quiet", "refs/heads/"+res.Branch); err == nil {
-			_, err = gitIn(ctx, root, "worktree", "add", res.Path, res.Branch)
-			if err != nil {
+		if localBranchExists(ctx, root, res.Branch) {
+			if _, err := gitIn(ctx, root, "worktree", "add", res.Path, res.Branch); err != nil {
+				return res, err
+			}
+		} else if remoteBranchExists(ctx, root, res.Branch) {
+			// A branch only on origin (pushed from another clone): resume it, tracking itself.
+			if _, err := gitIn(ctx, root, "worktree", "add", "--track", "-b", res.Branch, res.Path, "origin/"+res.Branch); err != nil {
 				return res, err
 			}
 		} else if _, err := gitIn(ctx, root, "worktree", "add", "--no-track", "-b", res.Branch, res.Path, base); err != nil {

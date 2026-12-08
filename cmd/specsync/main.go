@@ -393,8 +393,10 @@ func runPullWithWorktree(fs *flag.FlagSet, issue, change, repo string, dryRun, f
 		fmt.Printf("DRY RUN — worktree setup:\n")
 		fmt.Printf("  worktree dir: %s\n", worktreePath)
 		fmt.Printf("  branch: %s\n", branchName)
-		if name != "" {
-			fmt.Printf("  would run: specsync pull -issue %s -change %s\n", issue, name)
+		if change != "" {
+			fmt.Printf("  would run: specsync pull -issue %s -change %s\n", issue, change)
+		} else if name != "" {
+			fmt.Printf("  would run: specsync pull -issue %s (change %s, or a free name if that one is taken)\n", issue, name)
 		} else {
 			fmt.Printf("  would run: specsync pull -issue %s\n", issue)
 		}
@@ -427,10 +429,12 @@ func runPullWithWorktree(fs *flag.FlagSet, issue, change, repo string, dryRun, f
 		OpenSpecDir: abs,
 		Provider:    makeProvider(repo, false, "github", ""),
 		IssueID:     issue,
-		Slug:        name, // the name the worktree was made for, so both agree
-		DryRun:      dryRun,
-		Project:     project,
-		Force:       force,
+		// Only an explicit -change is passed: a derived name keeps pull's own collision rules
+		// (a free -2 suffix), so a hand-written change of the same name is never overwritten.
+		Slug:    change,
+		DryRun:  dryRun,
+		Project: project,
+		Force:   force,
 	})
 	if err != nil {
 		fail(err)
