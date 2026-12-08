@@ -1139,3 +1139,15 @@ func gitConfigOut(t *testing.T, repo, key string) string {
 	out, _ := exec.Command("git", "-C", repo, "config", key).Output()
 	return strings.TrimSpace(string(out))
 }
+
+func TestPullWorktreeRerunFindsTheWorktreeAnOlderVersionMade(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	repo, env := startRepoCLI(t, "worktrees:\n  dir: ../wt\n")
+	legacy := filepath.Join(filepath.Dir(repo), "wt", "acme", "app-9")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/9", legacy, "main")
+	env = ghIssueStub(t, env, `{"number":9,"url":"https://github.com/acme/app/issues/9","title":"Add the header","body":"","state":"OPEN","labels":[]}`)
+	out, err := runIn(t, bin, repo, env, "pull", "-issue", "9", "-worktree", "-repo", "acme/app", "-dry-run")
+	if err != nil || !strings.Contains(out, filepath.Join("acme", "app-9")+"\n") || !strings.Contains(out, "branch: feat/9\n") {
+		t.Fatalf("a re-run uses the existing worktree: err=%v\n%s", err, out)
+	}
+}

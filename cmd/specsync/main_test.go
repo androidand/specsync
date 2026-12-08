@@ -343,23 +343,6 @@ func TestBoardTargetCarriesStatusMapping(t *testing.T) {
 	}
 }
 
-// TestEnsureWorktreeDryRun: the -worktree flag with -dry-run should print
-// setup info without creating any worktrees.
-func TestEnsureWorktreeDryRun(t *testing.T) {
-	tmp := t.TempDir()
-	defer os.RemoveAll(tmp)
-
-	cwd, _ := os.Getwd()
-	_ = os.Chdir(cwd)
-
-	targetDir := filepath.Join(tmp, "worktrees")
-	worktreePath := filepath.Join(targetDir, "test-repo-1")
-
-	if _, err := os.Stat(worktreePath); err == nil {
-		t.Fatal("worktree should not exist before dry run")
-	}
-}
-
 // TestResolveSubcommandPRBody: pr-body routes correctly through resolveSubcommand.
 func TestResolveSubcommandPRBody(t *testing.T) {
 	cmd, rest, err := resolveSubcommand([]string{"pr-body", "-change", "foo"})

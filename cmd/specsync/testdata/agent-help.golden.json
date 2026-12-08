@@ -2505,7 +2505,7 @@
         "Use -dry-run to see the branch, worktree and base first",
         "Creates a branch and a worktree and records the binding under the change's .specsync/ folder; never creates a pull request",
         "A slice with `after` is based on the previous slice's branch; otherwise on -base (default origin/HEAD after a fetch)",
-        "The folder and branch follow worktrees: in openspec/specsync.yml, like start, with the slice suffix in {slug}; the branch has no upstream, and start hooks run after `specsync trust -yes`",
+        "The folder and branch follow worktrees: in openspec/specsync.yml, like start, with the slice suffix in {slug}; the branch has no upstream, worktrees.launcher applies, and start hooks run after `specsync trust -yes`",
         "Starting a slice that is already started changes nothing"
       ],
       "examples": [

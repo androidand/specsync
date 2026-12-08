@@ -354,6 +354,7 @@ type StartSliceOptions struct {
 	ConfigRoot string
 	Base       string // base for a slice with no `after`; default origin/HEAD after a fetch
 	DryRun     bool
+	Orca       string // the Orca CLI to create the worktree with, as for StartWork; "" uses git
 }
 
 // StartSliceResult says what StartSlice did, or on a dry run would do.
@@ -418,10 +419,14 @@ func StartSlice(ctx context.Context, opts StartSliceOptions) (*StartSliceResult,
 			res.Base, res.Stacked = ref, true
 		}
 	}
+	work := StartOptions{RepoDir: opts.RepoDir, ConfigRoot: opts.ConfigRoot, Ways: opts.Ways, Slug: opts.Slug,
+		Suffix: fmt.Sprintf("-slice-%d", s.N), Issue: opts.IssueID, Type: opts.Type, DryRun: opts.DryRun, Orca: opts.Orca}
 	if res.Base == "" {
 		res.Base = opts.Base
 		if res.Base == "" {
-			if !opts.DryRun {
+			root := mainCheckout(opts.RepoDir)
+			path, branch := WorktreePlan(opts.Ways.Worktrees, root, opts.Type, opts.IssueID, work.Slug+work.Suffix)
+			if _, found, _ := findWorktree(ctx, root, work, path, ResumeBranch(ctx, root, branch, opts.Type)); !found && !opts.DryRun {
 				fetchOrigin(ctx, opts.RepoDir)
 			}
 			if res.Base, err = DefaultBase(ctx, opts.RepoDir); err != nil {
@@ -429,8 +434,8 @@ func StartSlice(ctx context.Context, opts StartSliceOptions) (*StartSliceResult,
 			}
 		}
 	}
-	w, err := StartWork(ctx, StartOptions{RepoDir: opts.RepoDir, ConfigRoot: opts.ConfigRoot, Ways: opts.Ways, Slug: opts.Slug,
-		Suffix: fmt.Sprintf("-slice-%d", s.N), Issue: opts.IssueID, Type: opts.Type, Base: res.Base, DryRun: opts.DryRun})
+	work.Base = res.Base
+	w, err := StartWork(ctx, work)
 	res.Branch, res.Worktree, res.Created = w.Branch, w.Path, w.Created
 	if err != nil || opts.DryRun {
 		return res, err

@@ -244,3 +244,50 @@ func TestStartBasesOnTheFetchedDefaultBranchAndDistrustsAStaleOriginHead(t *test
 		t.Fatalf("the branch starts at %s, want the fetched origin/main %s", got, want)
 	}
 }
+
+func TestStartRefusesAStaleOriginHeadTheRemoteCannotFix(t *testing.T) {
+	clone := startRepo(t, "flow: minimal\n")
+	gitFixture(t, clone, "remote", "set-head", "origin", "feature")
+	gitFixture(t, clone, "push", "-q", "origin", "--delete", "feature")
+	gitFixture(t, clone, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone.git"))
+	if _, err := startIn(t, clone, StartOptions{}); err == nil || !strings.Contains(err.Error(), "pass -base") {
+		t.Fatalf("want a refusal asking for -base, got %v", err)
+	}
+	if _, err := startIn(t, clone, StartOptions{Base: "main"}); err != nil {
+		t.Fatalf("-base still works: %v", err)
+	}
+}
+
+func TestDefaultBaseIsAskedOncePerRepository(t *testing.T) {
+	clone := startRepo(t, "flow: minimal\n")
+	gitFixture(t, clone, "remote", "set-head", "origin", "feature")
+	gitFixture(t, clone, "push", "-q", "origin", "--delete", "feature")
+	if b, err := DefaultBase(context.Background(), clone); err != nil || b != "origin/main" {
+		t.Fatalf("first: %q %v", b, err)
+	}
+	gitFixture(t, clone, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone.git"))
+	sub := filepath.Join(clone, "openspec")
+	if b, err := DefaultBase(context.Background(), sub); err != nil || b != "origin/main" {
+		t.Fatalf("the answer is kept for the repository, not asked again: %q %v", b, err)
+	}
+}
+
+func TestStartFindsTheWorktreeAnOlderPullOrALinkMade(t *testing.T) {
+	clone := startRepo(t, "flow: minimal\n")
+	legacy := filepath.Join(t.TempDir(), "acme", "app-42")
+	gitFixture(t, clone, "worktree", "add", "-q", "-b", "feat/42", legacy, "main")
+	res, err := startIn(t, clone, StartOptions{Issue: "42"})
+	if err != nil || !res.Existing || res.Branch != "feat/42" {
+		t.Fatalf("the feat/<issue> worktree of an older pull -worktree is reused: %+v %v", res, err)
+	}
+	linked := filepath.Join(t.TempDir(), "elsewhere")
+	gitFixture(t, clone, "worktree", "add", "-q", "-b", "wip", linked, "main")
+	gitFixture(t, clone, "config", "branch.wip.specsyncChange", "add-y")
+	res, err = startIn(t, clone, StartOptions{Slug: "add-y"})
+	if err != nil || !res.Existing || res.Branch != "wip" {
+		t.Fatalf("a worktree on a branch linked to the change is reused: %+v %v", res, err)
+	}
+	if res, err := startIn(t, clone, StartOptions{Slug: "add-y", Suffix: "-slice-1"}); err != nil || res.Existing {
+		t.Fatalf("a slice is not the change's own worktree: %+v %v", res, err)
+	}
+}

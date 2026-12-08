@@ -4,7 +4,9 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"os"
 	"os/exec"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -40,7 +42,7 @@ func (*sliceCmd) Spec() Spec {
 			"Use -dry-run to see the branch, worktree and base first",
 			"Creates a branch and a worktree and records the binding under the change's .specsync/ folder; never creates a pull request",
 			"A slice with `after` is based on the previous slice's branch; otherwise on -base (default origin/HEAD after a fetch)",
-			"The folder and branch follow worktrees: in openspec/specsync.yml, like start, with the slice suffix in {slug}; the branch has no upstream, and start hooks run after `specsync trust -yes`",
+			"The folder and branch follow worktrees: in openspec/specsync.yml, like start, with the slice suffix in {slug}; the branch has no upstream, worktrees.launcher applies, and start hooks run after `specsync trust -yes`",
 			"Starting a slice that is already started changes nothing",
 		},
 		Examples: []string{
@@ -87,13 +89,17 @@ func (cm *sliceCmd) Run(ctx context.Context, args []string) error {
 	}
 	repoDir := strings.TrimSpace(string(top))
 	ways, cfgRoot := worktreeWays(ctx, fs, repoDir, *cm.worktreeDir)
+	orca, err := startLauncher("", ways.Worktrees.Launcher, os.Getenv, exec.LookPath, runtime.GOOS)
+	if err != nil {
+		fail(err)
+	}
 	issue := ""
 	if ref, ok := specsync.ChangeIssueRef(c.Dir); ok {
 		issue = ref.ID
 	}
 	res, err := specsync.StartSlice(ctx, specsync.StartSliceOptions{
 		RepoDir: repoDir, ChangeDir: c.Dir, Slug: c.Slug, IssueID: issue, Type: branchTypeFor(fs, *cm.typ, linkedIssue(ctx, c.Dir)),
-		N: n, Ways: ways, ConfigRoot: cfgRoot, Base: *cm.base, DryRun: *cm.dryRun,
+		N: n, Ways: ways, ConfigRoot: cfgRoot, Base: *cm.base, DryRun: *cm.dryRun, Orca: orca,
 	})
 	if err != nil {
 		fail(err)

@@ -1,15 +1,19 @@
 package specsync
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Budget is the advisory size limit for one branch. A zero field means no
@@ -276,9 +280,15 @@ func BudgetLineForBranch(changeDir, branch string) string {
 	return ChangeBudgetLine(changeDir)
 }
 
+// ErrStaleOriginHead is DefaultBase's error when origin/HEAD names a branch
+// that does not exist and the remote could not say which one is the default.
+var ErrStaleOriginHead = errors.New("origin/HEAD is stale")
+
 // DefaultBase resolves the branch work is measured against: origin/HEAD. A
-// stale origin/HEAD, naming a branch the remote no longer has, is not trusted:
-// the remote is asked for its default branch instead, and a note says so once.
+// stale origin/HEAD, naming a branch that does not exist, is not trusted: the
+// remote is asked for its default branch instead, with a note. The remote's
+// answer is kept per repository for the rest of the run, so it is asked, and
+// the note printed, at most once.
 func DefaultBase(ctx context.Context, dir string) (string, error) {
 	out, err := gitIn(ctx, dir, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
 	local := strings.TrimSpace(out)
@@ -288,23 +298,60 @@ func DefaultBase(ctx context.Context, dir string) (string, error) {
 	if _, err := gitIn(ctx, dir, "rev-parse", "--verify", "--quiet", "refs/remotes/"+local); err == nil {
 		return local, nil
 	}
-	ls, err := gitIn(ctx, dir, "ls-remote", "--symref", "origin", "HEAD")
+	key := gitCommonDir(dir) + "\x00" + local
+	if v, ok := remoteDefaults.Load(key); ok {
+		r := v.(defaultBaseResult)
+		return r.base, r.err
+	}
+	base, err := remoteDefault(ctx, dir, local)
+	remoteDefaults.Store(key, defaultBaseResult{base, err})
+	return base, err
+}
+
+type defaultBaseResult struct {
+	base string
+	err  error
+}
+
+var remoteDefaults sync.Map // git common dir + stale origin/HEAD → defaultBaseResult
+
+// remoteDefault asks the remote for its default branch in place of the stale
+// local origin/HEAD.
+func remoteDefault(ctx context.Context, dir, local string) (string, error) {
+	ls, err := gitRemote(ctx, dir, "ls-remote", "--symref", "origin", "HEAD")
 	if err != nil {
-		return "", fmt.Errorf("origin/HEAD points at %s, which does not exist, and the remote could not be asked: %w", local, err)
+		return "", fmt.Errorf("%w: it points at %s, which does not exist, and the remote could not be asked (%v)", ErrStaleOriginHead, local, err)
 	}
 	for _, line := range strings.Split(ls, "\n") {
 		if ref, ok := strings.CutPrefix(line, "ref: refs/heads/"); ok && len(strings.Fields(ref)) > 0 {
 			base := "origin/" + strings.Fields(ref)[0]
-			if _, seen := staleBaseNoted.LoadOrStore(dir, true); !seen {
-				fmt.Fprintf(os.Stderr, "specsync: the local origin/HEAD points at %s, which the remote no longer has; using %s (git remote set-head origin -a fixes the pointer)\n", local, base)
-			}
+			fmt.Fprintf(os.Stderr, "specsync: the local origin/HEAD points at %s, which the remote no longer has; using %s (git remote set-head origin -a fixes the pointer)\n", local, base)
 			return base, nil
 		}
 	}
-	return "", fmt.Errorf("origin/HEAD points at %s, which does not exist, and the remote names no default branch", local)
+	return "", fmt.Errorf("%w: it points at %s, which does not exist, and the remote names no default branch", ErrStaleOriginHead, local)
 }
 
-var staleBaseNoted sync.Map
+// remoteTimeout bounds a git command that talks to the remote.
+const remoteTimeout = 60 * time.Second
+
+// gitRemote runs a git command that talks to the remote: it never prompts for
+// credentials and gives up after remoteTimeout.
+func gitRemote(ctx context.Context, dir string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, remoteTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	cmd.Env = append(os.Environ(), "LC_ALL=C", "GIT_TERMINAL_PROMPT=0")
+	out, err := cmd.Output()
+	if err != nil {
+		reason := err.Error()
+		if ee, ok := err.(*exec.ExitError); ok && len(bytes.TrimSpace(ee.Stderr)) > 0 {
+			reason = strings.TrimSpace(string(ee.Stderr))
+		}
+		return "", fmt.Errorf("git %s: %s", strings.Join(args, " "), reason)
+	}
+	return strings.TrimRight(string(out), "\n"), nil
+}
 
 // fetchOrigin fetches origin, pruning branches it no longer has, so a new
 // branch starts from the remote's current default branch. A repository without
@@ -313,7 +360,7 @@ func fetchOrigin(ctx context.Context, dir string) {
 	if _, err := gitIn(ctx, dir, "remote", "get-url", "origin"); err != nil {
 		return
 	}
-	if _, err := gitIn(ctx, dir, "fetch", "--quiet", "--prune", "origin"); err != nil {
+	if _, err := gitRemote(ctx, dir, "fetch", "--quiet", "--prune", "origin"); err != nil {
 		fmt.Fprintf(os.Stderr, "specsync: could not fetch origin (%v); basing on the last fetched state\n", err)
 	}
 }
