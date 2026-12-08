@@ -42,7 +42,7 @@ func TestFlowChangeWithoutBranchSuggestsAWorktree(t *testing.T) {
 	f := baseFacts()
 	f.Branch, f.Worktree = "", ""
 	s := current(t, defaultWays(), f)
-	if s.Step != "start" || !strings.Contains(s.Command, "-worktree") {
+	if s.Step != "start" || s.Command != "specsync start "+f.Slug {
 		t.Fatalf("%+v", s)
 	}
 }
@@ -120,7 +120,7 @@ func TestFlowStrictRunsOptionalGates(t *testing.T) {
 
 func TestFlowNoPullRequestIsReview(t *testing.T) {
 	s := current(t, defaultWays(), baseFacts())
-	if s.Step != "review" || !strings.Contains(s.Command, "gh pr create") {
+	if s.Step != "review" || s.Command != "specsync pr open" {
 		t.Fatalf("%+v", s)
 	}
 }
@@ -237,7 +237,7 @@ func TestFlowUnknownPullRequestStateIsNotNoPullRequest(t *testing.T) {
 	if s.Step != "review" || s.Command != "" || !strings.Contains(s.Reason, "pull request state unknown") {
 		t.Fatalf("%+v", s)
 	}
-	if strings.Contains(s.Command+s.Reason, "gh pr create") {
+	if strings.Contains(s.Command+s.Reason, "pr open") {
 		t.Fatalf("must not suggest opening a pull request that may exist: %+v", s)
 	}
 }

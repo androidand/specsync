@@ -775,8 +775,11 @@ sync: {strategy: rebase, after_review: merge, force: with-lease}
 
 A `worktrees:` section in `~/.config/specsync/config.yaml` (or `$XDG_CONFIG_HOME/specsync/config.yaml`)
 is the default for every repository; per key, a repository's own file wins. One machine file sets
-the layout everywhere. With `worktrees.path`, `pull -issue N -worktree` names the folder after the change
-it pulls, so it matches what `start` uses later. Only `dir`, `branch`, `path` and `launcher` apply from there; `hooks` run
+the layout everywhere. `start`, `pull -issue N -worktree` and `slice start` make every worktree the same
+way: the folder and branch from `worktrees:` (a slice adds `-slice-<n>` to `{slug}`), a branch without an
+upstream based on the remote default branch after a fetch unless `-base` is given, and the start hooks after
+trust. A local `origin/HEAD` that names a branch the remote no longer has is not trusted; the remote's default
+branch is used, with a note. Only `dir`, `branch`, `path` and `launcher` apply from there; `hooks` run
 commands and come only from a repository's own, trusted file.
 
 Steps are `new, start, build, gate, review, merge, cleanup`. `specsync next` reads the current
@@ -797,7 +800,7 @@ change nothing then. See `docs/flow-verbs.md` for moving a personal script onto 
 - `specsync new <title>` creates a change from a short template after showing likely duplicate
   changes and open issues; the tracker issue is created only with `-yes`, and only once the template placeholders have been edited away.
 - `specsync start <slug|issue>` reuses the change's worktree or creates one from `worktrees:`
-  (`worktrees.path` sets the layout, and `pull -worktree` reads the same config),
+  (`worktrees.path` sets the layout; `pull -worktree` and `slice start` make theirs the same way),
   runs the start hooks there (after trust) and refuses when the session provider reports a live session.
   It refuses a closed issue (`pull -issue N` too) unless `-force`. Without `-type`, `start`, `pull -worktree` and
   `slice start` name the branch `fix/…` for an issue of type Bug, labelled `bug` or titled "fix …", else `feat/…`,

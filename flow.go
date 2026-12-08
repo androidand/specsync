@@ -128,10 +128,9 @@ func (w Ways) evaluate(step string, f FlowFacts) StepState {
 		s.Reason = "no change for this work; pull an issue, or write openspec/changes/<slug>/ and run specsync -change <slug>"
 	case "start":
 		s.Done = f.HasChange && f.Branch != ""
-		if f.IssueID != "" {
+		s.Command = "specsync start " + slug
+		if !f.HasChange && f.IssueID != "" {
 			s.Command = "specsync pull -issue " + f.IssueID + " -worktree"
-		} else {
-			s.Command = "git worktree add ../worktrees/" + slug + " -b feat/" + slug
 		}
 		s.Reason = "the change has no branch or worktree yet"
 	case "build":
@@ -187,7 +186,7 @@ func (w Ways) reviewState(f FlowFacts, strict bool) (done bool, command, reason 
 	case pr == nil && f.PRUnknown:
 		return false, "", unknownPR
 	case pr == nil:
-		return false, "gh pr create", "no pull request yet; specsync pr-body -change " + slug + " prints a body"
+		return false, "specsync pr open", "no pull request yet; specsync pr prep checks it first, and pr open uses the body specsync pr-body -change " + slug + " prints"
 	case pr.State == "merged":
 		return true, "", ""
 	case pr.State == "closed":
