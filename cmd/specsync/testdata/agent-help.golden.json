@@ -1844,6 +1844,13 @@
           "description": "board assignee login (default: the acting viewer, \"me\")"
         },
         {
+          "name": "base",
+          "type": "string",
+          "required": false,
+          "default": "",
+          "description": "with -worktree, start point for a new branch (default: the remote default branch after a fetch)"
+        },
+        {
           "name": "change",
           "type": "string",
           "required": false,
@@ -1914,6 +1921,13 @@
           "description": "registered OpenSpec store id to operate on (default: openspec/config.yaml `store:`, else ./openspec)"
         },
         {
+          "name": "type",
+          "type": "string",
+          "required": false,
+          "default": "feat",
+          "description": "with -worktree, branch type for the {type} placeholder (default: fix for an issue labelled bug or titled \"fix …\", else feat)"
+        },
+        {
           "name": "worktree",
           "type": "boolean",
           "required": false,
@@ -1933,7 +1947,7 @@
         "Verify the issue number is correct",
         "Refuses a closed issue and creates nothing unless -force; with -worktree the branch type is fix for an issue labelled bug or titled \"fix …\", else feat",
         "No openspec/ in the repo is normal, not a blocker: run `specsync init` (or pass -init) for a scratch spec kept out of git, then pull. Never commit the scratch openspec/",
-        "Work each issue in its own branch (feat/\u003cn\u003e-\u003cslug\u003e) and, ideally, its own worktree — pass -worktree to have pull set both up automatically, rather than accumulating unrelated changes on whatever branch happens to be checked out"
+        "Work each issue in its own branch and worktree — -worktree makes them the way `specsync start` does (the worktrees: layout, a branch without upstream from the default branch after a fetch, the launcher and start hooks after trust), rather than accumulating unrelated changes on whatever branch happens to be checked out"
       ],
       "examples": [
         "specsync pull -issue 42 -dry-run",
@@ -2442,7 +2456,7 @@
           "type": "string",
           "required": false,
           "default": "",
-          "description": "base for a slice with no `after` (default: origin/HEAD)"
+          "description": "base for a slice with no `after` (default: origin/HEAD after a fetch)"
         },
         {
           "name": "change",
@@ -2473,17 +2487,25 @@
           "description": "registered OpenSpec store id to operate on (default: openspec/config.yaml `store:`, else ./openspec)"
         },
         {
+          "name": "type",
+          "type": "string",
+          "required": false,
+          "default": "feat",
+          "description": "branch type (default: fix for an issue labelled bug or titled \"fix …\", else feat)"
+        },
+        {
           "name": "worktree-dir",
           "type": "string",
           "required": false,
           "default": "",
-          "description": "folder for worktrees (default: $SPECSYNC_WORKTREE_DIR or ../worktrees)"
+          "description": "folder for worktrees (default: $SPECSYNC_WORKTREE_DIR, else worktrees.dir in openspec/specsync.yml, else ../worktrees)"
         }
       ],
       "safety_rules": [
         "Use -dry-run to see the branch, worktree and base first",
         "Creates a branch and a worktree and records the binding under the change's .specsync/ folder; never creates a pull request",
-        "A slice with `after` is based on the previous slice's branch; otherwise on -base (default origin/HEAD)",
+        "A slice with `after` is based on the previous slice's branch; otherwise on -base (default origin/HEAD after a fetch)",
+        "The folder and branch follow worktrees: in openspec/specsync.yml, like start, with the slice suffix in {slug}; the branch has no upstream, worktrees.launcher applies, and start hooks run after `specsync trust -yes`",
         "Starting a slice that is already started changes nothing"
       ],
       "examples": [

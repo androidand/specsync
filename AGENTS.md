@@ -108,12 +108,10 @@ unlinked-commit check) gating before merge instead of complaining after.
 - **One change, one branch, one PR.** Branch from `main`, named after the
   change: `feat/<issue>-<change-slug>` (e.g. `feat/52-advisory-title-suggestions`).
 - **Prefer a worktree over switching branches** in the main checkout, so `main`
-  stays clean for pulls and quick fixes:
-  ```
-  git worktree add ../worktrees/specsync-<issue> -b feat/<issue>-<slug>
-  ```
-  Worktrees live under `../worktrees/`, never inside the repo. specsync works
-  the same from a worktree as from the repo root.
+  stays clean for pulls and quick fixes. Make it with `specsync start <slug|issue>`
+  (or `specsync pull -issue <n> -worktree`), which follows the `worktrees:` layout
+  in `openspec/specsync.yml` and your user config; don't hand-make one with
+  `git worktree add`. specsync works the same from a worktree as from the repo root.
 - **Flow**: create/pull the change → implement in the worktree → `specsync
   -dry-run`, then sync → push branch, open PR referencing the issue
   (`Closes #<n>`).
@@ -121,8 +119,8 @@ unlinked-commit check) gating before merge instead of complaining after.
   branch are fine (useful for review and bisect). Write the PR body as a short
   bullet list of what actually shipped — it becomes the permanent commit
   message on `main`. Rewrite it just before merging if the branch drifted.
-- **Clean up when merged**: `git worktree remove ../worktrees/specsync-<issue>`,
-  delete the branch, archive the OpenSpec change.
+- **Clean up when merged**: `specsync cleanup` (then `-apply`) removes the worktree
+  and branch; archive the OpenSpec change.
 
 ### Title conventions
 

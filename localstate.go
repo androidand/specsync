@@ -110,8 +110,8 @@ func CollectLocalState(ctx context.Context, dir string, opts LocalStateOptions) 
 	// The base is the override when it resolves (for example a pull request's
 	// base), else origin/HEAD, else omitted.
 	candidates := []string{opts.Base}
-	if out, err := gitIn(ctx, dir, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"); err == nil {
-		candidates = append(candidates, strings.TrimSpace(out))
+	if b, err := DefaultBase(ctx, dir); err == nil {
+		candidates = append(candidates, b)
 	}
 	for _, base := range candidates {
 		if base == "" {

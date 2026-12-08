@@ -24,3 +24,9 @@ New placeholders; launching agents.
 ## Release note
 
 `pull -worktree` and `slice start` now use the configured worktree layout, branch type and hooks, like `start`.
+
+Breaking: without `worktrees.path`, `pull -worktree` makes `<dir>/<repo>-<slug>` on `{type}/{issue}-{slug}` instead
+of `<dir>/<owner>/<name>-<issue>` on `feat/<issue>` (a worktree an older version made is still found and reused);
+`slice start` makes `<dir>/<repo>-<slug>-slice-<n>`, and `worktrees.branch` now applies to slice branches;
+`pull -worktree` refuses until `specsync trust -yes` when start hooks are configured, and needs `-issue`; a relative
+`slice start -worktree-dir` is resolved from the main checkout, not the current directory.

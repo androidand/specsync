@@ -2,6 +2,7 @@ package specsync
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -23,9 +24,12 @@ type StartOptions struct {
 	ConfigRoot string
 	Ways       Ways
 	Slug       string
-	Issue      string // issue number, "" when unknown
-	Type       string // branch type, default feat
-	Base       string // start point for a new branch, default origin/HEAD, else HEAD
+	// Suffix is added to the slug in the branch and folder names only, e.g. a
+	// slice's "-slice-2"; the branch still belongs to the change Slug.
+	Suffix string
+	Issue  string // issue number, "" when unknown
+	Type   string // branch type, default feat
+	Base   string // start point for a new branch, default origin/HEAD after a fetch, else HEAD
 	// Sessions is what the session provider reported. SessionsChecked is false
 	// when no provider is configured; a provider that failed sets SessionsErr.
 	Sessions        []SessionEntry
@@ -63,7 +67,7 @@ var runOrcaFn = func(ctx context.Context, dir string, argv []string) (string, er
 // --no-parent: a change is independent work, not a child of whatever Orca
 // workspace start runs in.
 func orcaCreateArgs(o StartOptions, branch, base string) []string {
-	argv := []string{o.Orca, "worktree", "create", "--name", orcaWorkspaceName(o.Ways.Worktrees, o.Issue, o.Slug), "--branch", branch, "--base-branch", base, "--no-parent"}
+	argv := []string{o.Orca, "worktree", "create", "--name", orcaWorkspaceName(o.Ways.Worktrees, o.Issue, o.Slug+o.Suffix), "--branch", branch, "--base-branch", base, "--no-parent"}
 	if o.Issue != "" {
 		argv = append(argv, "--issue", o.Issue)
 	}
@@ -152,33 +156,27 @@ func liveSessionIn(path string, entries []SessionEntry) *SessionEntry {
 func StartWork(ctx context.Context, o StartOptions) (StartResult, error) {
 	var res StartResult
 	root := mainCheckout(o.RepoDir)
-	res.Branch = ResumeBranch(ctx, root, BranchName(o.Ways.Worktrees.Branch, o.Type, o.Issue, o.Slug), o.Type)
+	res.Path, res.Branch = WorktreePlan(o.Ways.Worktrees, root, o.Type, o.Issue, o.Slug+o.Suffix)
+	res.Branch = ResumeBranch(ctx, root, res.Branch, o.Type)
 	if _, err := gitIn(ctx, root, "check-ref-format", "--branch", res.Branch); err != nil {
 		return res, fmt.Errorf("the branch pattern %q gives %q, which is not a valid branch name", o.Ways.Worktrees.Branch, res.Branch)
 	}
-	if p, ok := WorktreePath(o.Ways.Worktrees, root, o.Issue, o.Slug); ok {
-		res.Path = p
-	} else {
-		res.Path = filepath.Join(resolveWorktreeDir(o.Ways.Worktrees.Dir, root), filepath.Base(root)+"-"+o.Slug)
-	}
 
-	existing, err := listWorktrees(ctx, gitWorktreeListReal, root)
+	w, found, err := findWorktree(ctx, root, o, res.Path, res.Branch)
 	if err != nil {
 		return res, err
 	}
-	for _, w := range existing {
-		if w.branch == res.Branch || resolved(absPath(w.path)) == resolved(absPath(res.Path)) {
-			res.Path, res.Branch, res.Existing = w.path, w.branch, true
-			if o.SessionsChecked {
-				if o.SessionsErr != nil {
-					return res, fmt.Errorf("%s exists, but live sessions could not be checked (%v); nothing was changed", w.path, o.SessionsErr)
-				}
-				if s := liveSessionIn(w.path, o.Sessions); s != nil {
-					return res, fmt.Errorf("a session is live in %s: %s %s; close it or resume it there instead", w.path, s.ID, s.Name)
-				}
+	if found {
+		res.Path, res.Branch, res.Existing = w.path, w.branch, true
+		if o.SessionsChecked {
+			if o.SessionsErr != nil {
+				return res, fmt.Errorf("%s exists, but live sessions could not be checked (%v); nothing was changed", w.path, o.SessionsErr)
 			}
-			return res, nil
+			if s := liveSessionIn(w.path, o.Sessions); s != nil {
+				return res, fmt.Errorf("a session is live in %s: %s %s; close it or resume it there instead", w.path, s.ID, s.Name)
+			}
 		}
+		return res, nil
 	}
 
 	hooks := o.Ways.Worktrees.Hooks
@@ -191,10 +189,17 @@ func StartWork(ctx context.Context, o StartOptions) (StartResult, error) {
 	}
 	base := o.Base
 	if base == "" {
-		if b, err := DefaultBase(ctx, root); err == nil {
+		if !o.DryRun {
+			fetchOrigin(ctx, root)
+		}
+		b, err := DefaultBase(ctx, root)
+		switch {
+		case err == nil:
 			base = b
-		} else {
-			base = "HEAD"
+		case errors.Is(err, ErrStaleOriginHead):
+			return res, fmt.Errorf("%w; pass -base", err)
+		default:
+			base = "HEAD" // no origin/HEAD at all, as in a repository without a remote
 		}
 	}
 	res.Launcher = "git"
@@ -232,6 +237,12 @@ func StartWork(ctx context.Context, o StartOptions) (StartResult, error) {
 	if _, err := gitIn(ctx, root, "config", "branch."+res.Branch+".specsyncChange", o.Slug); err != nil {
 		return res, err
 	}
+	if o.Suffix != "" {
+		// A slice shares its change's link; this marks it, so the change's own worktree is never taken for it.
+		if _, err := gitIn(ctx, root, "config", "branch."+res.Branch+".specsyncSlice", strings.TrimPrefix(o.Suffix, "-")); err != nil {
+			return res, err
+		}
+	}
 	for _, h := range hooks {
 		cmd := exec.CommandContext(ctx, "sh", "-c", h)
 		cmd.Dir = res.Path
@@ -242,6 +253,46 @@ func StartWork(ctx context.Context, o StartOptions) (StartResult, error) {
 		res.Hooks++
 	}
 	return res, nil
+}
+
+// findWorktree finds the change's existing worktree: at path, on branch, on a
+// branch `specsync start` linked to the change, or on the feat/<issue> branch
+// older versions of `pull -worktree` made.
+func findWorktree(ctx context.Context, root string, o StartOptions, path, branch string) (worktreeEntry, bool, error) {
+	existing, err := listWorktrees(ctx, gitWorktreeListReal, root)
+	if err != nil {
+		return worktreeEntry{}, false, err
+	}
+	main := resolved(absPath(mainCheckout(root)))
+	linked := existing[:0:0]
+	for _, w := range existing {
+		if resolved(absPath(w.path)) != main {
+			linked = append(linked, w) // the main checkout is never a change's worktree
+		}
+	}
+	for _, w := range linked {
+		if w.branch == branch || resolved(absPath(w.path)) == resolved(absPath(path)) {
+			return w, true, nil
+		}
+	}
+	if o.Suffix != "" {
+		return worktreeEntry{}, false, nil // a slice is found only by its own branch or folder
+	}
+	for _, w := range linked {
+		if w.branch == "" {
+			continue
+		}
+		if _, err := gitIn(ctx, root, "config", "--get", "branch."+w.branch+".specsyncSlice"); err == nil {
+			continue // a slice of the change, not the change's own worktree
+		}
+		if o.Issue != "" && w.branch == "feat/"+o.Issue {
+			return w, true, nil
+		}
+		if link, err := gitIn(ctx, root, "config", "--get", "branch."+w.branch+".specsyncChange"); err == nil && strings.TrimSpace(link) == o.Slug {
+			return w, true, nil
+		}
+	}
+	return worktreeEntry{}, false, nil
 }
 
 // startWithOrca creates the worktree with Orca and returns its path. Orca

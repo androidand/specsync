@@ -26,8 +26,9 @@ Things to know:
 
 ## Where worktrees go
 
-By default `start` makes `<dir>/<repo>-<slug>` and `pull -worktree` makes `<dir>/<repo>-<issue>`.
-Set `worktrees.path` to choose one layout for both:
+`start`, `pull -worktree` and `slice start` make every worktree the same way. By default the folder is
+`<dir>/<repo>-<slug>` (a slice adds `-slice-<n>`) and the branch follows `worktrees.branch`
+(`{type}/{issue}-{slug}`). Set `worktrees.path` to choose another layout:
 
 ```yaml
 worktrees:

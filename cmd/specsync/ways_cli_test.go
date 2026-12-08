@@ -208,7 +208,7 @@ func TestNextReportsUnknownPullRequestStateOffline(t *testing.T) {
 	os.WriteFile(filepath.Join(stamp, "gates-passed"), head, 0o644)
 
 	out, err := runIn(t, bin, repo, env, "next", "-state=off")
-	if err != nil || !strings.Contains(out, "pull request state unknown") || strings.Contains(out, "gh pr create") {
+	if err != nil || !strings.Contains(out, "pull request state unknown") || strings.Contains(out, "pr open") {
 		t.Fatalf("err=%v\n%s", err, out)
 	}
 }

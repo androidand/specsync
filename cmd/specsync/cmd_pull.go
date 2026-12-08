@@ -26,6 +26,7 @@ type pullCmd struct {
 	worktree    *bool
 	worktreeDir *string
 	force       *bool
+	typ, base   *string
 }
 
 func init() { Register(&pullCmd{}) }
@@ -43,7 +44,7 @@ func (*pullCmd) Spec() Spec {
 			"Verify the issue number is correct",
 			"Refuses a closed issue and creates nothing unless -force; with -worktree the branch type is fix for an issue labelled bug or titled \"fix …\", else feat",
 			"No openspec/ in the repo is normal, not a blocker: run `specsync init` (or pass -init) for a scratch spec kept out of git, then pull. Never commit the scratch openspec/",
-			"Work each issue in its own branch (feat/<n>-<slug>) and, ideally, its own worktree — pass -worktree to have pull set both up automatically, rather than accumulating unrelated changes on whatever branch happens to be checked out",
+			"Work each issue in its own branch and worktree — -worktree makes them the way `specsync start` does (the worktrees: layout, a branch without upstream from the default branch after a fetch, the launcher and start hooks after trust), rather than accumulating unrelated changes on whatever branch happens to be checked out",
 		},
 		Examples: []string{
 			"specsync pull -issue 42 -dry-run",
@@ -64,6 +65,8 @@ func (cm *pullCmd) Flags(fs *flag.FlagSet) {
 	cm.statusMap = fs.String("status-map", "", "stage→Status overrides as stage=Name pairs, e.g. \"active=In Progress,archived=Done\" (default: $SPECSYNC_STATUS_MAP)")
 	cm.initFlag = fs.Bool("init", false, "when the repo has no openspec/, create a scratch one first (same as `specsync init`). Without it, pull fails and creates nothing")
 	cm.worktree = fs.Bool("worktree", false, "create or reuse a worktree and run pull inside it")
+	cm.typ = fs.String("type", "feat", "with -worktree, branch type for the {type} placeholder (default: fix for an issue labelled bug or titled \"fix …\", else feat)")
+	cm.base = fs.String("base", "", "with -worktree, start point for a new branch (default: the remote default branch after a fetch)")
 	cm.force = fs.Bool("force", false, "pull a closed issue instead of refusing it")
 	cm.worktreeDir = fs.String("worktree-dir", "", "worktree base directory (default: $SPECSYNC_WORKTREE_DIR, else worktrees.dir in openspec/specsync.yml, else ../worktrees)")
 }
@@ -107,7 +110,7 @@ func (cm *pullCmd) run(args []string) {
 	}
 
 	if *worktree {
-		runPullWithWorktree(fs, *issue, *change, *repo, *dryRun, *cm.force, target, *worktreeDir)
+		runPullWithWorktree(fs, *issue, *change, *repo, *cm.typ, *cm.base, *dryRun, *cm.force, target, *worktreeDir)
 		return
 	}
 

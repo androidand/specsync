@@ -43,7 +43,7 @@ func TestStartSlice_StackedOnThePreviousSliceAndBindingRecorded(t *testing.T) {
 	repo, changeDir := sliceRepo(t)
 	wt := filepath.Join(filepath.Dir(repo), "worktrees")
 	opts := func(n int) StartSliceOptions {
-		return StartSliceOptions{RepoDir: repo, ChangeDir: changeDir, Slug: "big-thing", IssueID: "42", N: n, WorktreeDir: wt, Base: "main"}
+		return StartSliceOptions{RepoDir: repo, ChangeDir: changeDir, Slug: "big-thing", IssueID: "42", N: n, Ways: Ways{Worktrees: WorktreeConfig{Dir: wt}}, Base: "main"}
 	}
 	r1, err := StartSlice(context.Background(), opts(1))
 	if err != nil {
@@ -73,7 +73,7 @@ func TestStartSlice_StackedOnThePreviousSliceAndBindingRecorded(t *testing.T) {
 func TestStartSlice_UnstackedUsesTheBaseAndIsIdempotent(t *testing.T) {
 	repo, changeDir := sliceRepo(t)
 	wt := filepath.Join(filepath.Dir(repo), "worktrees")
-	o := StartSliceOptions{RepoDir: repo, ChangeDir: changeDir, Slug: "big-thing", N: 3, WorktreeDir: wt, Base: "main"}
+	o := StartSliceOptions{RepoDir: repo, ChangeDir: changeDir, Slug: "big-thing", N: 3, Ways: Ways{Worktrees: WorktreeConfig{Dir: wt}}, Base: "main"}
 	r, err := StartSlice(context.Background(), o)
 	if err != nil || r.Stacked || r.Base != "main" || r.Branch != "feat/big-thing-slice-3" {
 		t.Fatalf("unstacked: %+v %v", r, err)
@@ -86,7 +86,7 @@ func TestStartSlice_UnstackedUsesTheBaseAndIsIdempotent(t *testing.T) {
 
 func TestStartSlice_RefusesBeforeThePreviousSliceHasABranch(t *testing.T) {
 	repo, changeDir := sliceRepo(t)
-	_, err := StartSlice(context.Background(), StartSliceOptions{RepoDir: repo, ChangeDir: changeDir, Slug: "big-thing", N: 2, Base: "main", WorktreeDir: filepath.Join(filepath.Dir(repo), "worktrees")})
+	_, err := StartSlice(context.Background(), StartSliceOptions{RepoDir: repo, ChangeDir: changeDir, Slug: "big-thing", N: 2, Base: "main", Ways: Ways{Worktrees: WorktreeConfig{Dir: filepath.Join(filepath.Dir(repo), "worktrees")}}})
 	if err == nil || !strings.Contains(err.Error(), "slice 1") {
 		t.Fatalf("want an error naming slice 1, got %v", err)
 	}
@@ -96,7 +96,7 @@ func TestStartSlice_DryRunAndUnknownSliceChangeNothing(t *testing.T) {
 	repo, changeDir := sliceRepo(t)
 	wt := filepath.Join(filepath.Dir(repo), "worktrees")
 	before := runGitS(t, repo, "branch", "--list")
-	r, err := StartSlice(context.Background(), StartSliceOptions{RepoDir: repo, ChangeDir: changeDir, Slug: "big-thing", N: 1, Base: "main", WorktreeDir: wt, DryRun: true})
+	r, err := StartSlice(context.Background(), StartSliceOptions{RepoDir: repo, ChangeDir: changeDir, Slug: "big-thing", N: 1, Base: "main", Ways: Ways{Worktrees: WorktreeConfig{Dir: wt}}, DryRun: true})
 	if err != nil || r.Branch == "" || r.Created {
 		t.Fatalf("dry run: %+v %v", r, err)
 	}
@@ -150,7 +150,7 @@ func TestStartSlice_AfterAMergedAndDeletedSliceBasesOnTheBase(t *testing.T) {
 	repo, changeDir := sliceRepo(t)
 	wt := filepath.Join(filepath.Dir(repo), "worktrees")
 	o := func(n int) StartSliceOptions {
-		return StartSliceOptions{RepoDir: repo, ChangeDir: changeDir, Slug: "big-thing", N: n, WorktreeDir: wt, Base: "main"}
+		return StartSliceOptions{RepoDir: repo, ChangeDir: changeDir, Slug: "big-thing", N: n, Ways: Ways{Worktrees: WorktreeConfig{Dir: wt}}, Base: "main"}
 	}
 	r1, err := StartSlice(context.Background(), o(1))
 	if err != nil {
@@ -174,7 +174,7 @@ func TestStartSlice_StacksOnARemoteOnlyBranch(t *testing.T) {
 	runGitS(t, repo, "remote", "add", "origin", origin)
 	wt := filepath.Join(filepath.Dir(repo), "worktrees")
 	o := func(n int) StartSliceOptions {
-		return StartSliceOptions{RepoDir: repo, ChangeDir: changeDir, Slug: "big-thing", N: n, WorktreeDir: wt, Base: "main"}
+		return StartSliceOptions{RepoDir: repo, ChangeDir: changeDir, Slug: "big-thing", N: n, Ways: Ways{Worktrees: WorktreeConfig{Dir: wt}}, Base: "main"}
 	}
 	r1, err := StartSlice(context.Background(), o(1))
 	if err != nil {

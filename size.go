@@ -1,14 +1,19 @@
 package specsync
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 )
 
 // Budget is the advisory size limit for one branch. A zero field means no
@@ -275,11 +280,108 @@ func BudgetLineForBranch(changeDir, branch string) string {
 	return ChangeBudgetLine(changeDir)
 }
 
-// DefaultBase resolves the branch work is measured against: origin/HEAD.
+// ErrStaleOriginHead is DefaultBase's error when origin/HEAD names a branch
+// that does not exist and the remote could not say which one is the default.
+var ErrStaleOriginHead = errors.New("origin/HEAD is stale")
+
+// DefaultBase resolves the branch work is measured against: origin/HEAD. A
+// stale origin/HEAD, naming a branch that does not exist, is not trusted: the
+// remote is asked for its default branch instead, with a note. The remote's
+// answer is kept per repository for the rest of the run, so it is asked, and
+// the note printed, at most once.
 func DefaultBase(ctx context.Context, dir string) (string, error) {
 	out, err := gitIn(ctx, dir, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
-	if err != nil || strings.TrimSpace(out) == "" {
+	local := strings.TrimSpace(out)
+	if err != nil || local == "" {
 		return "", fmt.Errorf("origin/HEAD is not set")
 	}
-	return strings.TrimSpace(out), nil
+	if _, err := gitIn(ctx, dir, "rev-parse", "--verify", "--quiet", "refs/remotes/"+local); err == nil {
+		return local, nil
+	}
+	common := gitCommonDir(dir)
+	if common == "" {
+		return remoteDefault(ctx, dir, local)
+	}
+	key := common + "\x00" + local
+	if v, ok := remoteDefaults.Load(key); ok {
+		r := v.(defaultBaseResult)
+		return r.base, r.err
+	}
+	base, err := remoteDefault(ctx, dir, local)
+	v, _ := remoteDefaults.LoadOrStore(key, defaultBaseResult{base, err})
+	r := v.(defaultBaseResult)
+	return r.base, r.err
+}
+
+type defaultBaseResult struct {
+	base string
+	err  error
+}
+
+var remoteDefaults sync.Map // git common dir + stale origin/HEAD → defaultBaseResult
+
+// remoteDefault asks the remote for its default branch in place of the stale
+// local origin/HEAD.
+func remoteDefault(ctx context.Context, dir, local string) (string, error) {
+	ls, err := gitRemote(ctx, dir, "ls-remote", "--symref", "origin", "HEAD")
+	if err != nil {
+		return "", fmt.Errorf("%w: it points at %s, which does not exist, and the remote could not be asked (%v)", ErrStaleOriginHead, local, err)
+	}
+	for _, line := range strings.Split(ls, "\n") {
+		if ref, ok := strings.CutPrefix(line, "ref: refs/heads/"); ok && len(strings.Fields(ref)) > 0 {
+			base := "origin/" + strings.Fields(ref)[0]
+			fmt.Fprintf(os.Stderr, "specsync: the local origin/HEAD points at %s, which the remote no longer has; using %s (git remote set-head origin -a fixes the pointer)\n", local, base)
+			return base, nil
+		}
+	}
+	return "", fmt.Errorf("%w: it points at %s, which does not exist, and the remote names no default branch", ErrStaleOriginHead, local)
+}
+
+// remoteTimeout bounds a git command that talks to the remote.
+const remoteTimeout = 60 * time.Second
+
+// gitRemote runs a git command that talks to the remote: it never prompts for
+// credentials and gives up after remoteTimeout, also when a child (ssh) keeps
+// its output open.
+func gitRemote(ctx context.Context, dir string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, remoteTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	cmd.Env = append(os.Environ(), remoteEnv(ctx, dir)...)
+	cmd.WaitDelay = 5 * time.Second
+	out, err := cmd.Output()
+	if err != nil {
+		reason := err.Error()
+		if ee, ok := err.(*exec.ExitError); ok && len(bytes.TrimSpace(ee.Stderr)) > 0 {
+			reason = strings.TrimSpace(string(ee.Stderr))
+		}
+		return "", fmt.Errorf("git %s: %s", strings.Join(args, " "), reason)
+	}
+	return strings.TrimRight(string(out), "\n"), nil
+}
+
+// remoteEnv is the environment for a remote git call: no prompts, and ssh in
+// batch mode unless the user configured their own ssh command
+// ($GIT_SSH_COMMAND, $GIT_SSH or core.sshCommand), which is left alone.
+func remoteEnv(ctx context.Context, dir string) []string {
+	env := []string{"LC_ALL=C", "GIT_TERMINAL_PROMPT=0"}
+	if os.Getenv("GIT_SSH_COMMAND") != "" || os.Getenv("GIT_SSH") != "" {
+		return env
+	}
+	if out, err := gitIn(ctx, dir, "config", "core.sshCommand"); err == nil && strings.TrimSpace(out) != "" {
+		return env
+	}
+	return append(env, "GIT_SSH_COMMAND=ssh -o BatchMode=yes")
+}
+
+// fetchOrigin fetches origin, pruning branches it no longer has, so a new
+// branch starts from the remote's current default branch. A repository without
+// origin is left alone; a failed fetch is a warning, not an error.
+func fetchOrigin(ctx context.Context, dir string) {
+	if _, err := gitIn(ctx, dir, "remote", "get-url", "origin"); err != nil {
+		return
+	}
+	if _, err := gitRemote(ctx, dir, "fetch", "--quiet", "--prune", "origin"); err != nil {
+		fmt.Fprintf(os.Stderr, "specsync: could not fetch origin (%v); basing on the last fetched state\n", err)
+	}
 }

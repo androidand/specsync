@@ -39,9 +39,9 @@ Work, `specsync -change <slug>`, and never commit `openspec/`. A shared store wo
 **Pull issues into specs:**
 ```bash
 specsync pull -issue N [-change <slug>]
-specsync pull -issue N -worktree   # also creates/reuses a dedicated git worktree + branch
+specsync pull -issue N -worktree   # also creates/reuses the change's worktree, as start does
 ```
-One issue, one branch, one worktree — don't stack unrelated changes on whatever branch is currently checked out. `-worktree` sets both up for the issue-first path; see `specsync agent-help` for the general convention (also applies spec-first, where you branch/worktree by hand: `git worktree add ../worktrees/<slug> -b feat/<n>-<slug>`).
+One issue, one branch, one worktree — don't stack unrelated changes on whatever branch is currently checked out. `specsync start <slug|issue>` makes the worktree from the `worktrees:` config (spec-first, or after a pull); `pull -worktree` does it on the issue-first path. Open the pull request with `specsync pr open` once `specsync pr prep` passes.
 
 **Orca workspace hooks** (`orca.yaml` `scripts.setup` / `scripts.archive`):
 ```bash

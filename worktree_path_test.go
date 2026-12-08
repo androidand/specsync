@@ -105,37 +105,25 @@ func argAfter(args []string, flag string) string {
 	return ""
 }
 
-func TestPullWorktreePlanReadsTheSameConfigAsStart(t *testing.T) {
+func TestWorktreePlanIsWhatStartUses(t *testing.T) {
 	clone := startRepo(t, "worktrees:\n  dir: ../wt\n  path: \"{dir}/{repo}/{name}\"\n  branch: \"{type}/{issue}-{slug}\"\n")
 	w, _ := LoadWays(clone)
-	path, branch := PullWorktreePlan(w, clone, "app", "42", "add-x", "", "", "")
-	if want := filepath.Join(filepath.Dir(clone), "wt", filepath.Base(clone), "42-add-x"); path != want || branch != "feat/42-add-x" {
+	path, branch := WorktreePlan(w.Worktrees, clone, "fix", "42", "add-x")
+	if want := filepath.Join(filepath.Dir(clone), "wt", filepath.Base(clone), "42-add-x"); path != want || branch != "fix/42-add-x" {
 		t.Fatalf("path=%q branch=%q", path, branch)
 	}
-	// What pull plans is what start then finds.
-	res, err := startIn(t, clone, StartOptions{Issue: "42"})
+	res, err := startIn(t, clone, StartOptions{Issue: "42", Type: "fix"})
 	if err != nil || res.Path != path || res.Branch != branch {
 		t.Fatalf("start must plan the same worktree: %v path=%q branch=%q", err, res.Path, res.Branch)
 	}
 }
 
-func TestPullWorktreePlanWithoutATemplateKeepsItsOwnLayoutAndOverrides(t *testing.T) {
-	root := "/work/app"
-	path, branch := PullWorktreePlan(Ways{}, root, "app", "42", "add-x", "", "", "")
-	if path != "/work/worktrees/app-42" || branch != "feat/42-add-x" {
-		t.Fatalf("legacy layout: path=%q branch=%q", path, branch)
+func TestWorktreePlanWithoutATemplateIsRepoDashSlug(t *testing.T) {
+	path, branch := WorktreePlan(WorktreeConfig{}, "/work/app", "", "42", "add-x")
+	if path != "/work/worktrees/app-add-x" || branch != "feat/42-add-x" {
+		t.Fatalf("path=%q branch=%q", path, branch)
 	}
-	if path, _ := PullWorktreePlan(Ways{}, root, "app", "42", "", "", "", ""); path != "/work/worktrees/app-42" {
-		t.Fatalf("no change name: %q", path)
-	}
-	if _, branch := PullWorktreePlan(Ways{}, root, "app", "42", "", "", "", ""); branch != "feat/42" {
-		t.Fatalf("no change name keeps feat/<issue>: %q", branch)
-	}
-	cfg := Ways{Worktrees: WorktreeConfig{Dir: "../cfg", Path: "{dir}/{repo}/{name}"}}
-	if path, _ := PullWorktreePlan(cfg, root, "app", "42", "add-x", "", "/flag", "/env"); path != "/flag/app/42-add-x" {
-		t.Fatalf("the flag wins over env and config: %q", path)
-	}
-	if path, _ := PullWorktreePlan(cfg, root, "app", "42", "add-x", "", "", "/env"); path != "/env/app/42-add-x" {
-		t.Fatalf("env wins over config: %q", path)
+	if path, _ := WorktreePlan(WorktreeConfig{Dir: "/flag"}, "/work/app", "", "42", "add-x"); path != "/flag/app-add-x" {
+		t.Fatalf("dir: %q", path)
 	}
 }

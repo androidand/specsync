@@ -22,7 +22,7 @@ specsync [-dry-run] [-change <slug>] [-reconcile] [-close-completed] [-repo owne
 Pull an issue into a local OpenSpec change.
 
 ```
-specsync pull -issue <N> [-change <slug>] [-dry-run] [-repo owner/name] [-worktree] [-worktree-dir <dir>]
+specsync pull -issue <N> [-change <slug>] [-dry-run] [-repo owner/name] [-force] [-worktree [-type <type>] [-base <ref>] [-worktree-dir <dir>]]
 ```
 
 **Flags:**
@@ -30,8 +30,11 @@ specsync pull -issue <N> [-change <slug>] [-dry-run] [-repo owner/name] [-worktr
 - `-change <slug>` — Override auto-derived change name
 - `-dry-run` — Preview without writing files
 - `-repo owner/name` — Override auto-detected repo
-- `-worktree` — Create (or reuse) a dedicated git worktree and branch (`feat/<N>-<slug>`) for this issue, and run the pull inside it, instead of pulling into whatever's currently checked out — one issue, one branch, one worktree
-- `-worktree-dir <dir>` — Base directory for `-worktree` (default: `$SPECSYNC_WORKTREE_DIR` or `../worktrees`)
+- `-worktree` — Create (or reuse) the change's worktree the way `specsync start` does — the folder and branch from `worktrees:` in `openspec/specsync.yml` (default `<dir>/<repo>-<slug>` on `{type}/{issue}-{slug}`), a branch without upstream from the remote default branch after a fetch, `worktrees.launcher`, and the start hooks after `specsync trust -yes` — then run the pull inside it
+- `-type <type>` — With `-worktree`, the branch type (default: `fix` for an issue of type Bug, labelled bug or titled "fix …", else `feat`)
+- `-base <ref>` — With `-worktree`, the start point of a new branch (default: the remote default branch after a fetch)
+- `-worktree-dir <dir>` — With `-worktree`, the folder for worktrees (default: `$SPECSYNC_WORKTREE_DIR`, else `worktrees.dir`, else `../worktrees`)
+- `-force` — Pull a closed issue instead of refusing it
 
 ## adopt
 

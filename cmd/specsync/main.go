@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -345,69 +346,66 @@ func (s *stringSlice) Set(v string) error {
 	return nil
 }
 
-// runPullWithWorktree creates or reuses a git worktree, checks out a feature
-// branch, and runs the pull operation inside it.
-func runPullWithWorktree(fs *flag.FlagSet, issue, change, repo string, dryRun, force bool, project specsync.BoardTarget, worktreeDir string) {
+// runPullWithWorktree creates or reuses the change's worktree the way `start`
+// does (StartWork: the worktrees: layout, a branch without upstream based on the
+// default branch after a fetch, the launcher and the start hooks), then runs the
+// pull inside it.
+func runPullWithWorktree(fs *flag.FlagSet, issue, change, repo, typ, base string, dryRun, force bool, project specsync.BoardTarget, worktreeDir string) {
 	ctx := context.Background()
-
-	repoName, err := getRepoName(ctx, repo)
-	if err != nil {
-		fail(fmt.Errorf("worktree: %w", err))
+	if issue == "" {
+		fail(fmt.Errorf("-worktree needs -issue"))
 	}
-
-	// The same config `start` reads: worktrees.dir, worktrees.path and worktrees.branch. The
-	// -worktree-dir flag and $SPECSYNC_WORKTREE_DIR still win over worktrees.dir.
 	cwd0, err := os.Getwd()
 	if err != nil {
 		fail(err)
 	}
-	ways, issues := specsync.LoadWays(specsync.RepoConfigRoot(ctx, cwd0))
-	if len(issues) > 0 {
-		fail(fmt.Errorf("fix the config first (specsync doctor config): %s", issues[0]))
+	ways, cfgRoot := worktreeWays(ctx, fs, cwd0, worktreeDir)
+	orca, err := startLauncher("", ways.Worktrees.Launcher, os.Getenv, exec.LookPath, runtime.GOOS)
+	if err != nil {
+		fail(err)
 	}
 	// Read the issue before making anything: a closed issue is refused, the branch type
-	// follows it, and with worktrees.path the folder is named after the change, so learn
-	// the slug the pull will derive. Pull still derives it itself, so a collision with
-	// another change is still resolved there.
-	name, typ := change, "feat"
-	if issue != "" {
-		item, err := specsync.ReadIssue(ctx, makeProvider(repo, false, "github", ""), issue)
-		if err != nil {
-			fail(fmt.Errorf("worktree: read issue %s: %w", issue, err))
-		}
-		if err := specsync.CheckIssueOpen(item, force); err != nil {
-			fail(err)
-		}
-		typ = branchTypeFor(fs, typ, &item)
-		if name == "" && ways.Worktrees.Path != "" {
-			// The main checkout's spec dir, so a change pulled there under an older slug keeps it.
-			if name, err = specsync.IssueSlug(item, filepath.Join(specsync.MainCheckout(cwd0), "openspec")); err != nil {
-				fail(fmt.Errorf("worktree: %w", err))
-			}
+	// follows it, and the folder is named after the change; the pull inside uses the same name.
+	item, err := specsync.ReadIssue(ctx, makeProvider(repo, false, "github", ""), issue)
+	if err != nil {
+		fail(fmt.Errorf("worktree: read issue %s: %w", issue, err))
+	}
+	if err := specsync.CheckIssueOpen(item, force); err != nil {
+		fail(err)
+	}
+	name := change
+	if name == "" {
+		// The main checkout's spec dir, so a change pulled there under an older slug keeps it.
+		if name, err = specsync.IssueSlug(item, filepath.Join(specsync.MainCheckout(cwd0), "openspec")); err != nil {
+			fail(fmt.Errorf("worktree: %w", err))
 		}
 	}
-	worktreePath, branchName := specsync.PullWorktreePlan(ways, specsync.MainCheckout(cwd0), repoName, issue, name, typ, worktreeDir, os.Getenv("SPECSYNC_WORKTREE_DIR"))
-	branchName = specsync.ResumeBranch(ctx, specsync.MainCheckout(cwd0), branchName, typ)
+	w, err := specsync.StartWork(ctx, specsync.StartOptions{RepoDir: cwd0, ConfigRoot: cfgRoot, Ways: ways, Slug: name, Issue: item.ID,
+		Type: branchTypeFor(fs, typ, &item), Base: base, DryRun: dryRun, Orca: orca})
+	if err != nil {
+		fail(fmt.Errorf("worktree: %w", err))
+	}
+	worktreePath := w.Path
 
 	if dryRun {
 		fmt.Printf("DRY RUN — worktree setup:\n")
 		fmt.Printf("  worktree dir: %s\n", worktreePath)
-		fmt.Printf("  branch: %s\n", branchName)
+		fmt.Printf("  branch: %s\n", w.Branch)
+		if !w.Existing {
+			fmt.Printf("  would run %d start hook(s) there\n", len(ways.Worktrees.Hooks))
+		}
 		if change != "" {
 			fmt.Printf("  would run: specsync pull -issue %s -change %s\n", issue, change)
-		} else if name != "" {
-			fmt.Printf("  would run: specsync pull -issue %s (change %s, or a free name if that one is taken)\n", issue, name)
 		} else {
-			fmt.Printf("  would run: specsync pull -issue %s\n", issue)
+			fmt.Printf("  would run: specsync pull -issue %s (change %s, or a free name if that one is taken)\n", issue, name)
 		}
 		return
 	}
-
-	if err := ensureWorktree(ctx, worktreePath, branchName); err != nil {
-		fail(fmt.Errorf("worktree: %w", err))
+	if w.Created {
+		fmt.Printf("specsync: created worktree %s (branch %s, %d start hook(s) run)\n", worktreePath, w.Branch, w.Hooks)
+	} else {
+		fmt.Printf("specsync: using worktree %s (branch %s)\n", worktreePath, w.Branch)
 	}
-
-	fmt.Printf("specsync: using worktree %s (branch %s)\n", worktreePath, branchName)
 
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -440,6 +438,12 @@ func runPullWithWorktree(fs *flag.FlagSet, issue, change, repo string, dryRun, f
 		fail(err)
 	}
 
+	if res.Slug != name {
+		// The derived name was taken, so the change has another one: the branch belongs to that.
+		if err := exec.CommandContext(ctx, "git", "config", "branch."+w.Branch+".specsyncChange", res.Slug).Run(); err != nil {
+			fail(fmt.Errorf("worktree: record the branch's change: %w", err))
+		}
+	}
 	dest := filepath.Join("openspec", "changes", res.Slug)
 	fmt.Printf("specsync: pulled issue %s -> %s\n", issue, dest)
 	fmt.Println("  + proposal.md")
@@ -452,54 +456,6 @@ func runPullWithWorktree(fs *flag.FlagSet, issue, change, repo string, dryRun, f
 	if res.BoardConfigured {
 		printBoardPlan(res.Board, false)
 	}
-}
-
-// getRepoName returns the repo name as "owner/name". If repo is provided,
-// it's used directly. Otherwise, it's auto-detected from the git remote.
-func getRepoName(ctx context.Context, repo string) (string, error) {
-	if repo != "" {
-		return repo, nil
-	}
-	out, err := exec.CommandContext(ctx, "git", "remote", "get-url", "origin").CombinedOutput()
-	if err != nil {
-		return "", fmt.Errorf("could not detect repo from git remote: %w\n%s", err, out)
-	}
-	url := strings.TrimSpace(string(out))
-	url = strings.TrimPrefix(url, "git@")
-	url = strings.TrimSuffix(url, ".git")
-	if strings.HasPrefix(url, "github.com:") {
-		url = strings.TrimPrefix(url, "github.com:")
-	} else if strings.HasPrefix(url, "https://github.com/") {
-		url = strings.TrimPrefix(url, "https://github.com/")
-	} else if strings.HasPrefix(url, "ssh://git@github.com/") {
-		url = strings.TrimPrefix(url, "ssh://git@github.com/")
-	}
-	return url, nil
-}
-
-// ensureWorktree creates a worktree if it doesn't exist, or reuses an existing one.
-func ensureWorktree(ctx context.Context, worktreePath, branchName string) error {
-	if _, err := os.Stat(worktreePath); err == nil {
-		out, err := exec.CommandContext(ctx, "git", "worktree", "list", "--porcelain").CombinedOutput()
-		if err != nil {
-			return fmt.Errorf("list worktrees: %w\n%s", err, out)
-		}
-		if strings.Contains(string(out), worktreePath) {
-			return nil
-		}
-	}
-
-	if _, err := os.Stat(worktreePath); os.IsNotExist(err) {
-		if err := os.MkdirAll(worktreePath, 0755); err != nil {
-			return fmt.Errorf("create worktree dir: %w", err)
-		}
-	}
-
-	out, err := exec.CommandContext(ctx, "git", "worktree", "add", "-b", branchName, worktreePath).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("create worktree: %w\n%s", err, out)
-	}
-	return nil
 }
 
 // detectProvider returns ("beads", reason) when Beads should be auto-selected,
