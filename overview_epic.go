@@ -3,13 +3,16 @@ package specsync
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 )
 
-// epicChecklistEntry matches a checklist line naming an issue as owner/repo#N.
-var epicChecklistEntry = regexp.MustCompile(`(?m)^\s*[-*]\s+\[[ xX]\]\s+([\w.-]+/[\w.-]+)#(\d+)\b`)
+// epicChecklistEntry matches a checklist line naming an issue: owner/repo#N, a
+// GitHub issue URL, or a bare #N in the epic's own repository.
+var epicChecklistEntry = regexp.MustCompile(`^\s*[-*]\s+\[[ xX]\]\s+(?:https://github\.com/([\w.-]+/[\w.-]+)/issues/(\d+)|([\w.-]+/[\w.-]+)?#(\d+))\b`)
 
 // resolveEpicRef reads an -epic value as a tracker issue: a GitHub issue URL or
 // owner/repo#N. A bare #N names no repository, so it resolves to nil.
@@ -24,63 +27,123 @@ func resolveEpicRef(s string) *Ref {
 	return nil
 }
 
+// checklistChildren returns the issues the checklist of an epic's body names,
+// outside fenced code blocks, as refs; a bare #N is in the epic's repository.
+func checklistChildren(body string, epic Ref) []Ref {
+	var out []Ref
+	fenced := false
+	for _, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
+		if t := strings.TrimSpace(line); strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~") {
+			fenced = !fenced
+			continue
+		}
+		if fenced {
+			continue
+		}
+		m := epicChecklistEntry.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		repo, id := m[1], m[2]
+		if repo == "" {
+			repo, id = m[3], m[4]
+			if repo == "" {
+				repo = repoFromKey(epic.Provider)
+			}
+		}
+		out = append(out, Ref{Provider: "github:" + repo, ID: id, URL: "https://github.com/" + repo + "/issues/" + id})
+	}
+	return out
+}
+
 // epicChildren reads the children an epic names on the tracker: its native
-// sub-issues, then the owner/repo#N entries of its body's checklist for
-// children that cannot be sub-issues, deduped by repository and number. A
-// checklist child's state that cannot be read is left empty and its
-// repository named in the returned status, once.
+// sub-issues, then the issues on its body's checklist for children that
+// cannot be sub-issues, deduped by repository and number. err is set only when
+// the sub-issues cannot be read. When the body cannot be read the checklist is
+// skipped; a checklist issue that cannot be read keeps a row with no state.
+// Either is said in the returned status.
 func epicChildren(ctx context.Context, run func(context.Context, ...string) (string, error), epic Ref) ([]SubIssue, []string, error) {
 	gh := NewGitHubProviderFuncWithRepo(repoFromKey(epic.Provider), run)
-	subs, err := gh.SubIssues(ctx, epic)
+	subs, status, err := gh.SubIssues(ctx, epic)
 	if err != nil {
 		return nil, nil, err
 	}
 	item, err := gh.Get(ctx, epic.ID)
 	if err != nil {
-		return nil, nil, err
+		return subs, append(status, "checklist of "+refKey(epic)+" skipped: "+errReason(err)), nil
 	}
 	seen := map[string]bool{}
 	for _, s := range subs {
 		seen[strings.ToLower(refKey(s.Ref))] = true
 	}
-	var status []string
-	failed := map[string]bool{}
-	for _, m := range epicChecklistEntry.FindAllStringSubmatch(item.Body, -1) {
-		repo, id := m[1], m[2]
-		key := strings.ToLower(repo + "#" + id)
+	byRepo := map[string][]string{}
+	var repos []string
+	start := len(subs)
+	for _, ref := range checklistChildren(item.Body, epic) {
+		key := strings.ToLower(refKey(ref))
 		if seen[key] {
 			continue
 		}
 		seen[key] = true
-		child := SubIssue{Ref: Ref{Provider: "github:" + repo, ID: id, URL: "https://github.com/" + repo + "/issues/" + id}}
-		if !failed[repo] {
-			out, err := run(ctx, "issue", "view", id, "-R", repo, "--json", "title,state")
-			var v struct{ Title, State string }
-			if err == nil {
-				err = json.Unmarshal([]byte(out), &v)
+		repo := repoFromKey(ref.Provider)
+		if _, ok := byRepo[repo]; !ok {
+			repos = append(repos, repo)
+		}
+		byRepo[repo] = append(byRepo[repo], ref.ID)
+		subs = append(subs, SubIssue{Ref: ref})
+	}
+	// One aliased query per repository reads the checklist children's title
+	// and state; one that GitHub cannot return only leaves its own row blank.
+	for _, repo := range repos {
+		got, _, err := gh.issuesByNumber(ctx, repo, byRepo[repo], "title state")
+		if err != nil {
+			status = append(status, "issue state omitted for "+strings.ToLower(repo)+": "+errReason(err))
+			continue
+		}
+		for i := start; i < len(subs); i++ {
+			if !strings.EqualFold(repoFromKey(subs[i].Ref.Provider), repo) {
+				continue
 			}
-			if err != nil {
-				failed[repo] = true
-				status = append(status, "issue state omitted for "+repo+": "+errReason(err))
+			var v struct{ Title, State string }
+			if raw, ok := got[subs[i].Ref.ID]; ok && json.Unmarshal(raw, &v) == nil {
+				subs[i].Title, subs[i].State = v.Title, strings.ToLower(v.State)
 			} else {
-				child.Title, child.State = v.Title, strings.ToLower(v.State)
+				status = append(status, "issue "+refKey(subs[i].Ref)+" could not be read")
 			}
 		}
-		subs = append(subs, child)
 	}
 	return subs, status, nil
+}
+
+// linksNameEpic reports whether a change in the clone at path names the epic
+// in its links.md. It only reads files.
+func linksNameEpic(path string, epic Ref) bool {
+	files, _ := filepath.Glob(filepath.Join(path, "openspec", "changes", "*", "links.md"))
+	key := regexp.MustCompile(`(?i)(^|[^\w./-])` + regexp.QuoteMeta(refKey(epic)) + `(\D|$)`)
+	url := regexp.MustCompile(`(?i)` + regexp.QuoteMeta(epic.URL) + `(\D|$)`)
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		if url.Match(b) || key.Match(b) {
+			return true
+		}
+	}
+	return false
 }
 
 // epicChildRows makes every child of the epic a row under it: the change row
 // whose issue it is, else the branch row whose request closes it or whose
 // branch starts with its number, else a row from the tracker alone (marked
 // TrackerOnly when no clone holds its repository). A change that links the
-// epic in links.md is kept under it too, epic label or not. The status names
-// each repository whose requests could not be read, once.
-func epicChildRows(ctx context.Context, opts OverviewOptions, epic Ref, children []SubIssue, rows []ChangeTopology, cloned map[string]bool) ([]ChangeTopology, []string) {
+// epic in links.md is kept under it too, epic label or not. Request listings
+// the join already read (listed, by lower-case repo; nil when it failed) are
+// reused; a repository whose listing fails is named once.
+func epicChildRows(ctx context.Context, opts OverviewOptions, epic Ref, children []SubIssue, rows []ChangeTopology, cloned map[string]bool, listed map[string]*ChangeRequestSet) ([]ChangeTopology, []string) {
 	epicKey := refKey(epic)
 	for i := range rows {
-		if rows[i].Epic == "" && slices.Contains(rows[i].LinkedRefs, epicKey) {
+		if rows[i].Epic == "" && slices.ContainsFunc(rows[i].LinkedRefs, func(k string) bool { return strings.EqualFold(k, epicKey) }) {
 			rows[i].Epic = epic.URL
 		}
 	}
@@ -100,31 +163,34 @@ func epicChildRows(ctx context.Context, opts OverviewOptions, epic Ref, children
 		}
 	}
 	var status []string
-	sets, failed := map[string]*ChangeRequestSet{}, map[string]bool{}
-	requestsOf := func(repo string) *ChangeRequestSet {
-		if set, ok := sets[repo]; ok || failed[repo] {
-			return set
+	requestsOf := func(repo string) (*ChangeRequestSet, bool) {
+		repo = strings.ToLower(repo)
+		if set, ok := listed[repo]; ok {
+			return set, set != nil
 		}
 		if c := opts.Topology.Cache; c != nil && !opts.Topology.RefreshRequests {
 			if set, ok := c.Get(repo); ok {
-				sets[repo] = &set
-				return &set
+				listed[repo] = &set
+				return &set, true
 			}
 		}
 		set, err := listRequests(ctx, repo)
 		if err != nil {
-			failed[repo] = true
+			listed[repo] = nil
 			status = append(status, "request state omitted for "+repo+": "+errReason(err))
-			return nil
+			return nil, false
 		}
-		if set != nil && set.Repo == "" {
+		if set == nil {
+			set = &ChangeRequestSet{}
+		}
+		if set.Repo == "" {
 			set.Repo = repo
 		}
-		if set != nil && opts.Topology.Cache != nil {
+		if opts.Topology.Cache != nil {
 			opts.Topology.Cache.Put(repo, *set)
 		}
-		sets[repo] = set
-		return set
+		listed[repo] = set
+		return set, true
 	}
 
 	for _, c := range children {
@@ -156,9 +222,9 @@ func epicChildRows(ctx context.Context, opts OverviewOptions, epic Ref, children
 			continue
 		}
 		row := ChangeTopology{NoChange: true, TrackerOnly: !cloned[strings.ToLower(repo)], Repo: repo, Title: c.Title, Issue: issue, Epic: epic.URL}
-		if set := requestsOf(repo); set != nil {
+		if set, ok := requestsOf(repo); ok {
 			row.PR = set.ForIssue(repo, c.Ref.ID)
-		} else if failed[repo] {
+		} else {
 			row.RequestsUnknown = true
 		}
 		rows = append(rows, row)

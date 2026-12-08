@@ -48,7 +48,7 @@ func (*overviewCmd) Spec() Spec {
 
 func (cm *overviewCmd) Flags(fs *flag.FlagSet) {
 	cm.root = fs.String("root", "", "folders to look in, separated by the path list separator (default: $SPECSYNC_ROOTS, else the folder holding the current clone)")
-	cm.epic = fs.String("epic", "", "only work under this epic: an issue URL, owner/repo#N or #N; a URL or owner/repo#N lists its sub-issues and checklist children from the tracker, also those with no local change, and scans only their repositories")
+	cm.epic = fs.String("epic", "", "only work under this epic: an issue URL, owner/repo#N or #N; a URL or owner/repo#N lists its sub-issues and checklist children from the tracker, also those with no local change, and scans only their clones, the epic's and those whose links.md names it")
 	cm.repo = fs.String("repo", "", "only work in this repository: owner/name or name")
 	cm.stage = fs.String("stage", "", "only changes at this stage")
 	cm.state = fs.String("state", "", "on (default), fresh to bypass the request cache, or off for local facts only")

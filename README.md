@@ -520,10 +520,11 @@ specsync overview -epic acme/plan#1      # an epic's children, from the tracker
 ```
 
 With `-epic owner/repo#N` (or the issue URL), the epic's children come from the
-tracker: its GitHub sub-issues and the `- [ ] owner/repo#N` entries of its
-checklist. Every child is a row, with its issue state and closing request, and with
+tracker: its GitHub sub-issues and the issues on its checklist (`- [ ] owner/repo#N`,
+an issue URL, or `#N` in the epic's repository). Every child is a row, with its issue state and closing request, and with
 local state when a clone holds its branch; a child whose repository has no clone is
-marked tracker only. Only the children's repositories are scanned, and the epic
+marked tracker only. Only the clones of the children's repositories and the epic's,
+and clones with a change whose `links.md` names the epic, are scanned; the epic
 needs no epic label. A bare `-epic #N` keeps the local scan.
 
 Each row also says how to resume it: `resume` is `cd <worktree>`, or the agent

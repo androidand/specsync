@@ -2,6 +2,7 @@ package specsync
 
 import (
 	"context"
+	"maps"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -55,9 +56,8 @@ type OverviewOptions struct {
 
 	viewer func(ctx context.Context) (string, error)
 
-	// onlyRepos, when set, limits the clones scanned to these repositories
-	// (lower case owner/name).
-	onlyRepos map[string]bool
+	// keepClone, when set, says which clones to scan.
+	keepClone func(Clone) bool
 }
 
 // WorkRows is every row of every discovered clone.
@@ -66,6 +66,10 @@ type WorkRows struct {
 	Rows         []ChangeTopology `json:"rows"`
 	Status       []string         `json:"status,omitempty"`
 	RequestState string           `json:"requestState,omitempty"`
+
+	// requests are the request listings read while joining, by lower-case
+	// repo; nil for a repo whose listing failed.
+	requests map[string]*ChangeRequestSet
 }
 
 // CollectWorkRows discovers the workspace and joins each clone's changes,
@@ -75,9 +79,9 @@ func CollectWorkRows(ctx context.Context, opts OverviewOptions) (*WorkRows, erro
 	if err != nil {
 		return nil, err
 	}
-	out := &WorkRows{Workspace: ws, Status: append([]string(nil), ws.Status...)}
+	out := &WorkRows{Workspace: ws, Status: append([]string(nil), ws.Status...), requests: map[string]*ChangeRequestSet{}}
 	for _, clone := range ws.Clones {
-		if opts.onlyRepos != nil && !opts.onlyRepos[strings.ToLower(clone.Repo)] {
+		if opts.keepClone != nil && !opts.keepClone(clone) {
 			continue
 		}
 		to := opts.Topology
@@ -91,6 +95,7 @@ func CollectWorkRows(ctx context.Context, opts OverviewOptions) (*WorkRows, erro
 			continue
 		}
 		out.Rows = append(out.Rows, topo.Changes...)
+		maps.Copy(out.requests, topo.requests)
 		for _, s := range topo.Status {
 			if clone.Repo == "" && strings.HasPrefix(s, "no git remote in store") {
 				continue
@@ -160,9 +165,10 @@ type Overview struct {
 // BuildOverview lists all work in the workspace under the scope.
 //
 // With an -epic that names its repository and the tracker reachable, the
-// epic's children come from the tracker (see epicChildren) and only their
-// repositories are scanned. When the children cannot be read, the scan falls
-// back to every clone and the reason is said under the output.
+// epic's children come from the tracker (see epicChildren) and only the
+// clones of their repositories and the epic's, and clones with a change whose
+// links.md names the epic, are scanned. When the sub-issues cannot be read,
+// the scan falls back to every clone and the reason is said under the output.
 func BuildOverview(ctx context.Context, opts OverviewOptions) (*Overview, error) {
 	var epic *Ref
 	var children []SubIssue
@@ -177,11 +183,12 @@ func BuildOverview(ctx context.Context, opts OverviewOptions) (*Overview, error)
 			epicStatus = append(epicStatus, "sub-issues of "+refKey(*ref)+" unavailable, scanned every clone: "+errReason(err))
 		} else {
 			epic, children, epicStatus = ref, kids, status
-			if len(kids) > 0 {
-				opts.onlyRepos = map[string]bool{}
-				for _, c := range kids {
-					opts.onlyRepos[strings.ToLower(repoFromKey(c.Ref.Provider))] = true
-				}
+			repos := map[string]bool{strings.ToLower(repoFromKey(ref.Provider)): true}
+			for _, c := range kids {
+				repos[strings.ToLower(repoFromKey(c.Ref.Provider))] = true
+			}
+			opts.keepClone = func(c Clone) bool {
+				return repos[strings.ToLower(c.Repo)] || linksNameEpic(c.Path, *ref)
 			}
 		}
 	}
@@ -198,7 +205,7 @@ func BuildOverview(ctx context.Context, opts OverviewOptions) (*Overview, error)
 			}
 		}
 		var status []string
-		work.Rows, status = epicChildRows(ctx, opts, *epic, children, work.Rows, cloned)
+		work.Rows, status = epicChildRows(ctx, opts, *epic, children, work.Rows, cloned, work.requests)
 		work.Status = uniqueStrings(append(work.Status, status...))
 	}
 	ov := &Overview{Scope: opts.Scope.Describe(), Roots: work.Workspace.Roots, Status: work.Status, RequestState: work.RequestState,

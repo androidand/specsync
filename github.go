@@ -729,7 +729,7 @@ func (p *GitHubProvider) findLegacySlice(ctx context.Context, slug string) ([]Re
 // subIssueMarkers returns the sub-issues of an issue whose body carries slug's
 // identity marker.
 func (p *GitHubProvider) subIssueMarkers(ctx context.Context, parent Ref, slug string) ([]Ref, error) {
-	subs, err := p.SubIssues(ctx, parent)
+	subs, _, err := p.SubIssues(ctx, parent)
 	if err != nil {
 		return nil, err
 	}
@@ -752,11 +752,14 @@ type SubIssue struct {
 }
 
 // SubIssues lists parent's native sub-issues, every page of them, in whatever
-// repositories they live.
-func (p *GitHubProvider) SubIssues(ctx context.Context, parent Ref) ([]SubIssue, error) {
+// repositories they live. GitHub leaves out (or nulls) a sub-issue the token
+// cannot read and says why beside the rest: those reasons come back as notes
+// and the readable sub-issues are still returned. err is set only when no
+// page could be read.
+func (p *GitHubProvider) SubIssues(ctx context.Context, parent Ref) ([]SubIssue, []string, error) {
 	owner, repo, number, err := parseIssueURL(parent.URL)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	query := `
 		query($owner: String!, $repo: String!, $number: Int!, $after: String) {
@@ -783,17 +786,19 @@ func (p *GitHubProvider) SubIssues(ctx context.Context, parent Ref) ([]SubIssue,
 		}
 	`
 	var subs []SubIssue
+	var notes []string
+	skipped := 0
 	after := ""
 	for {
 		var out struct {
 			Repository struct {
-				Issue struct {
+				Issue *struct {
 					SubIssues struct {
 						PageInfo struct {
 							HasNextPage bool   `json:"hasNextPage"`
 							EndCursor   string `json:"endCursor"`
 						} `json:"pageInfo"`
-						Nodes []struct {
+						Nodes []*struct {
 							Number     int    `json:"number"`
 							URL        string `json:"url"`
 							Title      string `json:"title"`
@@ -811,14 +816,26 @@ func (p *GitHubProvider) SubIssues(ctx context.Context, parent Ref) ([]SubIssue,
 		if after != "" {
 			vars = append(vars, "-f", "after="+after)
 		}
-		if err := p.graphql(ctx, "readSubIssues", query, &out, vars...); err != nil {
-			return nil, err
+		partial, err := p.graphqlPartial(ctx, "readSubIssues", query, &out, vars...)
+		if err != nil {
+			return nil, nil, err
+		}
+		notes = append(notes, partial...)
+		if out.Repository.Issue == nil {
+			if len(partial) == 0 {
+				return nil, nil, fmt.Errorf("readSubIssues: %s not found", parent.URL)
+			}
+			return nil, nil, fmt.Errorf("readSubIssues: %s", strings.Join(partial, "; "))
 		}
 		page := out.Repository.Issue.SubIssues
 		for _, n := range page.Nodes {
+			if n == nil || n.Number == 0 || n.URL == "" {
+				skipped++
+				continue
+			}
 			provider := p.Name()
-			if n.Repository.NameWithOwner != "" {
-				provider = "github:" + n.Repository.NameWithOwner
+			if nwo := n.Repository.NameWithOwner; nwo != "" && !strings.EqualFold("github:"+nwo, provider) {
+				provider = "github:" + nwo
 			}
 			subs = append(subs, SubIssue{
 				Ref:   Ref{Provider: provider, ID: fmt.Sprintf("%d", n.Number), URL: n.URL},
@@ -828,10 +845,14 @@ func (p *GitHubProvider) SubIssues(ctx context.Context, parent Ref) ([]SubIssue,
 			})
 		}
 		if !page.PageInfo.HasNextPage || page.PageInfo.EndCursor == "" || page.PageInfo.EndCursor == after {
-			return subs, nil
+			break
 		}
 		after = page.PageInfo.EndCursor
 	}
+	if skipped > 0 {
+		notes = append(notes, fmt.Sprintf("%d sub-issue(s) of %s could not be read", skipped, parent.URL))
+	}
+	return subs, notes, nil
 }
 
 // findMarker runs an issue listing and keeps the issues whose body carries

@@ -16,3 +16,14 @@
 
 - [x] 3.1 Fake-runner tests: sub-issues across repos, checklist fallback, no clone, one repository erroring, no label
 - [x] 3.2 Update the `overview` agent-help and the skill
+
+## 4. Review fixes
+
+- [x] 4.1 Also scan the epic's own repository and any clone whose `links.md` names the epic (found by reading the files, without a topology scan)
+- [x] 4.2 Checklist children are read with one aliased query per repository; an issue GitHub cannot return leaves only its own row blank, and only a failed query marks the repository
+- [x] 4.3 Reuse the request listings the join already read; a failing repository is named once; repository keys are lower case
+- [x] 4.4 An unreadable epic body keeps the sub-issues, skips the checklist with a status line, and keeps the narrow scan
+- [x] 4.5 `SubIssues` keeps readable children when GitHub answers partially, skipping null or numberless nodes with a note
+- [x] 4.6 The checklist skips fenced code blocks and accepts issue URLs and a bare `#N` in the epic's repository
+- [x] 4.7 Tests: unreadable sub-issues or body, branch-number matching, `-state=off` with `owner/repo#N`
+- [x] 4.8 A sub-issue in the provider's own repository keeps the configured provider key, whatever case GitHub spells it in
