@@ -24,4 +24,5 @@ Running gates from `pr`; reviewers and labels; taking `pr.*` from the user confi
 ## Release note
 
 `pr prep` refuses the default branch and an invalid change and reports an already-open request; `pr open` can refuse title and
-body patterns, push first with `-push`, and mark the change in review with `-sync`.
+body patterns, push first with `-push`, and mark the change in review with `-sync`. `pr prep -json` gains a `branch` check
+(listed first), `valid` and `request` checks, and the status `info`; `passed` stays the field to read.

@@ -20,7 +20,8 @@ Things to know:
 - `save` never stages untracked files unless named with `-add`, and never pushes without `-push`.
 - `pr open` refuses unless `pr prep` passes and no pull request is open. Only a failed size check can be waived,
   with `-confirm oversized`. It pushes only with `-push` (the guards of `save -push`), and `-sync` marks the change
-  `in-review` and syncs it after the request is created.
+  `in-review` and syncs it after the request is created. `pr.forbid_title` and `pr.forbid_body` patterns are
+  case-insensitive regular expressions matched against each line on its own.
 - Every verb has a dry run, and `specsync next` still names the step you are on.
 
 ## Where worktrees go

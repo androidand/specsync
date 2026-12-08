@@ -203,6 +203,10 @@ func TestPrepFailsOnTheDefaultBranchAndADetachedHead(t *testing.T) {
 	if c := checkOf(rep, "branch"); rep.Passed || c.Status != "fail" || !strings.Contains(c.Detail, "default branch") {
 		t.Fatalf("%+v", rep)
 	}
+	gitFixture(t, clone, "checkout", "-q", "feature")
+	if c := checkOf(prepFor(t, clone, PrepOptions{Base: "origin/feature"}), "branch"); c.Status != "fail" || !strings.Contains(c.Detail, "base") {
+		t.Fatalf("a branch that is its own base cannot be opened: %+v", c)
+	}
 	gitFixture(t, clone, "checkout", "-q", "--detach")
 	if c := checkOf(prepFor(t, clone, PrepOptions{}), "branch"); c.Status != "fail" || !strings.Contains(c.Detail, "detached") {
 		t.Fatalf("%+v", c)
@@ -277,5 +281,9 @@ func TestCheckPRTextNamesTheForbiddenLineAndDoctorRejectsABadPattern(t *testing.
 	}
 	if _, issues := ParseWays([]byte("pr:\n  forbid_body: [\"(unclosed\"]\n")); len(issues) != 1 || issues[0].Key != "pr.forbid_body" {
 		t.Fatalf("a pattern that does not compile is a config issue: %v", issues)
+	}
+	bad := Ways{PR: PRConfig{ForbidBody: []string{"(unclosed"}}}
+	if err := CheckPRText("Add x", "anything\n", bad); err == nil || !strings.Contains(err.Error(), "does not compile") {
+		t.Fatalf("a pattern that does not compile is never skipped: %v", err)
 	}
 }

@@ -140,7 +140,7 @@ specsync pr open [-confirm <name>] [-push] [-sync] [-dry-run]
 
 `prep` fails on the default branch, a dirty tree, open tasks, an invalid change, a stale branch, unstamped gates
 or an oversized diff, and reports an already-open request. `open` refuses a second request and title or body
-lines matching `pr.forbid_title` / `pr.forbid_body`; `-push` pushes first through the `save -push` guards, and
+lines matching `pr.forbid_title` / `pr.forbid_body` (case-insensitive patterns, matched per line); `-push` pushes first through the `save -push` guards, and
 `-sync` sets the change to `in-review` and syncs it after the request exists.
 
 ## pr-body

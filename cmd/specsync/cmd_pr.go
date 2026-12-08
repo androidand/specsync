@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -197,7 +198,8 @@ func (cm *prCmd) open(ctx context.Context, cwd string, ways specsync.Ways, chang
 	}
 	branch := branchName(ctx, cwd, "HEAD")
 	if *cm.push {
-		if err := specsync.PushGuards(ctx, cwd, branch, false, openRequestFor("")); err != nil {
+		hint := "push it yourself (specsync save -push -push-to-request), then run pr open without -push"
+		if err := specsync.PushGuardsHint(ctx, cwd, branch, false, requestFromPrep(rep), hint); err != nil {
 			return err
 		}
 		if *cm.dryRun {
@@ -244,22 +246,38 @@ func (cm *prCmd) open(ctx context.Context, cwd string, ways specsync.Ways, chang
 	return nil
 }
 
+// requestFromPrep answers the push guards' open-request question from prep's
+// request check, so the lookup is not run twice.
+func requestFromPrep(rep specsync.PrepReport) func(context.Context, string) (int, error) {
+	return func(context.Context, string) (int, error) {
+		for _, c := range rep.Checks {
+			if c.Name != "request" {
+				continue
+			}
+			if c.Status == "skipped" {
+				return 0, errors.New(strings.TrimPrefix(c.Detail, specsync.RequestUnknown))
+			}
+			return 0, nil
+		}
+		return 0, errors.New("not checked")
+	}
+}
+
 // markInReview sets the change's stage to in-review, then syncs the change so
 // its issue shows the new stage.
 func (cm *prCmd) markInReview(ctx context.Context, change *specsync.Change) error {
-	meta, err := specsync.LoadChangeMetadata(change.Dir)
-	if err != nil {
-		return err
-	}
-	if meta == nil {
-		meta = &specsync.ChangeMetadata{Version: 1}
-	}
+	meta := changeMetadata(change)
 	stage := specsync.StageInReview
 	meta.Stage = &stage
-	if err := specsync.SaveChangeMetadata(change.Dir, *meta); err != nil {
+	if err := specsync.SaveChangeMetadata(change.Dir, meta); err != nil {
 		return err
 	}
+	_ = os.Remove(filepath.Join(change.Dir, ".status")) // legacy stage file, as set-stage does
 	fmt.Printf("specsync: %s → %s\n", change.Slug, stage)
+	metaPath := filepath.Join(change.Dir, ".specsync", "metadata.json")
+	if exec.CommandContext(ctx, "git", "-C", change.Dir, "ls-files", "--error-unmatch", "--", metaPath).Run() == nil {
+		fmt.Printf("specsync: %s is tracked and now changed: commit it (specsync save) before the next pr prep\n", metaPath)
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		return err

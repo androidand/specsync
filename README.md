@@ -806,8 +806,8 @@ change nothing then. See `docs/flow-verbs.md` for moving a personal script onto 
 - `specsync pr prep` checks the branch is not the default branch, a clean tree, tasks, `validate` of the change,
   freshness, the gate stamp and the size budget, and reports an already-open pull request with its URL; `specsync pr open`
   creates the pull request with the generated short body once prep passes, no request is open and every `pr.confirm` entry is given with `-confirm`.
-  It refuses a title or body line matching `pr.forbid_title` or `pr.forbid_body` (case-insensitive regular expressions), or a
-  body trailer `save.forbid_trailers` forbids. `-push` pushes the branch first with the guards of `save -push`; `-sync` sets
+  It refuses a title or body line matching `pr.forbid_title` or `pr.forbid_body` (case-insensitive regular expressions,
+  each matched against one line at a time), or a body trailer `save.forbid_trailers` forbids. `-push` pushes the branch first with the guards of `save -push`; `-sync` sets
   the change to `in-review` and syncs it once the request exists.
 
 ### Keep issue and PR text short

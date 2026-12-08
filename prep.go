@@ -79,6 +79,8 @@ func PreparePR(ctx context.Context, o PrepOptions) (PrepReport, error) {
 		add("branch", "fail", "HEAD is detached: check out a branch")
 	case IsDefaultBranch(ctx, o.Dir, branch):
 		add("branch", "fail", branch+" is the default branch: work on a branch of its own")
+	case o.Base != "" && branch == strings.TrimPrefix(o.Base, "origin/"):
+		add("branch", "fail", branch+" is the base of the pull request: work on a branch of its own")
 	default:
 		add("branch", "pass", branch)
 	}
@@ -183,7 +185,7 @@ func PreparePR(ctx context.Context, o PrepOptions) (PrepReport, error) {
 	if o.OpenRequest != nil && rep.Checks[0].Status == "pass" {
 		switch r, err := o.OpenRequest(ctx, branch); {
 		case err != nil:
-			add("request", "skipped", "could not tell whether a pull request is open: "+err.Error())
+			add("request", "skipped", RequestUnknown+err.Error())
 		case r.Number > 0:
 			add("request", "info", fmt.Sprintf("#%d is already open: %s", r.Number, r.URL))
 		default:
@@ -225,15 +227,18 @@ func budgetOverride(b Budget, o PrepOptions, env string) string {
 	return strings.Join(how, "; ")
 }
 
+// RequestUnknown starts the detail of a request check whose lookup failed.
+const RequestUnknown = "could not tell whether a pull request is open: "
+
 // CheckPRText refuses a title or body that `specsync pr open` must not send:
 // a line matching pr.forbid_title or pr.forbid_body (case-insensitive), or a
 // body trailer save.forbid_trailers forbids. The error names the line.
 func CheckPRText(title, body string, w Ways) error {
-	if line, p := forbiddenLine(title, w.PR.ForbidTitle); p != "" {
-		return fmt.Errorf("the title %q matches %q (pr.forbid_title in %s)", line, p, SpecSyncConfigPath)
+	if line, p, err := forbiddenLine(title, w.PR.ForbidTitle); err != nil || p != "" {
+		return forbidErr("the title", "pr.forbid_title", line, p, err)
 	}
-	if line, p := forbiddenLine(body, w.PR.ForbidBody); p != "" {
-		return fmt.Errorf("the body line %q matches %q (pr.forbid_body in %s)", line, p, SpecSyncConfigPath)
+	if line, p, err := forbiddenLine(body, w.PR.ForbidBody); err != nil || p != "" {
+		return forbidErr("the body line", "pr.forbid_body", line, p, err)
 	}
 	for _, line := range strings.Split(body, "\n") {
 		if t := forbiddenTrailer(line, w.Save.ForbidTrailers); t != "" {
@@ -243,14 +248,31 @@ func CheckPRText(title, body string, w Ways) error {
 	return nil
 }
 
-func forbiddenLine(text string, patterns []string) (line, pattern string) {
+func forbidErr(what, key, line, pattern string, err error) error {
+	if err != nil {
+		return fmt.Errorf("%s in %s does not compile: %w", key, SpecSyncConfigPath, err)
+	}
+	return fmt.Errorf("%s %q matches %q (%s in %s)", what, line, pattern, key, SpecSyncConfigPath)
+}
+
+// forbiddenLine finds the first line of text that matches one of patterns,
+// each a case-insensitive regular expression matched per line.
+func forbiddenLine(text string, patterns []string) (line, pattern string, err error) {
+	var res []*regexp.Regexp
+	for _, p := range patterns {
+		re, err := regexp.Compile("(?i)" + p)
+		if err != nil {
+			return "", "", err
+		}
+		res = append(res, re)
+	}
 	for _, l := range strings.Split(text, "\n") {
 		l = strings.TrimRight(l, "\r")
-		for _, p := range patterns {
-			if re, err := regexp.Compile("(?i)" + p); err == nil && re.MatchString(l) {
-				return l, p
+		for i, re := range res {
+			if re.MatchString(l) {
+				return l, patterns[i], nil
 			}
 		}
 	}
-	return "", ""
+	return "", "", nil
 }

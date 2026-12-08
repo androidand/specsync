@@ -124,7 +124,43 @@ func TestPrOpenPushPushesANewBranchWithAnUpstreamThenCreates(t *testing.T) {
 	}
 }
 
-func TestPrOpenSyncMarksTheChangeInReviewAfterTheRequestExists(t *testing.T) {
+// withFailingGh puts a gh first on PATH that logs every call to ghLog, creates a
+// request on `pr create` and fails every other call.
+func withFailingGh(t *testing.T, env []string, ghLog string) []string {
+	t.Helper()
+	bin := t.TempDir()
+	stub := "#!/bin/sh\necho \"$@\" >> " + ghLog + "\ncase \"$1 $2\" in\n  \"pr create\") cat >/dev/null; echo https://github.com/acme/app/pull/9 ;;\n  *) echo offline >&2; exit 1 ;;\nesac\n"
+	os.WriteFile(filepath.Join(bin, "gh"), []byte(stub), 0o755)
+	return append(env, "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func TestPrOpenPushWhenTheRequestLookupFailsGivesAHintPrCanFollow(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	repo, env, ghLog := prRepo(t, "flow: minimal\n")
+	env = withFailingGh(t, env, ghLog)
+	gitIn(t, repo, "checkout", "-q", "-b", "feat/add-x-2")
+	out, err := runIn(t, bin, repo, env, "pr", "open", "-change", "add-x", "-push")
+	if err == nil || !strings.Contains(out, "cannot tell whether a pull request is open") || !strings.Contains(out, "pr open without -push") || strings.Contains(out, "pass -push-to-request") {
+		t.Fatalf("err=%v\n%s", err, out)
+	}
+	if created(t, ghLog) || remoteHas(t, repo, "feat/add-x-2") {
+		t.Fatal("nothing may be pushed or created")
+	}
+	if b, _ := os.ReadFile(ghLog); strings.Count(string(b), "pr list") != 1 {
+		t.Fatalf("the push guards reuse prep's lookup instead of asking again:\n%s", b)
+	}
+}
+
+func TestPrPrepFailsWhenTheBranchIsItsOwnBase(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	repo, env, _ := prRepo(t, "flow: minimal\n")
+	out, err := runIn(t, bin, repo, env, "pr", "prep", "-base", "feat/add-x")
+	if err == nil || !strings.Contains(out, "base of the pull request") {
+		t.Fatalf("err=%v\n%s", err, out)
+	}
+}
+
+func TestPrOpenSyncMarksTheChangeInReviewAndReportsAFailedSyncAfterTheRequestExists(t *testing.T) {
 	bin := buildSpecsyncBinary(t)
 	repo, env, ghLog := prRepo(t, "flow: minimal\n")
 	out, err := runIn(t, bin, repo, env, "pr", "open", "-sync", "-dry-run")
@@ -135,18 +171,22 @@ func TestPrOpenSyncMarksTheChangeInReviewAfterTheRequestExists(t *testing.T) {
 	if _, statErr := os.Stat(meta); statErr == nil {
 		t.Fatal("a dry run sets no stage")
 	}
+	os.MkdirAll(filepath.Dir(meta), 0o755)
+	os.WriteFile(meta, []byte(`{"version":1,"stage":"active"}`+"\n"), 0o644)
+	commitAll(t, repo, "track the stage file")
+	gitIn(t, repo, "push", "-q")
+	env = withFailingGh(t, env, ghLog)
 	out, err = runIn(t, bin, repo, env, "pr", "open", "-sync")
-	if !strings.Contains(out, "pull/9") || !created(t, ghLog) {
-		t.Fatalf("the request is created first: err=%v\n%s", err, out)
+	if err == nil || !strings.Contains(out, "pull/9") || !strings.Contains(out, "the pull request was created, but -sync failed") || !created(t, ghLog) {
+		t.Fatalf("a failed sync is reported, non-zero, after the request exists: err=%v\n%s", err, out)
 	}
 	if b, _ := os.ReadFile(meta); !strings.Contains(string(b), `"in-review"`) {
 		t.Fatalf("stage not set: %s\n%s", b, out)
 	}
-	if err != nil && !strings.Contains(out, "the pull request was created, but -sync failed") {
-		t.Fatalf("a sync failure is reported after the request exists: err=%v\n%s", err, out)
+	if !strings.Contains(out, "is tracked and now changed") {
+		t.Fatalf("a tracked stage file must be called out:\n%s", out)
 	}
-	log, _ := os.ReadFile(ghLog)
-	if i := strings.Index(string(log), "pr create"); i < 0 || !strings.Contains(string(log)[i:], "issue") {
-		t.Fatalf("the change is synced after the request is created:\n%s", log)
+	if i := strings.Index(out, "pull/9"); i > strings.Index(out, "in-review") {
+		t.Fatalf("the stage is set only after the request exists:\n%s", out)
 	}
 }
