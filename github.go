@@ -1226,9 +1226,15 @@ func (p *GitHubProvider) AddBlockedByRef(ctx context.Context, issue, blocker Ref
 
 // IsSubIssue reports whether child is already nested under parent.
 func (p *GitHubProvider) IsSubIssue(ctx context.Context, parent, child Ref) (bool, error) {
+	got, err := p.ParentIssue(ctx, child)
+	return got != "" && got == parent.URL, err
+}
+
+// ParentIssue returns the URL of child's parent issue, or "" when it has none.
+func (p *GitHubProvider) ParentIssue(ctx context.Context, child Ref) (string, error) {
 	owner, repo, number, err := parseIssueURL(child.URL)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	query := `
 		query($owner: String!, $repo: String!, $number: Int!) {
@@ -1252,9 +1258,12 @@ func (p *GitHubProvider) IsSubIssue(ctx context.Context, parent, child Ref) (boo
 	}
 	if err := p.graphql(ctx, "readParent", query, &out,
 		"-f", "owner="+owner, "-f", "repo="+repo, "-F", fmt.Sprintf("number=%d", number)); err != nil {
-		return false, err
+		return "", err
 	}
-	return out.Repository.Issue.Parent != nil && out.Repository.Issue.Parent.URL == parent.URL, nil
+	if out.Repository.Issue.Parent == nil {
+		return "", nil
+	}
+	return out.Repository.Issue.Parent.URL, nil
 }
 
 // BlockedByRefs lists the issues that block issue.

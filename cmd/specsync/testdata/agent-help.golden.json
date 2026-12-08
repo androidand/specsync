@@ -734,7 +734,8 @@
       ],
       "safety_rules": [
         "Use -dry-run to preview before creating or editing issues",
-        "Re-running with the same title converges onto the existing epic instead of duplicating it"
+        "Re-running with the same title converges onto the existing epic instead of duplicating it",
+        "Where the tracker has sub-issues, children become sub-issues of the epic; a child that already has another parent is never moved and gets a ## Related backlink instead"
       ],
       "examples": [
         "specsync epic 'Q3 auth rework' --child my-change --child other-org/other-repo#42 --dry-run",

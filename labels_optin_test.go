@@ -422,6 +422,7 @@ func TestRelatedEditLeavesTheChildsLabelsUntouched(t *testing.T) {
 		t.Run(fmt.Sprintf("labels=%v", labels), func(t *testing.T) {
 			gh := newFakeGH()
 			child := gh.seed(marker("child")+"\n\nchild body", "specsync", "stage:active", "type:docs")
+			gh.failLinks = 1 // refused nest: the child gets a Related backlink
 			_, err := Epic(context.Background(), EpicOptions{
 				OpenSpecDir:      t.TempDir(),
 				Title:            "Q3 auth rework",

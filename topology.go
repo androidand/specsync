@@ -463,6 +463,23 @@ func BuildTopology(ctx context.Context, opts TopologyOptions) (*Topology, error)
 		}
 	}
 
+	// isEpicRef asks the tracker once per issue whether it is an epic. A gh
+	// failure marks gh as down for the rest of the run.
+	isEpicRef := func(ref Ref) (bool, error) {
+		cacheKey := ref.Provider + "#" + ref.ID
+		if isEpic, cached := epicLabel[cacheKey]; cached {
+			return isEpic, nil
+		}
+		isEpic, err := epics.isEpic(ctx, repoFromKey(ref.Provider), ref.ID)
+		if err != nil {
+			ghDown = true
+			addStatus("gh unavailable: issue state omitted")
+			return false, err
+		}
+		epicLabel[cacheKey] = isEpic
+		return isEpic, nil
+	}
+
 	var rows []ChangeTopology
 	for _, l := range all {
 		c := l.change
@@ -533,6 +550,20 @@ func BuildTopology(ctx context.Context, opts TopologyOptions) (*Topology, error)
 			row.RequestsUnknown = requestsUnknown(row.Repo) // a request could exist for the issue, but was not looked up
 		}
 
+		// A change's epic is its issue's native parent when that parent is an
+		// epic; the "## Related" links below are the fallback. A parent that
+		// cannot be read (no sub-issues on this tracker) just falls back.
+		if row.Issue != nil && !ghDown && repoFromKey(row.Issue.Provider) != "" {
+			gh := NewGitHubProviderFuncWithRepo(repoFromKey(row.Issue.Provider), opts.run)
+			if parent, err := gh.ParentIssue(ctx, Ref{URL: row.Issue.URL}); err == nil && parent != "" {
+				if pref := refFromURL(parent); pref.ID != "" {
+					if isEpic, err := isEpicRef(*pref); err == nil && isEpic {
+						row.Epic = parent
+					}
+				}
+			}
+		}
+
 		for _, link := range c.Links {
 			if slug, known := urlToSlug[link.URL]; known {
 				row.Linked = append(row.Linked, slug)
@@ -546,25 +577,17 @@ func BuildTopology(ctx context.Context, opts TopologyOptions) (*Topology, error)
 				continue
 			}
 			// An unresolved related URL might be the change's coordination
-			// epic (specsync epic never writes a local link back to the
-			// child, only a remote "## Related" edit — see epic.go). Confirm
-			// via the epic's identity marker (or its legacy "type:epic"
-			// label) rather than guessing from text, since a sibling link
-			// renders identically.
+			// epic (without sub-issues, specsync epic never writes a local
+			// link back to the child, only a remote "## Related" edit — see
+			// epic.go). Confirm via the epic's identity marker (or its legacy
+			// "type:epic" label) rather than guessing from text, since a
+			// sibling link renders identically.
 			if ref == nil || ref.ID == "" || ref.Provider == "" {
 				continue
 			}
-			cacheKey := ref.Provider + "#" + ref.ID
-			isEpic, cached := epicLabel[cacheKey]
-			if !cached {
-				var err error
-				isEpic, err = epics.isEpic(ctx, repoFromKey(ref.Provider), ref.ID)
-				if err != nil {
-					ghDown = true
-					addStatus("gh unavailable: issue state omitted")
-					continue
-				}
-				epicLabel[cacheKey] = isEpic
+			isEpic, err := isEpicRef(*ref)
+			if err != nil {
+				continue
 			}
 			if isEpic {
 				row.Epic = link.URL

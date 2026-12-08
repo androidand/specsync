@@ -54,6 +54,15 @@ type EpicChildResult struct {
 	Repo   string // "owner/name", resolved
 	Ref    Ref
 	Synced bool // true if a slug child had no ref yet and was synced by this run
+
+	// SubIssue is "attached", "already attached" or, on a dry run, "would
+	// attach" when the child is (to be) a native sub-issue of the epic; ""
+	// when it is wired through a "## Related" backlink instead.
+	SubIssue string
+	// Fallback says why a child got a "## Related" backlink although the
+	// provider has sub-issues: the tracker refused to nest it, or it already
+	// has another parent, which specsync never changes.
+	Fallback string
 }
 
 // EpicResult reports what an epic run did.
@@ -69,17 +78,6 @@ type EpicResult struct {
 	// Type is the issue type a new epic was (or, on a dry run, would be)
 	// given; "" when the repo does not offer the mapped type or refused it.
 	Type string
-}
-
-// SubIssueAttacher is an optional, type-asserted provider capability for
-// attaching native GitHub sub-issues to a parent issue. It is reserved for
-// epic-and-subissue-projection: once a provider implements it, Epic attaches
-// children as native sub-issues instead of degrading to a managed
-// "## Related" cross-link. No provider implements it yet, so Epic always
-// takes the degraded path today — this seam exists so that capability can
-// slot in later without restructuring the caller.
-type SubIssueAttacher interface {
-	AttachSubIssue(ctx context.Context, parent, child Ref) error
 }
 
 // Epic creates or converges an epic coordination issue and wires every
@@ -139,7 +137,13 @@ func Epic(ctx context.Context, opts EpicOptions) (*EpicResult, error) {
 		return nil, fmt.Errorf("find existing epic: %w", err)
 	}
 
-	body := UpsertRelatedSection(epicBaseBody(opts.Title), childRefs)
+	// With native sub-issues the tracker shows the children itself, so the
+	// epic gets no "## Related" list duplicating them.
+	nester, nests := opts.EpicProvider.(SubIssueNester)
+	body := epicBaseBody(opts.Title, nests)
+	if !nests {
+		body = UpsertRelatedSection(body, childRefs)
+	}
 	// A new epic gets the Epic type where the repo offers it; its kind label
 	// only under the -labels opt-in and without the type. A provider with the
 	// KindTyper capability decides both when it creates the epic; one without
@@ -174,18 +178,35 @@ func Epic(ctx context.Context, opts EpicOptions) (*EpicResult, error) {
 		result.Type = pushedRef.ItemType
 	}
 
-	// Wire each child back to the epic: native sub-issues once a provider
-	// implements SubIssueAttacher (epic-and-subissue-projection), degrading
-	// to a managed "## Related" backlink otherwise.
+	// Wire each child to the epic: as a native sub-issue when the provider
+	// has them, else (or when the child cannot be nested) through a
+	// "## Related" backlink on the child.
 	for i, c := range children {
-		childProvider := opts.ChildProviderFor(c.Repo)
-		if attacher, ok := childProvider.(SubIssueAttacher); ok {
-			if err := attacher.AttachSubIssue(ctx, pushedRef, c.Ref); err != nil {
-				return nil, fmt.Errorf("attach sub-issue %s: %w", c.Ref.URL, err)
+		if nests {
+			if opts.DryRun {
+				result.Children[i].SubIssue = "would attach"
+				continue
 			}
-			continue
+			parent, err := nester.ParentIssue(ctx, c.Ref)
+			if err != nil {
+				return nil, fmt.Errorf("read parent of %s: %w", c.Ref.URL, err)
+			}
+			switch {
+			case parent == pushedRef.URL:
+				result.Children[i].SubIssue = "already attached"
+				continue
+			case parent != "":
+				result.Children[i].Fallback = "already a sub-issue of " + parent
+			default:
+				if err := nester.LinkSubIssue(ctx, pushedRef, c.Ref); err != nil {
+					result.Children[i].Fallback = "tracker refused to nest it: " + err.Error()
+				} else {
+					result.Children[i].SubIssue = "attached"
+					continue
+				}
+			}
 		}
-		updated, err := PushRelatedEdit(ctx, childProvider, c.Ref, c.Slug, []Ref{pushedRef})
+		updated, err := PushRelatedEdit(ctx, opts.ChildProviderFor(c.Repo), c.Ref, c.Slug, []Ref{pushedRef})
 		if err != nil {
 			return nil, fmt.Errorf("wire child %s to epic: %w", c.Ref.URL, err)
 		}
@@ -243,16 +264,21 @@ func classifyChild(ctx context.Context, arg, openspecDir, repo string, dryRun, l
 }
 
 // epicBaseBody is the fixed prose portion of an epic's roll-up body — the
-// part before the managed "## Related" section that lists its children.
+// part before the managed "## Related" section that lists its children when
+// the provider has no sub-issues.
 // There is no proposal.md for an epic (it is not a spec); this whole body is
 // specsync-owned and regenerated in full on every `specsync epic` run, so a
 // manual edit to it is overwritten on the next run.
-func epicBaseBody(title string) string {
+func epicBaseBody(title string, subIssues bool) string {
+	where := "in the Related section below"
+	if subIssues {
+		where = "as sub-issues"
+	}
 	return fmt.Sprintf(
 		"Coordination epic for **%s**, created by `specsync epic`.\n\n"+
 			"This body is regenerated on every run — manual edits are overwritten. "+
-			"Children are tracked in the Related section below.",
-		title,
+			"Children are tracked %s.",
+		title, where,
 	)
 }
 
@@ -273,9 +299,9 @@ func stripLeadingMarker(body string) string {
 	return strings.TrimLeft(trimmed[idx+len("-->"):], "\n")
 }
 
-// PushRelatedEdit fetches an existing issue by ref, upserts a managed
-// "## Related" section listing others, and pushes the edited body back — the
-// reference-edit sequence shared by `link`'s issue-reference path and
+// PushRelatedEdit fetches an existing issue by ref, adds others to its
+// "## Related" section (keeping the entries already there), and pushes the
+// edited body back — the reference-edit sequence shared by `link`'s issue-reference path and
 // `epic`'s child wiring, so neither duplicates the other's ~15 lines. slug is
 // the real change slug when ref is a change's own issue (preserving its
 // identity marker), or "" for a bare issue reference with no local change.
@@ -288,7 +314,7 @@ func PushRelatedEdit(ctx context.Context, provider WorkProvider, ref Ref, slug s
 	if err != nil {
 		return Ref{}, fmt.Errorf("fetch issue %s: %w", ref.URL, err)
 	}
-	edited := UpsertRelatedSection(stripLeadingMarker(item.Body), others)
+	edited := addRelated(stripLeadingMarker(item.Body), others)
 	// The edit only touches the body: the child's labels are someone else's
 	// (its own sync's, or the team's), so they are left exactly as they are.
 	workItem := WorkItem{
@@ -298,4 +324,36 @@ func PushRelatedEdit(ctx context.Context, provider WorkProvider, ref Ref, slug s
 		KeepLabels: true,
 	}
 	return provider.Push(ctx, workItem, &ref)
+}
+
+// addRelated adds refs to body's "## Related" section, keeping the entries
+// already listed there and skipping a ref that is already among them.
+func addRelated(body string, refs []Ref) string {
+	var lines []string
+	const header = "\n\n## Related\n\n"
+	if idx := strings.Index(body, header); idx >= 0 {
+		block := body[idx+len(header):]
+		if end := strings.Index(block, "\n\n## "); end >= 0 {
+			block = block[:end]
+		}
+		for _, l := range strings.Split(block, "\n") {
+			if strings.TrimSpace(l) != "" {
+				lines = append(lines, l)
+			}
+		}
+	}
+	added := false
+	for _, r := range refs {
+		line := "- " + refLabel(r)
+		if !slices.ContainsFunc(lines, func(l string) bool {
+			return strings.Contains(l, "("+r.URL+")") || strings.TrimPrefix(strings.TrimSpace(l), "- ") == r.URL
+		}) {
+			lines = append(lines, line)
+			added = true
+		}
+	}
+	if !added {
+		return body
+	}
+	return upsertSection(body, "## Related", lines)
 }

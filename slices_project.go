@@ -6,13 +6,23 @@ import (
 	"strings"
 )
 
+// SubIssueNester is an optional provider capability: nest one issue under
+// another as a native sub-issue and read a child's parent back, so a run can
+// skip what is already nested and never re-parent. Slices and epic children
+// use it; a provider without it lists them in an issue body instead.
+type SubIssueNester interface {
+	LinkSubIssue(ctx context.Context, parent, child Ref) error
+	IsSubIssue(ctx context.Context, parent, child Ref) (bool, error)
+	// ParentIssue returns the URL of child's parent issue, or "" when it has none.
+	ParentIssue(ctx context.Context, child Ref) (string, error)
+}
+
 // SliceProjector is an optional provider capability: nest one issue under
 // another as a sub-issue, record that one issue is blocked by another, and read
 // both back so a run can skip what already exists. A provider without it gets
 // the slices listed in the change's issue body.
 type SliceProjector interface {
-	LinkSubIssue(ctx context.Context, parent, child Ref) error
-	IsSubIssue(ctx context.Context, parent, child Ref) (bool, error)
+	SubIssueNester
 	AddBlockedByRef(ctx context.Context, issue, blocker Ref) error
 	BlockedByRefs(ctx context.Context, issue Ref) ([]Ref, error)
 }
