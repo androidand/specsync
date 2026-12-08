@@ -16,12 +16,11 @@ type is always the default even for a bug. Slugs turn letters such as å, ä, ö
   exists for the change under another type is resumed, not replaced by a second one.
 - `slugify` folds Latin letters with diacritics to their base letter (å→a, ö→o, é→e) before replacing other
   characters, so `Översikt` becomes `oversikt`. Existing change folders keep their names: `pull`, `IssueSlug` and
-  `spinoff` also try the old unfolded slug. The epic marker `epic:<slug>` does not yet: an epic made before this change
-  is not found by `epic -title` and a second one would be created (follow-up, see tasks.md).
+  `spinoff` also try the old unfolded slug, and `epic -title` finds an epic whose marker carries it.
 
 ## Out of scope
 
-Reopening issues; other trackers' states beyond open and closed; the epic marker lookup (follow-up).
+Reopening issues; other trackers' states beyond open and closed.
 
 ## Release note
 

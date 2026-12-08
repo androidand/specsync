@@ -139,6 +139,19 @@ func Epic(ctx context.Context, opts EpicOptions) (*EpicResult, error) {
 	if err != nil {
 		return nil, fmt.Errorf("find existing epic: %w", err)
 	}
+	// An epic made before diacritics were folded carries the old slug: find it
+	// by that and keep it, so a re-run converges instead of minting a second epic.
+	if old := "epic:" + unfoldedSlug(opts.Title); epicRef == nil && old != epicSlug {
+		epicRef, err = findWithRetry(ctx, func(ctx context.Context) (*Ref, error) {
+			return opts.EpicProvider.Find(ctx, old)
+		})
+		if err != nil {
+			return nil, fmt.Errorf("find existing epic: %w", err)
+		}
+		if epicRef != nil {
+			epicSlug = old
+		}
+	}
 
 	// A new epic gets the Epic type where the repo offers it; its kind label
 	// only under the -labels opt-in and without the type. A provider with the
