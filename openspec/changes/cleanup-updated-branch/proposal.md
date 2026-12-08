@@ -11,9 +11,11 @@ cache.
 ## What
 
 - A merged request whose head contains the local head proves the work is in the base. specsync checks this locally when
-  it has the request head, else reads GitHub's compare API.
+  it has the request head, else reads GitHub's compare API. It is asked only when nothing cheaper proves the work, and
+  never for a branch that was reset, whose discarded commits would go with it.
 - When the request listing fails with a gateway error or a GraphQL timeout, specsync lists all states without check
-  rollups and the open requests with them.
+  rollups and the open requests with them. If that listing fails too, the open requests' checks are unknown, never
+  read as green.
 - A top-level `*.tsbuildinfo` file no longer blocks cleanup, like `dist` or `node_modules`.
 
 ## Out of scope

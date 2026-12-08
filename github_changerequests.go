@@ -80,7 +80,10 @@ func (p *GitHubProvider) ChangeRequests(ctx context.Context) (ChangeRequestSet, 
 	at := map[int]int{}
 	for _, r := range all {
 		at[r.Number] = len(set.Requests)
-		set.Requests = append(set.Requests, r.toChangeRequest())
+		cr := r.toChangeRequest()
+		// Listed without check rollups: an open request's checks stay unknown unless the open listing below fills them.
+		cr.Checks.Unknown = light && cr.State == "open"
+		set.Requests = append(set.Requests, cr)
 	}
 	if set.Truncated || light {
 		if open, err := p.listChangeRequests(ctx, "open", limit, true); err == nil {

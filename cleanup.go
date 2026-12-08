@@ -156,7 +156,6 @@ func classifyCleanup(ctx context.Context, row ChangeTopology, opts CleanupOption
 	remotes := remoteNames(ctx, row.Store)
 	mergedRequest := pr != nil && pr.State == "merged" && pr.HeadSHA != "" && baseIsRequestBase(ls.Base, pr.Base, remotes)
 	sameHead := mergedRequest && ls.Head == pr.HeadSHA
-	mergedHead := sameHead || (mergedRequest && opts.requestContainsHead(ctx, row))
 	inBase := false
 	if ls.Base != "" {
 		if _, err := gitIn(ctx, row.Worktree, "merge-base", "--is-ancestor", ls.Head, ls.Base); err == nil {
@@ -165,6 +164,9 @@ func classifyCleanup(ctx context.Context, row ChangeTopology, opts CleanupOption
 	}
 	hasCommit, resetFrom := branchReflog(ctx, row.Worktree, row.Branch)
 	ownCommits := inBase && hasCommit && resetFrom == ""
+	// A request head that contains the local head proves the work only when nothing cheaper does, and never
+	// after a reset: commits made and then reset away would be lost with the branch.
+	mergedHead := sameHead || (mergedRequest && !ownCommits && resetFrom == "" && opts.requestContainsHead(ctx, row))
 	unpushed := unpushedCommits(ctx, row.Worktree, ls, mergedHead)
 
 	closedUnmerged := pr != nil && pr.State == "closed"

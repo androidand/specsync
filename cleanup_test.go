@@ -137,16 +137,42 @@ func TestCleanupNotCandidate_CommitAfterTheMergeIsNamed(t *testing.T) {
 
 func TestCleanupCandidate_RequestHeadUpdatedAfterTheLastPush(t *testing.T) {
 	f := newCleanupFixture(t)
-	local := f.head()
-	gitOutT(t, f.wt, "commit", "-q", "--allow-empty", "-m", "Merge branch 'main' into feat/42-thing")
-	updated := f.head()
+	// The forge's "Update branch" commit exists only on the request, so make it without moving the local branch.
+	updated := strings.TrimSpace(gitOutT(t, f.wt, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "Merge branch 'main' into feat/42-thing"))
 	f.squashIntoMain()
-	gitOutT(t, f.wt, "reset", "-q", "--hard", local)
 	row := f.row(&ChangeRequest{Number: 7, State: "merged", Base: "main", HeadSHA: updated})
 	row.Local.Upstream, row.Local.UpstreamGone = "origin/feat/42-thing", true
 	it := only(t, plan(t, []ChangeTopology{row}, nil))
 	if it.Status != CleanupCandidate || !strings.Contains(it.Reason, "contains this one") {
 		t.Fatalf("a head the merged request contains is finished work: %+v", it)
+	}
+}
+
+func TestCleanupNotCandidate_ContainedHeadAfterAReset(t *testing.T) {
+	f := newCleanupFixture(t)
+	first := f.head()
+	writeCommit(t, f.wt, "b.txt", "second")
+	requestHead := f.head()
+	f.squashIntoMain()
+	writeCommit(t, f.wt, "c.txt", "local only, never pushed")
+	gitOutT(t, f.wt, "reset", "-q", "--hard", first)
+	row := f.row(&ChangeRequest{Number: 7, State: "merged", Base: "main", HeadSHA: requestHead})
+	row.Local.Upstream, row.Local.UpstreamGone = "origin/feat/42-thing", true
+	if it := only(t, plan(t, []ChangeTopology{row}, nil)); it.Status == CleanupCandidate {
+		t.Fatalf("a reset branch may have lost commits; containment must not prove it: %+v", it)
+	}
+}
+
+func TestCleanupDoesNotAskTheForgeWhenOwnCommitsProveTheWork(t *testing.T) {
+	f := newCleanupFixture(t)
+	gitOutT(t, f.main, "merge", "-q", "--ff-only", "feat/42-thing")
+	row := f.row(&ChangeRequest{Number: 7, State: "merged", Base: "main", HeadSHA: "1111111111111111111111111111111111111111"})
+	asked := false
+	it := only(t, plan(t, []ChangeTopology{row}, func(o *CleanupOptions) {
+		o.RequestContainsHead = func(context.Context, ChangeTopology) bool { asked = true; return false }
+	}))
+	if asked || it.Status != CleanupCandidate {
+		t.Fatalf("commits in the base prove the work without a forge call: %+v (asked %v)", it, asked)
 	}
 }
 

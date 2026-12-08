@@ -55,6 +55,7 @@ type ChangeRequestChecks struct {
 	Fail    int      `json:"fail"`
 	Pending int      `json:"pending"`
 	Failing []string `json:"failing,omitempty"` // names of failing checks, sorted
+	Unknown bool     `json:"unknown,omitempty"` // the forge did not report checks; zero counts mean nothing
 }
 
 // ChangeRequestSize is the size the provider reports.
@@ -169,7 +170,7 @@ var attentionRules = []struct {
 	}},
 	{"ready-to-merge", func(_ *LocalState, cr *ChangeRequest) bool {
 		return isOpen(cr) && !cr.Draft && cr.ReviewDecision == "approved" && cr.Checks.Fail == 0 &&
-			cr.Checks.Pending == 0 && cr.Mergeable == "mergeable" &&
+			cr.Checks.Pending == 0 && !cr.Checks.Unknown && cr.Mergeable == "mergeable" &&
 			cr.UnresolvedThreads != nil && *cr.UnresolvedThreads == 0
 	}},
 }

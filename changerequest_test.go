@@ -162,6 +162,25 @@ func TestGitHubChangeRequests_GatewayTimeoutFallsBackWithoutChecks(t *testing.T)
 	}
 }
 
+func TestGitHubChangeRequests_ChecksUnknownWhenTheOpenListingAlsoFails(t *testing.T) {
+	ok := fakeGHJSON(prListFixture, nil)
+	p := NewGitHubProviderFuncWithRepo("acme/portal", func(ctx context.Context, args ...string) (string, error) {
+		if args[0] == "pr" && strings.Contains(strings.Join(args, " "), "statusCheckRollup") {
+			return "", errors.New("HTTP 504: 504 Gateway Timeout (https://api.github.com/graphql)")
+		}
+		return ok(ctx, args...)
+	})
+	crs, err := p.ChangeRequests(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range crs.Requests {
+		if c.Checks.Unknown != (c.State == "open") {
+			t.Fatalf("open requests listed without checks have unknown checks, others not: %+v", c)
+		}
+	}
+}
+
 func TestIsGatewayFailure(t *testing.T) {
 	for msg, want := range map[string]bool{
 		"HTTP 502: Bad Gateway (https://api.github.com/graphql)": true,
@@ -237,6 +256,7 @@ func TestRowAttention_RequestFlags(t *testing.T) {
 	}{
 		{"ready to merge", clean, open(nil), []string{"ready-to-merge"}},
 		{"unknown thread count is not ready", clean, open(func(c *ChangeRequest) { c.UnresolvedThreads = nil }), nil},
+		{"unknown checks are not ready", clean, open(func(c *ChangeRequest) { c.Checks.Unknown = true }), nil},
 		{"ci failing blocks ready", clean, open(func(c *ChangeRequest) { c.Checks.Fail = 1 }), []string{"ci-failing"}},
 		{"pending checks block ready", clean, open(func(c *ChangeRequest) { c.Checks.Pending = 1 }), nil},
 		{"changes requested", clean, open(func(c *ChangeRequest) { c.ReviewDecision = "changes_requested" }), []string{"changes-requested"}},
