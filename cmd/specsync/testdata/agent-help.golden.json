@@ -1713,11 +1713,25 @@
           "description": "path to the openspec/ directory"
         },
         {
+          "name": "push",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "description": "open: push the branch first, with the guards of save -push"
+        },
+        {
           "name": "store",
           "type": "string",
           "required": false,
           "default": "",
           "description": "registered OpenSpec store id to operate on (default: openspec/config.yaml `store:`, else ./openspec)"
+        },
+        {
+          "name": "sync",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "description": "open: after creating the request, set the change's stage to in-review and sync it"
         },
         {
           "name": "title",
@@ -1728,15 +1742,18 @@
         }
       ],
       "safety_rules": [
-        "prep reads and changes nothing; it checks a clean tree, tasks done, current with the base, gates stamped for HEAD and the size budget",
-        "open refuses unless prep passes, the branch is pushed and every pr.confirm entry from openspec/specsync.yml is given with -confirm \u003cname\u003e",
+        "prep reads and changes nothing; it checks the branch is not the default branch, a clean tree, tasks done, the change valid, current with the base, gates stamped for HEAD and the size budget, and reports an open pull request",
+        "open refuses unless prep passes, no pull request is open, the branch is pushed and every pr.confirm entry from openspec/specsync.yml is given with -confirm \u003cname\u003e",
+        "open refuses a title or body line matching pr.forbid_title or pr.forbid_body, or a body trailer save.forbid_trailers forbids, before pushing or creating anything",
         "-confirm oversized acknowledges only a failed size check; no other failed check can be waived",
-        "open never pushes; -dry-run prints the title, body and command and creates nothing"
+        "open pushes only with -push, through the same guards as save -push; -dry-run prints the title, body and command and changes nothing",
+        "-sync sets the change's stage to in-review and syncs it after the request is created; a failure there is reported, the request stays"
       ],
       "examples": [
         "specsync pr prep",
         "specsync pr open -dry-run",
-        "specsync pr open -confirm tests-run -confirm manual-test"
+        "specsync pr open -confirm tests-run -confirm manual-test",
+        "specsync pr open -push -sync"
       ]
     },
     "pr-body": {

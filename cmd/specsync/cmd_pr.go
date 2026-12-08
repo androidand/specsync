@@ -23,6 +23,7 @@ type prCmd struct {
 	title, bodyFile     *string
 	base                *string
 	draft, dryRun       *bool
+	push, sync          *bool
 	asJSON              *bool
 }
 
@@ -38,15 +39,18 @@ func (*prCmd) Spec() Spec {
 		Workflow: AgentCommandWorkflow{Position: "pre-merge", RelatedBefore: []string{"gates", "update"}, RelatedAfter: []string{"status"}},
 		Args:     []Arg{{Name: "verb", Description: "prep (check, read-only) or open (check, then create the pull request)", Required: true}},
 		Safety: []string{
-			"prep reads and changes nothing; it checks a clean tree, tasks done, current with the base, gates stamped for HEAD and the size budget",
-			"open refuses unless prep passes, the branch is pushed and every pr.confirm entry from openspec/specsync.yml is given with -confirm <name>",
+			"prep reads and changes nothing; it checks the branch is not the default branch, a clean tree, tasks done, the change valid, current with the base, gates stamped for HEAD and the size budget, and reports an open pull request",
+			"open refuses unless prep passes, no pull request is open, the branch is pushed and every pr.confirm entry from openspec/specsync.yml is given with -confirm <name>",
+			"open refuses a title or body line matching pr.forbid_title or pr.forbid_body, or a body trailer save.forbid_trailers forbids, before pushing or creating anything",
 			"-confirm oversized acknowledges only a failed size check; no other failed check can be waived",
-			"open never pushes; -dry-run prints the title, body and command and creates nothing",
+			"open pushes only with -push, through the same guards as save -push; -dry-run prints the title, body and command and changes nothing",
+			"-sync sets the change's stage to in-review and syncs it after the request is created; a failure there is reported, the request stays",
 		},
 		Examples: []string{
 			"specsync pr prep",
 			"specsync pr open -dry-run",
 			"specsync pr open -confirm tests-run -confirm manual-test",
+			"specsync pr open -push -sync",
 		},
 	}
 }
@@ -62,6 +66,8 @@ func (cm *prCmd) Flags(fs *flag.FlagSet) {
 	cm.base = fs.String("base", "", "open: the base branch (default: the repository's default branch)")
 	cm.draft = fs.Bool("draft", false, "open: create the pull request as a draft")
 	cm.dryRun = fs.Bool("dry-run", false, "open: show what would be created and create nothing")
+	cm.push = fs.Bool("push", false, "open: push the branch first, with the guards of save -push")
+	cm.sync = fs.Bool("sync", false, "open: after creating the request, set the change's stage to in-review and sync it")
 	cm.asJSON = fs.Bool("json", false, "prep: output as JSON")
 }
 
@@ -109,7 +115,7 @@ func (cm *prCmd) Run(ctx context.Context, args []string) error {
 	if change != nil {
 		line = specsync.BudgetLineForBranch(change.Dir, branchName(ctx, cwd, "HEAD"))
 	}
-	rep, err := specsync.PreparePR(ctx, specsync.PrepOptions{Dir: cwd, Ways: ways, Change: change, BudgetFlag: *cm.budget, BudgetLine: line, Exclude: cm.exclude, Base: baseRef})
+	rep, err := specsync.PreparePR(ctx, specsync.PrepOptions{Dir: cwd, Ways: ways, Change: change, BudgetFlag: *cm.budget, BudgetLine: line, Exclude: cm.exclude, Base: baseRef, OpenRequest: openRequestLookup("")})
 	if err != nil {
 		return err
 	}
@@ -143,6 +149,10 @@ func printPrep(rep specsync.PrepReport) {
 func (cm *prCmd) open(ctx context.Context, cwd string, ways specsync.Ways, change *specsync.Change, rep specsync.PrepReport, base string) error {
 	var blocked []string
 	for _, c := range rep.Checks {
+		if c.Name == "request" && c.Status == "info" {
+			blocked = append(blocked, "a pull request is already open: "+c.Detail)
+			continue
+		}
 		if c.Overridden && !slices.Contains(cm.confirm, "oversized") {
 			blocked = append(blocked, c.Name+": "+c.Detail+" (acknowledge with -confirm oversized)")
 			continue
@@ -172,13 +182,8 @@ func (cm *prCmd) open(ctx context.Context, cwd string, ways specsync.Ways, chang
 	if len(missing) > 0 {
 		return fmt.Errorf("missing confirmation: %s (pass -confirm <name> for each once it is true)", strings.Join(missing, ", "))
 	}
-	ls, err := specsync.CollectLocalState(ctx, cwd, specsync.LocalStateOptions{})
-	if err != nil {
-		return err
-	}
-	branch := branchName(ctx, cwd, "HEAD")
-	if ls.Upstream == "" || ls.Ahead > 0 || ls.UpstreamGone {
-		return fmt.Errorf("%s is not pushed: push it first (specsync save -push), then open", branch)
+	if *cm.sync && change == nil {
+		return fmt.Errorf("-sync needs the change this branch belongs to; pass -change <slug>")
 	}
 	if base == "" {
 		return fmt.Errorf("cannot tell the base branch; pass -base")
@@ -187,12 +192,39 @@ func (cm *prCmd) open(ctx context.Context, cwd string, ways specsync.Ways, chang
 	if err != nil {
 		return err
 	}
+	if err := specsync.CheckPRText(title, body, ways); err != nil {
+		return fmt.Errorf("not opening a pull request: %w", err)
+	}
+	branch := branchName(ctx, cwd, "HEAD")
+	if *cm.push {
+		if err := specsync.PushGuards(ctx, cwd, branch, false, openRequestFor("")); err != nil {
+			return err
+		}
+		if *cm.dryRun {
+			fmt.Printf("DRY RUN — would push %s\n", branch)
+		} else if err := specsync.PushBranch(ctx, cwd, branch); err != nil {
+			return err
+		} else {
+			fmt.Println("specsync: pushed", branch)
+		}
+	} else {
+		ls, err := specsync.CollectLocalState(ctx, cwd, specsync.LocalStateOptions{})
+		if err != nil {
+			return err
+		}
+		if ls.Upstream == "" || ls.Ahead > 0 || ls.UpstreamGone {
+			return fmt.Errorf("%s is not pushed: push it first (specsync save -push, or pr open -push), then open", branch)
+		}
+	}
 	args := []string{"pr", "create", "--title", title, "--body-file", "-", "--base", base, "--head", branch}
 	if *cm.draft {
 		args = append(args, "--draft")
 	}
 	if *cm.dryRun {
 		fmt.Printf("DRY RUN — would run: gh %s\ntitle: %s\n--- body ---\n%s\n", strings.Join(args, " "), title, body)
+		if *cm.sync {
+			fmt.Printf("DRY RUN — would then set %s to %s and sync it\n", change.Slug, specsync.StageInReview)
+		}
 		return nil
 	}
 	cmd := exec.CommandContext(ctx, "gh", args...)
@@ -204,7 +236,41 @@ func (cm *prCmd) open(ctx context.Context, cwd string, ways specsync.Ways, chang
 		return fmt.Errorf("gh pr create: %v: %s", err, strings.TrimSpace(errb.String()))
 	}
 	fmt.Print(out.String())
+	if *cm.sync {
+		if err := cm.markInReview(ctx, change); err != nil {
+			return fmt.Errorf("the pull request was created, but -sync failed: %w", err)
+		}
+	}
 	return nil
+}
+
+// markInReview sets the change's stage to in-review, then syncs the change so
+// its issue shows the new stage.
+func (cm *prCmd) markInReview(ctx context.Context, change *specsync.Change) error {
+	meta, err := specsync.LoadChangeMetadata(change.Dir)
+	if err != nil {
+		return err
+	}
+	if meta == nil {
+		meta = &specsync.ChangeMetadata{Version: 1}
+	}
+	stage := specsync.StageInReview
+	meta.Stage = &stage
+	if err := specsync.SaveChangeMetadata(change.Dir, *meta); err != nil {
+		return err
+	}
+	fmt.Printf("specsync: %s → %s\n", change.Slug, stage)
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	syncArgs := []string{"-change", change.Slug, "-openspec", *cm.openspec}
+	if *cm.storeFlag != "" {
+		syncArgs = append(syncArgs, "-store", *cm.storeFlag)
+	}
+	sync := exec.CommandContext(ctx, exe, syncArgs...)
+	sync.Stdout, sync.Stderr = os.Stdout, os.Stderr
+	return sync.Run()
 }
 
 func (cm *prCmd) titleAndBody(ctx context.Context, change *specsync.Change) (title, body string, err error) {

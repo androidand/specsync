@@ -38,18 +38,29 @@ func stampGates(t *testing.T, clone string) {
 	os.WriteFile(path, []byte(gitFixture(t, clone, "rev-parse", "HEAD")+"\n"), 0o644)
 }
 
+// validChange is a change folder outside the clone with a proposal and the
+// given tasks, so the valid check passes.
+func validChange(t *testing.T, tasks string) *Change {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "add-x")
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "proposal.md"), []byte("# Add x\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "tasks.md"), []byte(tasks), 0o644)
+	return &Change{Slug: "add-x", Dir: dir, TasksMarkdown: tasks}
+}
+
 var withGates = Ways{Gates: []Gate{{Name: "t", Run: "true"}}}
 
 func TestPrepPassesWhenEverythingHolds(t *testing.T) {
 	clone, _ := repoWithOrigin(t)
 	commitFile(t, clone, "x.txt", "x")
 	stampGates(t, clone)
-	change := &Change{TasksMarkdown: "- [x] 1.1 a\n- [x] 1.2 b\n"}
+	change := validChange(t, "- [x] 1.1 a\n- [x] 1.2 b\n")
 	rep := prepFor(t, clone, PrepOptions{Ways: withGates, Change: change})
 	if !rep.Passed {
 		t.Fatalf("%+v", rep)
 	}
-	for _, n := range []string{"tree", "tasks", "fresh", "gates", "size"} {
+	for _, n := range []string{"branch", "tree", "tasks", "valid", "fresh", "gates", "size"} {
 		if checkOf(rep, n).Status != "pass" {
 			t.Errorf("%s: %+v", n, checkOf(rep, n))
 		}
@@ -182,5 +193,89 @@ func TestPrepReportsALoosenedBudgetAsAnOverrideTheCallerMustAcknowledge(t *testi
 		if chk := checkOf(prepFor(t, clone, o), "size"); chk.Overridden {
 			t.Fatalf("a tighter or default budget is not an override: %+v", chk)
 		}
+	}
+}
+
+func TestPrepFailsOnTheDefaultBranchAndADetachedHead(t *testing.T) {
+	clone, _ := repoWithOrigin(t)
+	gitFixture(t, clone, "checkout", "-q", "main")
+	rep := prepFor(t, clone, PrepOptions{})
+	if c := checkOf(rep, "branch"); rep.Passed || c.Status != "fail" || !strings.Contains(c.Detail, "default branch") {
+		t.Fatalf("%+v", rep)
+	}
+	gitFixture(t, clone, "checkout", "-q", "--detach")
+	if c := checkOf(prepFor(t, clone, PrepOptions{}), "branch"); c.Status != "fail" || !strings.Contains(c.Detail, "detached") {
+		t.Fatalf("%+v", c)
+	}
+}
+
+func TestPrepValidatesTheMatchedChangeAndIsNAWithoutOne(t *testing.T) {
+	clone, _ := repoWithOrigin(t)
+	commitFile(t, clone, "x.txt", "x")
+	change := validChange(t, "- [x] 1.1 a\n")
+	os.Remove(filepath.Join(change.Dir, "tasks.md"))
+	rep := prepFor(t, clone, PrepOptions{Change: change})
+	if c := checkOf(rep, "valid"); rep.Passed || c.Status != "fail" || !strings.Contains(c.Detail, "tasks.md") {
+		t.Fatalf("%+v", rep)
+	}
+	c := checkOf(prepFor(t, clone, PrepOptions{}), "valid")
+	if c.Status != "skipped" || c.Blocking || !strings.Contains(c.Detail, "n/a") {
+		t.Fatalf("no matched change is n/a, not a failure: %+v", c)
+	}
+}
+
+func TestPrepReportsAnOpenRequestAsInfoWithoutFailing(t *testing.T) {
+	clone, _ := repoWithOrigin(t)
+	commitFile(t, clone, "x.txt", "x")
+	change := validChange(t, "- [x] 1.1 a\n")
+	asked := ""
+	open := func(_ context.Context, branch string) (ChangeRequest, error) {
+		asked = branch
+		return ChangeRequest{Number: 5, URL: "https://example.test/pull/5"}, nil
+	}
+	rep := prepFor(t, clone, PrepOptions{Change: change, OpenRequest: open})
+	c := checkOf(rep, "request")
+	if !rep.Passed || c.Status != "info" || !strings.Contains(c.Detail, "https://example.test/pull/5") || asked != "feature" {
+		t.Fatalf("asked %q: %+v", asked, rep)
+	}
+	none := func(context.Context, string) (ChangeRequest, error) { return ChangeRequest{}, nil }
+	if c := checkOf(prepFor(t, clone, PrepOptions{OpenRequest: none}), "request"); c.Status != "pass" {
+		t.Fatalf("%+v", c)
+	}
+	failing := func(context.Context, string) (ChangeRequest, error) { return ChangeRequest{}, errors.New("offline") }
+	if c := checkOf(prepFor(t, clone, PrepOptions{OpenRequest: failing}), "request"); c.Status != "skipped" || !strings.Contains(c.Detail, "offline") {
+		t.Fatalf("%+v", c)
+	}
+	gitFixture(t, clone, "checkout", "-q", "main")
+	asked = ""
+	if c := checkOf(prepFor(t, clone, PrepOptions{OpenRequest: open}), "request"); c.Name != "" || asked != "" {
+		t.Fatalf("the default branch is not looked up: %+v", c)
+	}
+}
+
+func TestCheckPRTextNamesTheForbiddenLineAndDoctorRejectsABadPattern(t *testing.T) {
+	w, issues := ParseWays([]byte("save:\n  forbid_trailers: [Co-Authored-By]\npr:\n  forbid_title: [\"^wip\"]\n  forbid_body:\n    - \"^Generated with\"\n"))
+	if len(issues) != 0 {
+		t.Fatalf("issues: %v", issues)
+	}
+	if err := CheckPRText("Add x", "## Why\n\nBecause.\n", w); err != nil {
+		t.Fatalf("clean text: %v", err)
+	}
+	if err := CheckPRText("WIP: add x", "", w); err == nil || !strings.Contains(err.Error(), "pr.forbid_title") {
+		t.Fatalf("title: %v", err)
+	}
+	err := CheckPRText("Add x", "Body.\n\ngenerated with a tool\n", w)
+	if err == nil || !strings.Contains(err.Error(), `"generated with a tool"`) || !strings.Contains(err.Error(), "pr.forbid_body") {
+		t.Fatalf("body, case-insensitive: %v", err)
+	}
+	err = CheckPRText("Add x", "Body.\n\nco-authored-by: Someone <a@b.c>\n", w)
+	if err == nil || !strings.Contains(err.Error(), "save.forbid_trailers") || !strings.Contains(err.Error(), "Someone") {
+		t.Fatalf("trailer: %v", err)
+	}
+	if err := CheckPRText("Add x", "Co-Authored-By: x\n", Ways{}); err != nil {
+		t.Fatalf("no trailer is forbidden without save.forbid_trailers: %v", err)
+	}
+	if _, issues := ParseWays([]byte("pr:\n  forbid_body: [\"(unclosed\"]\n")); len(issues) != 1 || issues[0].Key != "pr.forbid_body" {
+		t.Fatalf("a pattern that does not compile is a config issue: %v", issues)
 	}
 }

@@ -189,6 +189,15 @@ func DefaultBranchName(ctx context.Context, dir string) string {
 	return b
 }
 
+// IsDefaultBranch reports whether branch is the repository's default branch,
+// or main or master when the default cannot be told.
+func IsDefaultBranch(ctx context.Context, dir, branch string) bool {
+	if def := DefaultBranchName(ctx, dir); def != "" {
+		return branch == def
+	}
+	return branch == "main" || branch == "master"
+}
+
 // PushGuards refuses a push that would surprise someone: from a detached HEAD,
 // from the default branch, or onto a branch with an open pull request or one
 // that could not be checked. pushToRequest overrides the last two.
@@ -199,7 +208,7 @@ func PushGuards(ctx context.Context, dir, branch string, pushToRequest bool, ope
 	if pushToRequest {
 		return nil
 	}
-	if def := DefaultBranchName(ctx, dir); (def != "" && branch == def) || (def == "" && (branch == "main" || branch == "master")) {
+	if IsDefaultBranch(ctx, dir, branch) {
 		return fmt.Errorf("not pushed: %s is the default branch; pass -push-to-request to push it anyway", branch)
 	}
 	if openRequest == nil {
@@ -366,15 +375,22 @@ func Save(ctx context.Context, o SaveOptions) (SaveResult, error) {
 }
 
 func pushBranch(ctx context.Context, o SaveOptions, branch string, res *SaveResult) error {
-	remote, err := pushRemote(ctx, o.Dir, branch)
-	if err != nil {
-		return err
-	}
-	if _, err := gitIn(ctx, o.Dir, "push", "-u", remote, branch+":refs/heads/"+branch); err != nil {
+	if err := PushBranch(ctx, o.Dir, branch); err != nil {
 		return err
 	}
 	res.Pushed = true
 	return nil
+}
+
+// PushBranch pushes branch to its remote with an upstream, by explicit
+// refspec and never forcing. Callers run PushGuards first.
+func PushBranch(ctx context.Context, dir, branch string) error {
+	remote, err := pushRemote(ctx, dir, branch)
+	if err != nil {
+		return err
+	}
+	_, err = gitIn(ctx, dir, "push", "-u", remote, branch+":refs/heads/"+branch)
+	return err
 }
 
 // pushRemote is the remote a branch is pushed to: its configured remote, else

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -36,8 +37,10 @@ type SaveConfig struct {
 	ForbidFiles    []string
 }
 
-// PRConfig is the `pr:` section: confirmations `specsync pr open` requires.
-type PRConfig struct{ Confirm []string }
+// PRConfig is the `pr:` section: confirmations `specsync pr open` requires,
+// and patterns (case-insensitive regular expressions) it refuses in a title
+// or a body line.
+type PRConfig struct{ Confirm, ForbidTitle, ForbidBody []string }
 type CleanupConfig struct {
 	RemoteBranch string
 	Archive      bool
@@ -89,7 +92,7 @@ var topLevelKeys = []string{"board", "ideas_repo", "flow", "gates", "worktrees",
 var sectionKeys = map[string][]string{
 	"worktrees": {"dir", "branch", "path", "hooks", "launcher"},
 	"save":      {"forbid_trailers", "forbid_files"},
-	"pr":        {"confirm"},
+	"pr":        {"confirm", "forbid_title", "forbid_body"},
 	"text":      append([]string{"profile", "headers", "filler", "template"}, textIntKeys...),
 	"cleanup":   {"remote_branch", "archive", "min_age_days", "hooks", "protect"},
 	"sync":      {"strategy", "after_review", "force"},
@@ -362,7 +365,14 @@ func (w *Ways) readSection(sec string, n *YNode, add addIssue) {
 	case "save":
 		w.Save = SaveConfig{ForbidTrailers: stringList("forbid_trailers"), ForbidFiles: stringList("forbid_files")}
 	case "pr":
-		w.PR = PRConfig{Confirm: stringList("confirm")}
+		w.PR = PRConfig{Confirm: stringList("confirm"), ForbidTitle: stringList("forbid_title"), ForbidBody: stringList("forbid_body")}
+		for key, pats := range map[string][]string{"forbid_title": w.PR.ForbidTitle, "forbid_body": w.PR.ForbidBody} {
+			for _, p := range pats {
+				if _, err := regexp.Compile("(?i)" + p); err != nil {
+					add(n.KeyLine[key], "pr."+key, "%s has a pattern that does not compile: %v", key, err)
+				}
+			}
+		}
 	case "text":
 		w.Text.read(n, add)
 	case "cleanup":

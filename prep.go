@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 )
 
@@ -20,11 +21,15 @@ type PrepOptions struct {
 	// Base is the ref the pull request will be measured against, for example
 	// origin/main; empty means the repository's default base.
 	Base string
+	// OpenRequest finds the open pull request for a branch (Number 0 when
+	// none); nil leaves the request check out.
+	OpenRequest func(ctx context.Context, branch string) (ChangeRequest, error)
 	// analyze measures the branch; nil means AnalyzeBranch.
 	analyze func(ctx context.Context, dir, base, head string, exclude []string) (*BranchSize, []string, error)
 }
 
-// PrepCheck is one readiness check. Status is pass, fail or skipped.
+// PrepCheck is one readiness check. Status is pass, fail, skipped, or info
+// (reported, never failing).
 type PrepCheck struct {
 	Name   string `json:"name"`
 	Status string `json:"status"`
@@ -49,9 +54,10 @@ type PrepReport struct {
 	Head   string      `json:"head,omitempty"`
 }
 
-// PreparePR checks that the branch is ready for a pull request: a clean tree,
-// tasks done, current with its base, gates stamped for HEAD, and within the
-// size budget. It reads and changes nothing.
+// PreparePR checks that the branch is ready for a pull request: not the
+// default branch, a clean tree, tasks done, a valid change, current with its
+// base, gates stamped for HEAD, and within the size budget. An open pull
+// request is reported as info. It reads and changes nothing.
 func PreparePR(ctx context.Context, o PrepOptions) (PrepReport, error) {
 	var rep PrepReport
 	head, err := gitIn(ctx, o.Dir, "rev-parse", "HEAD")
@@ -65,6 +71,16 @@ func PreparePR(ctx context.Context, o PrepOptions) (PrepReport, error) {
 	analyze := o.analyze
 	if analyze == nil {
 		analyze = AnalyzeBranch
+	}
+
+	branch, _ := gitIn(ctx, o.Dir, "rev-parse", "--abbrev-ref", "HEAD")
+	switch {
+	case branch == "" || branch == "HEAD":
+		add("branch", "fail", "HEAD is detached: check out a branch")
+	case IsDefaultBranch(ctx, o.Dir, branch):
+		add("branch", "fail", branch+" is the default branch: work on a branch of its own")
+	default:
+		add("branch", "pass", branch)
 	}
 
 	if st, err := gitIn(ctx, o.Dir, "status", "--porcelain", "--untracked-files=normal"); err != nil {
@@ -88,6 +104,22 @@ func PreparePR(ctx context.Context, o PrepOptions) (PrepReport, error) {
 			add("tasks", "fail", fmt.Sprintf("%d of %d tasks done in %s", done, total, o.Change.Slug))
 		default:
 			add("tasks", "pass", fmt.Sprintf("%d of %d tasks done", done, total))
+		}
+	}
+
+	if o.Change == nil {
+		add("valid", "skipped", "n/a: no change matched this branch")
+	} else {
+		var res ValidateResult
+		validateChange(o.Change.Dir, o.Change.Slug, o.Change.Archived, &res)
+		var msgs []string
+		for _, i := range res.Issues {
+			msgs = append(msgs, i.Field+": "+i.Error)
+		}
+		if len(msgs) > 0 {
+			add("valid", "fail", "specsync validate: "+strings.Join(msgs, "; "))
+		} else {
+			add("valid", "pass", o.Change.Slug+" is valid")
 		}
 	}
 
@@ -148,6 +180,17 @@ func PreparePR(ctx context.Context, o PrepOptions) (PrepReport, error) {
 		sz.Detail += "; budget overridden: " + override
 	}
 
+	if o.OpenRequest != nil && rep.Checks[0].Status == "pass" {
+		switch r, err := o.OpenRequest(ctx, branch); {
+		case err != nil:
+			add("request", "skipped", "could not tell whether a pull request is open: "+err.Error())
+		case r.Number > 0:
+			add("request", "info", fmt.Sprintf("#%d is already open: %s", r.Number, r.URL))
+		default:
+			add("request", "pass", "no open pull request")
+		}
+	}
+
 	rep.Passed = true
 	for _, c := range rep.Checks {
 		if c.Status == "fail" {
@@ -180,4 +223,34 @@ func budgetOverride(b Budget, o PrepOptions, env string) string {
 		how = append(how, "-exclude "+strings.Join(o.Exclude, ","))
 	}
 	return strings.Join(how, "; ")
+}
+
+// CheckPRText refuses a title or body that `specsync pr open` must not send:
+// a line matching pr.forbid_title or pr.forbid_body (case-insensitive), or a
+// body trailer save.forbid_trailers forbids. The error names the line.
+func CheckPRText(title, body string, w Ways) error {
+	if line, p := forbiddenLine(title, w.PR.ForbidTitle); p != "" {
+		return fmt.Errorf("the title %q matches %q (pr.forbid_title in %s)", line, p, SpecSyncConfigPath)
+	}
+	if line, p := forbiddenLine(body, w.PR.ForbidBody); p != "" {
+		return fmt.Errorf("the body line %q matches %q (pr.forbid_body in %s)", line, p, SpecSyncConfigPath)
+	}
+	for _, line := range strings.Split(body, "\n") {
+		if t := forbiddenTrailer(line, w.Save.ForbidTrailers); t != "" {
+			return fmt.Errorf("the body line %q is a %s trailer, which save.forbid_trailers in %s forbids", strings.TrimSpace(line), t, SpecSyncConfigPath)
+		}
+	}
+	return nil
+}
+
+func forbiddenLine(text string, patterns []string) (line, pattern string) {
+	for _, l := range strings.Split(text, "\n") {
+		l = strings.TrimRight(l, "\r")
+		for _, p := range patterns {
+			if re, err := regexp.Compile("(?i)" + p); err == nil && re.MatchString(l) {
+				return l, p
+			}
+		}
+	}
+	return "", ""
 }
