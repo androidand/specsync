@@ -275,7 +275,7 @@ func (cm *syncCmd) run(args []string) {
 		fmt.Println("(reconcile applies on a real sync — it merges task state from the issue)")
 	}
 	fmt.Println()
-	sliceFailed := false
+	sliceFailed, depFailed := false, false
 	var failed []string // "slug: reason", listed after the per-change output
 	for _, it := range res.Items {
 		if len(it.Providers) > 0 {
@@ -339,6 +339,13 @@ func (cm *syncCmd) run(args []string) {
 			fmt.Printf("           ✗ %s\n", line)
 			sliceFailed = true
 		}
+		for _, line := range it.Dependencies {
+			fmt.Printf("           ↳ %s\n", line)
+		}
+		for _, line := range it.DependencyFailures {
+			fmt.Printf("           ✗ %s\n", line)
+			depFailed = true
+		}
 		if it.BoardConfigured {
 			printBoardPlan(it.Board, *dryRun)
 		}
@@ -363,6 +370,11 @@ func (cm *syncCmd) run(args []string) {
 	}
 	if sliceFailed {
 		fmt.Fprintln(os.Stderr, "specsync: some slice steps failed; run again to retry them")
+	}
+	if depFailed {
+		fmt.Fprintln(os.Stderr, "specsync: some dependency edges did not sync; run again to retry them")
+	}
+	if sliceFailed || depFailed {
 		os.Exit(1)
 	}
 }

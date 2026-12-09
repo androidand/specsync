@@ -140,6 +140,11 @@ type ItemResult struct {
 	// SliceFailures names each step that failed, to be retried by the next run.
 	Slices        []string
 	SliceFailures []string
+	// Dependencies lists the GitHub dependency edges the sync added, removed
+	// or found only on GitHub; DependencyFailures names each edge that could
+	// not be projected, to be retried by the next run.
+	Dependencies       []string
+	DependencyFailures []string
 }
 
 // Sync projects every change into the provider(s), idempotently. When
@@ -196,6 +201,7 @@ func Sync(ctx context.Context, opts Options) (Result, error) {
 		var boardPlan BoardPlan
 		providerResults := make([]ProviderResult, 0, len(providers))
 		var sliceActions, sliceFailed []string
+		var depActions, depFailed []string
 
 		for _, prov := range providers {
 			refs, err := LoadRefs(c.Dir)
@@ -384,16 +390,18 @@ func Sync(ctx context.Context, opts Options) (Result, error) {
 
 			// Reconcile dependency edges with GitHub.
 			if gp, ok := prov.(*GitHubProvider); ok && (len(c.BlockedBy) > 0 || len(c.Blocks) > 0) {
-				if _, err := DepSync(ctx, DepSyncOptions{
-					ChangeDir: c.Dir,
-					Provider:  gp,
-					Ref:       ref,
-					BlockedBy: c.BlockedBy,
-					Blocks:    c.Blocks,
-					DryRun:    opts.DryRun,
-				}); err != nil {
-					// Dependency sync errors are non-fatal — the issue was
-					// already pushed successfully. Log and continue.
+				if opts.DryRun {
+					depActions = append(depActions, dependencyPreview(c.BlockedBy, c.Blocks)...)
+				} else {
+					actions, failures := dependencyReport(DepSync(ctx, DepSyncOptions{
+						ChangeDir: c.Dir,
+						Provider:  gp,
+						Ref:       ref,
+						BlockedBy: c.BlockedBy,
+						Blocks:    c.Blocks,
+					}))
+					depActions = append(depActions, actions...)
+					depFailed = append(depFailed, failures...)
 				}
 			}
 		}
@@ -405,22 +413,63 @@ func Sync(ctx context.Context, opts Options) (Result, error) {
 		}
 
 		res.Items = append(res.Items, ItemResult{
-			Slug:            c.Slug,
-			URL:             firstRef.URL,
-			Created:         firstCreated,
-			PriorArt:        firstPriorArt,
-			Flips:           allFlips,
-			TitleSuggestion: suggestion,
-			BoardConfigured: opts.Project.Configured(),
-			Board:           boardPlan,
-			ClosedDeferred:  firstClosedDeferred,
-			Providers:       providerResults,
-			Slices:          sliceActions,
-			SliceFailures:   sliceFailed,
+			Slug:               c.Slug,
+			URL:                firstRef.URL,
+			Created:            firstCreated,
+			PriorArt:           firstPriorArt,
+			Flips:              allFlips,
+			TitleSuggestion:    suggestion,
+			BoardConfigured:    opts.Project.Configured(),
+			Board:              boardPlan,
+			ClosedDeferred:     firstClosedDeferred,
+			Providers:          providerResults,
+			Slices:             sliceActions,
+			SliceFailures:      sliceFailed,
+			Dependencies:       depActions,
+			DependencyFailures: depFailed,
 		})
 	}
 
 	return res, nil
+}
+
+// dependencyPreview lists the dependency edges a real sync makes sure exist,
+// without reading GitHub: a dry run's gh runner executes nothing.
+func dependencyPreview(blockedBy, blocks []Ref) []string {
+	var lines []string
+	for _, r := range blockedBy {
+		lines = append(lines, "dependency: ensure blocked by "+depKey(r))
+	}
+	for _, r := range blocks {
+		lines = append(lines, "dependency: ensure blocks "+depKey(r))
+	}
+	return lines
+}
+
+// dependencyReport turns a DepSync outcome into sync output lines: what was
+// projected, and each failure. A dependency failure never fails the issue
+// push itself; the caller reports it and exits non-zero.
+func dependencyReport(res *DepSyncResult, err error) (actions, failures []string) {
+	if err != nil {
+		return nil, []string{"dependencies: " + err.Error()}
+	}
+	for _, k := range res.Added {
+		if target, ok := strings.CutPrefix(k, "(blocks)"); ok {
+			actions = append(actions, "dependency: blocks "+target)
+		} else {
+			actions = append(actions, "dependency: blocked by "+k)
+		}
+	}
+	for _, k := range res.Removed {
+		actions = append(actions, "dependency removed: blocked by "+k)
+	}
+	for _, k := range res.PulledIn {
+		actions = append(actions, "dependency on GitHub only: blocked by "+k+" (add it to links.md to keep it)")
+	}
+	for _, e := range res.Errors {
+		failures = append(failures, "dependency: "+e.Error())
+	}
+	return actions, failures
 }
 
 // wrapSection renders a managed body section inside a native GitHub
