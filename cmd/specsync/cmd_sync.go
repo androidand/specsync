@@ -46,6 +46,7 @@ func (*syncCmd) Spec() Spec {
 			"Always use -dry-run first to preview changes",
 			"Pass -change for one change or -all for every change; without either a writing sync is refused (-dry-run previews all)",
 			"Confirm git remote points to the right repo",
+			"Several issues carrying one change's marker (ambiguous marker) fail that change; resolve with `specsync adopt`. An archived change whose candidates are all closed is skipped with a note instead",
 		},
 		Confusions: map[string]string{
 			"push": "specsync's sync also reconciles tracker state back into tasks.md, so it isn't a one-way push",
@@ -277,12 +278,18 @@ func (cm *syncCmd) run(args []string) {
 	fmt.Println()
 	sliceFailed, depFailed := false, false
 	var failed []string // "slug: reason", listed after the per-change output
+	skipped := 0
 	for _, it := range res.Items {
 		if len(it.Providers) > 0 {
 			for _, pr := range it.Providers {
 				if pr.Error != nil {
 					fmt.Printf("  %-8s %s  (%s) — ERROR: %v\n", "failed", pr.ProviderName, pr.Slug, pr.Error)
 					failed = append(failed, fmt.Sprintf("%s [%s]: %v", pr.Slug, pr.ProviderName, pr.Error))
+					continue
+				}
+				if pr.Skipped != "" {
+					fmt.Printf("  %-8s %s  (%s) — %s\n", "skipped", pr.ProviderName, pr.Slug, pr.Skipped)
+					skipped++
 					continue
 				}
 				if pr.Created && *dryRun {
@@ -356,6 +363,9 @@ func (cm *syncCmd) run(args []string) {
 	summary := fmt.Sprintf("specsync: %d created, %d updated", res.Created, res.Updated)
 	if *dryRun {
 		summary = fmt.Sprintf("specsync: %d would be created as new issues, %d updated", res.Created, res.Updated)
+	}
+	if skipped > 0 {
+		summary += fmt.Sprintf(", %d skipped", skipped)
 	}
 	if len(failed) > 0 {
 		summary += fmt.Sprintf(", %d failed", len(failed))

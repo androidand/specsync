@@ -2,6 +2,7 @@ package specsync
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -114,6 +115,9 @@ type ProviderResult struct {
 	Flips          []TaskFlip
 	Error          error
 	ClosedDeferred string // reason specsync left the item's closed state alone
+	// Skipped says why nothing was written for this change, when that is not a
+	// failure: an archived change whose duplicate issues are all closed.
+	Skipped string
 }
 
 // ItemResult records the outcome for one change.
@@ -294,6 +298,14 @@ func Sync(ctx context.Context, opts Options) (Result, error) {
 				}
 			}
 			ref, perr := prov.Push(ctx, item, existingPtr)
+			if note := archivedClosedDuplicatesNote(c, perr); note != "" {
+				providerResults = append(providerResults, ProviderResult{
+					ProviderName: prov.Name(),
+					Slug:         c.Slug,
+					Skipped:      note,
+				})
+				continue
+			}
 			if perr != nil {
 				providerResults = append(providerResults, ProviderResult{
 					ProviderName: prov.Name(),
@@ -620,4 +632,22 @@ func refLabel(ref Ref) string {
 		}
 	}
 	return ref.URL
+}
+
+// archivedClosedDuplicatesNote returns the skip note for an ambiguous marker
+// match that is only history: the change is archived and every issue carrying
+// its marker is closed, so there is nothing left to write to either of them.
+// Any other error, an active change, or an open (or unread) candidate returns
+// "", and the ambiguity stays a failure.
+func archivedClosedDuplicatesNote(c Change, err error) string {
+	var ambig *AmbiguousMarkerError
+	if !c.Archived || !errors.As(err, &ambig) || !ambig.AllClosed() {
+		return ""
+	}
+	urls := make([]string, len(ambig.Candidates))
+	for i, cand := range ambig.Candidates {
+		urls[i] = cand.URL
+	}
+	return fmt.Sprintf("archived, and all %d issues carrying its marker are closed (%s); nothing written",
+		len(ambig.Candidates), strings.Join(urls, ", "))
 }

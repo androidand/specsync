@@ -636,6 +636,21 @@ type AmbiguousMarkerError struct {
 	Candidates []Ref // every issue whose body carries the marker, for display
 }
 
+// AllClosed reports whether the marker search read every candidate as closed.
+// A candidate whose state was not read counts as open, so an unknown state
+// never relaxes the guard.
+func (e *AmbiguousMarkerError) AllClosed() bool {
+	if len(e.Candidates) == 0 {
+		return false
+	}
+	for _, c := range e.Candidates {
+		if !c.RemoteClosed {
+			return false
+		}
+	}
+	return true
+}
+
 func (e *AmbiguousMarkerError) Error() string {
 	urls := make([]string, len(e.Candidates))
 	for i, c := range e.Candidates {
@@ -718,7 +733,7 @@ func (p *GitHubProvider) findBySearch(ctx context.Context, slug string) ([]Ref, 
 		search = fmt.Sprintf("\"specsync:change=%s\" in:body", slug)
 	}
 	args := append([]string{"issue", "list"}, p.repoFlag()...)
-	args = append(args, "--state", "all", "--search", search, "--json", "number,url,body", "--limit", "30")
+	args = append(args, "--state", "all", "--search", search, "--json", "number,url,body,state", "--limit", "30")
 	return p.findMarker(ctx, args, slug)
 }
 
@@ -726,7 +741,7 @@ func (p *GitHubProvider) findBySearch(ctx context.Context, slug string) ([]Ref, 
 // was always added.
 func (p *GitHubProvider) findLegacySlice(ctx context.Context, slug string) ([]Ref, error) {
 	args := append([]string{"issue", "list"}, p.repoFlag()...)
-	args = append(args, "--state", "all", "--label", "type:slice", "--json", "number,url,body", "--limit", "200")
+	args = append(args, "--state", "all", "--label", "type:slice", "--json", "number,url,body,state", "--limit", "200")
 	return p.findMarker(ctx, args, slug)
 }
 
@@ -880,6 +895,7 @@ func (p *GitHubProvider) findMarker(ctx context.Context, args []string, slug str
 		Number int    `json:"number"`
 		URL    string `json:"url"`
 		Body   string `json:"body"`
+		State  string `json:"state"`
 	}
 	if err := json.Unmarshal([]byte(out), &items); err != nil {
 		return nil, fmt.Errorf("parse gh issue list: %w", err)
@@ -888,7 +904,8 @@ func (p *GitHubProvider) findMarker(ctx context.Context, args []string, slug str
 	var matches []Ref
 	for _, it := range items {
 		if strings.Contains(it.Body, want) {
-			matches = append(matches, Ref{Provider: p.Name(), ID: fmt.Sprintf("%d", it.Number), URL: it.URL})
+			matches = append(matches, Ref{Provider: p.Name(), ID: fmt.Sprintf("%d", it.Number), URL: it.URL,
+				RemoteClosed: strings.EqualFold(it.State, "closed")})
 		}
 	}
 	return matches, nil
