@@ -722,7 +722,10 @@ func (p *MCPProvider) Push(ctx context.Context, item WorkItem, existing *Ref) (R
 	// The identity marker goes in every body specsync writes, not just on
 	// EnsureMarker's explicit upsert path — this is what makes Find work at
 	// all, mirroring GitHubProvider.renderBody.
-	body := marker(item.Slug) + "\n\n" + item.Body
+	body := item.Body
+	if item.Slug != "" {
+		body = marker(item.Slug) + "\n\n" + item.Body
+	}
 
 	payload := map[string]any{
 		"title": item.Title,

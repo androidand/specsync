@@ -632,17 +632,27 @@ func slugFromMarker(body string) string {
 
 func rawMarkerSlug(body string) string {
 	const open = "<!-- specsync:change="
-	i := strings.Index(body, open)
-	if i < 0 {
-		return ""
+	for {
+		i := strings.Index(body, open)
+		if i < 0 {
+			return ""
+		}
+		body = body[i+len(open):]
+		j := strings.Index(body, "-->")
+		if j < 0 {
+			return ""
+		}
+		// An empty marker (left by older related-link edits) is no identity: look further.
+		if slug := strings.TrimSpace(body[:j]); slug != "" {
+			return slug
+		}
+		body = body[j:]
 	}
-	rest := body[i+len(open):]
-	j := strings.Index(rest, "-->")
-	if j < 0 {
-		return ""
-	}
-	return strings.TrimSpace(rest[:j])
 }
+
+// MarkerSlug is the change slug of the first non-empty identity marker in an
+// issue body, or "" when the issue carries none.
+func MarkerSlug(body string) string { return rawMarkerSlug(body) }
 
 // maxSlugLen caps a generated slug's length. Long enough for
 // add-agent-help-command-style names with room to spare, short enough to

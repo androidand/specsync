@@ -719,3 +719,16 @@ func TestPullDryRunReportsStarterTasksWithoutWriting(t *testing.T) {
 		t.Fatal("dry run must not write")
 	}
 }
+
+func TestMarkerSlugSkipsAnEmptyMarker(t *testing.T) {
+	for body, want := range map[string]string{
+		"<!-- specsync:change= -->\n\ntext":                                "",
+		"<!-- specsync:change= -->\n<!-- specsync:change=real -->\n\ntext": "real",
+		"<!-- specsync:change=real -->\n<!-- specsync:change= -->":         "real",
+		"no marker": "",
+	} {
+		if got := MarkerSlug(body); got != want {
+			t.Errorf("MarkerSlug(%q) = %q, want %q", body, got, want)
+		}
+	}
+}
