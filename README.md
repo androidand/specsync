@@ -501,7 +501,7 @@ worktrees; it never edits a tracked `.gitignore`). It is idempotent, refuses whe
 tracked, and nothing creates the folder without it. To keep specs in a shared
 store instead, pass `-store <id>` or set `SPECSYNC_DEFAULT_STORE` (or
 `default-store:` in `~/.config/specsync/config.yaml`); the default store applies
-only when there is no local `openspec/`.
+only when the repository has no `openspec/` of its own (one in a folder above it does not count).
 
 ### See all your work
 
