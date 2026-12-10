@@ -527,16 +527,10 @@ func TestAutoUpdateSkillsUsesSameRule(t *testing.T) {
 	assertRecorded(t, own)
 	assertSkill(t, kept, edited, "edited copy after auto-update")
 
-	if err := os.WriteFile(kept, old, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(filepath.Join(filepath.Dir(kept), skillRecordName)); err != nil {
-		t.Fatal(err)
-	}
 	if updateSkillsIfNeeded("9.9.9") {
-		t.Error("an unrecorded copy must not be auto-updated")
+		t.Error("an edited recorded copy must not be auto-updated")
 	}
-	assertSkill(t, kept, old, "unrecorded copy after auto-update")
+	assertSkill(t, kept, edited, "edited copy after second auto-update")
 
 	empty := t.TempDir()
 	t.Setenv("HOME", empty)
@@ -545,6 +539,28 @@ func TestAutoUpdateSkillsUsesSameRule(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(empty, ".claude")); !os.IsNotExist(err) {
 		t.Errorf("auto-update created %s", filepath.Join(empty, ".claude"))
+	}
+}
+
+// TestAutoUpdateSkillsUnrecordedKeepsPreviousBehaviour: an install from before
+// records existed is still replaced when the binary is newer than its version
+// marker, as the auto-update always did, and gains a record. One that is not
+// older is left alone.
+func TestAutoUpdateSkillsUnrecordedKeepsPreviousBehaviour(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	older := placeSkill(t, home, skillTargets[0], olderSkill(), nil) // marker 0.0.1
+	newer := []byte("<!-- specsync-skill-version: 99.0.0 -->\nnewer, unrecorded\n")
+	same := placeSkill(t, home, skillTargets[1], newer, nil)
+
+	if !updateSkillsIfNeeded("9.9.9") {
+		t.Fatal("updateSkillsIfNeeded should replace the unrecorded older copy")
+	}
+	assertSkill(t, older, skillContent, "unrecorded older copy after auto-update")
+	assertRecorded(t, older)
+	assertSkill(t, same, newer, "unrecorded copy that is not older")
+	if readSkillRecord(same) != "" {
+		t.Error("a file that was not replaced must not gain a record")
 	}
 }
 

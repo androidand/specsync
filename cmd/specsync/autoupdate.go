@@ -59,23 +59,35 @@ func versionCompare(current, installed string) bool {
 	return len(currParts) > len(instParts)
 }
 
-// staleSkillDirs returns the skill directories under home that hold
-// specsync's own unedited copy of an older skill: a SKILL.md that differs
-// from the embedded one but still matches its install record. Edited and
-// unrecorded files are left alone, the same rule install-skill follows.
-func staleSkillDirs(home string) []string {
+// staleSkillDirs returns the skill directories under home whose SKILL.md
+// the auto-update replaces: specsync's own unedited older copy (it still
+// matches its install record), or an unrecorded file whose version marker is
+// older than binaryVersion (how the auto-update treated every file before
+// records existed). An edited file, one that differs from its record, is
+// never replaced, and a directory with no SKILL.md is never created.
+func staleSkillDirs(home, binaryVersion string) []string {
 	var dirs []string
 	for _, t := range skillTargets {
 		dir := filepath.Join(append([]string{home}, t.relPath...)...)
-		if classifySkill(filepath.Join(dir, "SKILL.md")) == skillOwn {
+		skillFile := filepath.Join(dir, "SKILL.md")
+		switch classifySkill(skillFile) {
+		case skillOwn:
 			dirs = append(dirs, dir)
+		case skillUnrecorded:
+			content, err := os.ReadFile(skillFile)
+			if err != nil {
+				continue
+			}
+			if installed := extractSkillVersion(content); installed != "" && versionCompare(binaryVersion, installed) {
+				dirs = append(dirs, dir)
+			}
 		}
 	}
 	return dirs
 }
 
-// updateSkillsIfNeeded replaces every installed skill that is specsync's own
-// unedited older copy with the embedded skill. Dev builds never update.
+// updateSkillsIfNeeded replaces every installed skill staleSkillDirs selects
+// with the embedded skill and records it. Dev builds never update.
 // Returns true if an update was performed. Errors are logged but do not block
 // execution.
 func updateSkillsIfNeeded(binaryVersion string) bool {
@@ -88,7 +100,7 @@ func updateSkillsIfNeeded(binaryVersion string) bool {
 	}
 
 	var updated int
-	for _, dir := range staleSkillDirs(home) {
+	for _, dir := range staleSkillDirs(home, binaryVersion) {
 		if _, err := writeSkill(dir); err != nil {
 			fmt.Fprintf(os.Stderr, "specsync: warning: could not auto-update skill in %s (%v)\n", dir, err)
 			continue

@@ -6,6 +6,7 @@ const os = require("os");
 const path = require("path");
 const { version } = require("../package.json");
 const { installBinary } = require("./installer");
+const { installSkillTo } = require("./skill");
 
 const GOOS = { darwin: "darwin", linux: "linux" }[process.platform];
 const GOARCH = { x64: "amd64", arm64: "arm64" }[process.arch];
@@ -33,15 +34,13 @@ function installSkill() {
   ];
 
   const skill = fs.readFileSync(skillSrc);
-  const record = require("crypto").createHash("sha256").update(skill).digest("hex");
   for (const dir of agentDirs) {
     try {
-      fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(path.join(dir, "SKILL.md"), skill);
-      // Same record `specsync install-skill` writes, so a later upgrade knows
-      // this file is specsync's own copy (see cmd/specsync/installskill.go).
-      fs.writeFileSync(path.join(dir, ".specsync-skill.sha256"), `${record}  SKILL.md\n`);
-      console.log(`specsync: skill installed → ${dir}`);
+      if (installSkillTo(dir, skill) === "kept") {
+        console.log(`specsync: kept edited skill → ${dir} (run 'specsync install-skill -rollback' to replace it)`);
+      } else {
+        console.log(`specsync: skill installed → ${dir}`);
+      }
     } catch (e) {
       // Silently skip — permission issues or read-only filesystems are non-fatal.
     }

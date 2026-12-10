@@ -1089,8 +1089,10 @@ other hosts; `--codex` and `--opencode` are aliases for it.
 Every install writes `.specsync-skill.sha256` beside `SKILL.md`, a
 `sha256sum`-format record of the file it wrote. After an upgrade, a file that
 still matches its record is specsync's own copy and is replaced; one that was
-edited since is kept. A file with no record (installed by an older release) is
-kept too. `specsync doctor` applies the same rule when it auto-updates skills.
+edited since is kept everywhere. A file with no record (installed by an older
+release) is kept by `install-skill`; `specsync doctor`'s auto-update replaces it
+when its version marker is older than the binary, as before, and the npm
+install replaces it. Each write adds the record.
 
 `--drift` reports each installed copy as `none`, `outdated` (an unedited older
 copy; the next install replaces it) or `drifted` (edited). `--rollback`
