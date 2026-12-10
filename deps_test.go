@@ -2,6 +2,7 @@ package specsync
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -10,34 +11,32 @@ import (
 // response into DependencyEdge values.
 func TestReadDependencies(t *testing.T) {
 	fake := func(ctx context.Context, args ...string) (string, error) {
-		if strings.Contains(strings.Join(args, " "), "issueDependenciesSummary") {
+		if strings.Contains(strings.Join(args, " "), "blockedBy(first:") {
 			return `{
 				"data": {
 					"repository": {
 						"issue": {
-							"issueDependenciesSummary": {
-								"blockedBy": {
-									"edges": [
-										{
-											"node": {
-												"id": "I_kwDOA123",
-												"databaseId": 5,
-												"url": "https://github.com/owner/repo/issues/5"
-											}
+							"blockedBy": {
+								"edges": [
+									{
+										"node": {
+											"id": "I_kwDOA123",
+											"databaseId": 5,
+											"url": "https://github.com/owner/repo/issues/5"
 										}
-									]
-								},
-								"blocking": {
-									"edges": [
-										{
-											"node": {
-												"id": "I_kwDOA456",
-												"databaseId": 10,
-												"url": "https://github.com/owner/repo/issues/10"
-											}
+									}
+								]
+							},
+							"blocking": {
+								"edges": [
+									{
+										"node": {
+											"id": "I_kwDOA456",
+											"databaseId": 10,
+											"url": "https://github.com/owner/repo/issues/10"
 										}
-									]
-								}
+									}
+								]
 							}
 						}
 					}
@@ -85,15 +84,13 @@ func TestReadDependencies(t *testing.T) {
 // returns an empty list.
 func TestReadDependencies_Empty(t *testing.T) {
 	fake := func(ctx context.Context, args ...string) (string, error) {
-		if strings.Contains(strings.Join(args, " "), "issueDependenciesSummary") {
+		if strings.Contains(strings.Join(args, " "), "blockedBy(first:") {
 			return `{
 				"data": {
 					"repository": {
 						"issue": {
-							"issueDependenciesSummary": {
-								"blockedBy": {"edges": []},
-								"blocking": {"edges": []}
-							}
+							"blockedBy": {"edges": []},
+							"blocking": {"edges": []}
 						}
 					}
 				}
@@ -133,47 +130,72 @@ func TestResolveNodeID(t *testing.T) {
 	}
 }
 
-// TestAddBlockedBy verifies the mutation is called with correct arguments.
-func TestAddBlockedBy(t *testing.T) {
-	var capturedArgs []string
-	fake := func(ctx context.Context, args ...string) (string, error) {
-		capturedArgs = args
-		return `{"data":{"addBlockedBy":{"clientMutationId":""}}}`, nil
+// ghVar returns the value of the gh field flag (-f/-F name=value) for name.
+func ghVar(args []string, name string) (string, bool) {
+	for i := 0; i+1 < len(args); i++ {
+		if (args[i] == "-f" || args[i] == "-F") && strings.HasPrefix(args[i+1], name+"=") {
+			return strings.TrimPrefix(args[i+1], name+"="), true
+		}
 	}
-	prov := NewGitHubProviderFuncWithRepo("owner/repo", fake)
+	return "", false
+}
 
-	err := prov.AddBlockedBy(context.Background(), "42", "I_kwDOA123")
-	if err != nil {
-		t.Fatalf("AddBlockedBy: %v", err)
-	}
-
-	if !strings.Contains(strings.Join(capturedArgs, " "), "addBlockedBy") {
-		t.Error("expected addBlockedBy mutation in args")
-	}
-	if !strings.Contains(strings.Join(capturedArgs, " "), "issueId=42") {
-		t.Error("expected issueId=42 in args")
-	}
-	if !strings.Contains(strings.Join(capturedArgs, " "), "blockedById=I_kwDOA123") {
-		t.Error("expected blockedById=I_kwDOA123 in args")
+// TestBlockedByMutationInput pins the AddBlockedByInput / RemoveBlockedByInput
+// field names GitHub accepts: issueId and blockingIssueId (blockedById is
+// rejected), both GraphQL node ids.
+func TestBlockedByMutationInput(t *testing.T) {
+	for _, tc := range []struct {
+		op   string
+		call func(*GitHubProvider) error
+	}{
+		{"addBlockedBy", func(p *GitHubProvider) error {
+			return p.AddBlockedBy(context.Background(), "I_issue", "I_blocker")
+		}},
+		{"removeBlockedBy", func(p *GitHubProvider) error {
+			return p.RemoveBlockedBy(context.Background(), "I_issue", "I_blocker")
+		}},
+	} {
+		t.Run(tc.op, func(t *testing.T) {
+			var args []string
+			prov := NewGitHubProviderFuncWithRepo("owner/repo", func(_ context.Context, a ...string) (string, error) {
+				args = a
+				return `{"data":{"` + tc.op + `":{"clientMutationId":""}}}`, nil
+			})
+			if err := tc.call(prov); err != nil {
+				t.Fatalf("%s: %v", tc.op, err)
+			}
+			query, _ := ghVar(args, "query")
+			want := tc.op + "(input: {issueId: $issueId, blockingIssueId: $blockingIssueId})"
+			if !strings.Contains(query, want) {
+				t.Errorf("mutation = %q, want it to contain %q", query, want)
+			}
+			if strings.Contains(query, "blockedById") {
+				t.Errorf("mutation still uses blockedById: %q", query)
+			}
+			if v, _ := ghVar(args, "issueId"); v != "I_issue" {
+				t.Errorf("issueId = %q, want I_issue", v)
+			}
+			if v, _ := ghVar(args, "blockingIssueId"); v != "I_blocker" {
+				t.Errorf("blockingIssueId = %q, want I_blocker", v)
+			}
+		})
 	}
 }
 
-// TestRemoveBlockedBy verifies the mutation is called with correct arguments.
-func TestRemoveBlockedBy(t *testing.T) {
-	var capturedArgs []string
-	fake := func(ctx context.Context, args ...string) (string, error) {
-		capturedArgs = args
-		return `{"data":{"removeBlockedBy":{"clientMutationId":""}}}`, nil
+// TestReadDependenciesQueriesIssueConnections pins the read to the Issue
+// blockedBy/blocking connections: issueDependenciesSummary's fields of the
+// same names are counts and cannot be expanded into edges.
+func TestReadDependenciesQueriesIssueConnections(t *testing.T) {
+	var query string
+	prov := NewGitHubProviderFuncWithRepo("owner/repo", func(_ context.Context, a ...string) (string, error) {
+		query, _ = ghVar(a, "query")
+		return `{"data":{"repository":{"issue":{"blockedBy":{"edges":[]},"blocking":{"edges":[]}}}}}`, nil
+	})
+	if _, err := prov.ReadDependencies(context.Background(), Ref{URL: "https://github.com/owner/repo/issues/42"}); err != nil {
+		t.Fatalf("ReadDependencies: %v", err)
 	}
-	prov := NewGitHubProviderFuncWithRepo("owner/repo", fake)
-
-	err := prov.RemoveBlockedBy(context.Background(), "42", "I_kwDOA123")
-	if err != nil {
-		t.Fatalf("RemoveBlockedBy: %v", err)
-	}
-
-	if !strings.Contains(strings.Join(capturedArgs, " "), "removeBlockedBy") {
-		t.Error("expected removeBlockedBy mutation in args")
+	if strings.Contains(query, "issueDependenciesSummary") {
+		t.Errorf("query reads issueDependenciesSummary, whose blockedBy/blocking are counts: %q", query)
 	}
 }
 
@@ -264,9 +286,9 @@ func TestDepSync_AddBlockedBy(t *testing.T) {
 	dir := t.TempDir()
 	calledAdd := false
 	fake := func(ctx context.Context, args ...string) (string, error) {
-		if strings.Contains(strings.Join(args, " "), "issueDependenciesSummary") {
+		if strings.Contains(strings.Join(args, " "), "blockedBy(first:") {
 			// No existing dependencies.
-			return `{"data":{"repository":{"issue":{"issueDependenciesSummary":{"blockedBy":{"edges":[]},"blocking":{"edges":[]}}}}}}`, nil
+			return `{"data":{"repository":{"issue":{"blockedBy":{"edges":[]},"blocking":{"edges":[]}}}}}`, nil
 		}
 		if strings.Contains(strings.Join(args, " "), "addBlockedBy") {
 			calledAdd = true
@@ -310,9 +332,9 @@ func TestDepSync_AddBlocks(t *testing.T) {
 	dir := t.TempDir()
 	calledAdd := false
 	fake := func(ctx context.Context, args ...string) (string, error) {
-		if strings.Contains(strings.Join(args, " "), "issueDependenciesSummary") {
+		if strings.Contains(strings.Join(args, " "), "blockedBy(first:") {
 			// No existing dependencies.
-			return `{"data":{"repository":{"issue":{"issueDependenciesSummary":{"blockedBy":{"edges":[]},"blocking":{"edges":[]}}}}}}`, nil
+			return `{"data":{"repository":{"issue":{"blockedBy":{"edges":[]},"blocking":{"edges":[]}}}}}`, nil
 		}
 		if strings.Contains(strings.Join(args, " "), "addBlockedBy") {
 			calledAdd = true
@@ -357,9 +379,9 @@ func TestDepSync_RemoveOnRemoval(t *testing.T) {
 	dir := t.TempDir()
 	calledRemove := false
 	fake := func(ctx context.Context, args ...string) (string, error) {
-		if strings.Contains(strings.Join(args, " "), "issueDependenciesSummary") {
+		if strings.Contains(strings.Join(args, " "), "blockedBy(first:") {
 			// The edge still exists on GitHub.
-			return `{"data":{"repository":{"issue":{"issueDependenciesSummary":{"blockedBy":{"edges":[{"node":{"id":"I_kwDOA123","databaseId":5,"url":"https://github.com/owner/repo/issues/5"}}]},"blocking":{"edges":[]}}}}}}`, nil
+			return `{"data":{"repository":{"issue":{"blockedBy":{"edges":[{"node":{"id":"I_kwDOA123","databaseId":5,"url":"https://github.com/owner/repo/issues/5"}}]},"blocking":{"edges":[]}}}}}`, nil
 		}
 		if strings.Contains(strings.Join(args, " "), "removeBlockedBy") {
 			calledRemove = true
@@ -407,8 +429,8 @@ func TestDepSync_DryRun(t *testing.T) {
 	dir := t.TempDir()
 	calledAdd := false
 	fake := func(ctx context.Context, args ...string) (string, error) {
-		if strings.Contains(strings.Join(args, " "), "issueDependenciesSummary") {
-			return `{"data":{"repository":{"issue":{"issueDependenciesSummary":{"blockedBy":{"edges":[]},"blocking":{"edges":[]}}}}}}`, nil
+		if strings.Contains(strings.Join(args, " "), "blockedBy(first:") {
+			return `{"data":{"repository":{"issue":{"blockedBy":{"edges":[]},"blocking":{"edges":[]}}}}}`, nil
 		}
 		if strings.Contains(strings.Join(args, " "), "addBlockedBy") {
 			calledAdd = true
@@ -453,8 +475,8 @@ func TestDepSync_CrossRepo(t *testing.T) {
 	dir := t.TempDir()
 	calledAdd := false
 	fake := func(ctx context.Context, args ...string) (string, error) {
-		if strings.Contains(strings.Join(args, " "), "issueDependenciesSummary") {
-			return `{"data":{"repository":{"issue":{"issueDependenciesSummary":{"blockedBy":{"edges":[]},"blocking":{"edges":[]}}}}}}`, nil
+		if strings.Contains(strings.Join(args, " "), "blockedBy(first:") {
+			return `{"data":{"repository":{"issue":{"blockedBy":{"edges":[]},"blocking":{"edges":[]}}}}}`, nil
 		}
 		if strings.Contains(strings.Join(args, " "), "addBlockedBy") {
 			calledAdd = true
@@ -499,8 +521,8 @@ func TestDepSync_UnmanagedEdgeGap(t *testing.T) {
 	dir := t.TempDir()
 	calledRemove := false
 	fake := func(ctx context.Context, args ...string) (string, error) {
-		if strings.Contains(strings.Join(args, " "), "issueDependenciesSummary") {
-			return `{"data":{"repository":{"issue":{"issueDependenciesSummary":{"blockedBy":{"edges":[{"node":{"id":"I_kwDOA123","databaseId":5,"url":"https://github.com/owner/repo/issues/5"}}]},"blocking":{"edges":[]}}}}}}`, nil
+		if strings.Contains(strings.Join(args, " "), "blockedBy(first:") {
+			return `{"data":{"repository":{"issue":{"blockedBy":{"edges":[{"node":{"id":"I_kwDOA123","databaseId":5,"url":"https://github.com/owner/repo/issues/5"}}]},"blocking":{"edges":[]}}}}}`, nil
 		}
 		if strings.Contains(strings.Join(args, " "), "removeBlockedBy") {
 			calledRemove = true
@@ -539,8 +561,8 @@ func TestDepSync_UnmanagedEdgeGap(t *testing.T) {
 func TestDepSync_PullInRemote(t *testing.T) {
 	dir := t.TempDir()
 	fake := func(ctx context.Context, args ...string) (string, error) {
-		if strings.Contains(strings.Join(args, " "), "issueDependenciesSummary") {
-			return `{"data":{"repository":{"issue":{"issueDependenciesSummary":{"blockedBy":{"edges":[{"node":{"id":"I_kwDOA123","databaseId":99,"url":"https://github.com/owner/repo/issues/99"}}]},"blocking":{"edges":[]}}}}}}`, nil
+		if strings.Contains(strings.Join(args, " "), "blockedBy(first:") {
+			return `{"data":{"repository":{"issue":{"blockedBy":{"edges":[{"node":{"id":"I_kwDOA123","databaseId":99,"url":"https://github.com/owner/repo/issues/99"}}]},"blocking":{"edges":[]}}}}}`, nil
 		}
 		return `{"data":{"repository":{"issue":{"id":"I_kwDOA999"}}}}`, nil
 	}
@@ -577,8 +599,8 @@ func TestDepSync_PullInRemote(t *testing.T) {
 func TestDepSync_CycleErrorSurfaced(t *testing.T) {
 	dir := t.TempDir()
 	fake := func(ctx context.Context, args ...string) (string, error) {
-		if strings.Contains(strings.Join(args, " "), "issueDependenciesSummary") {
-			return `{"data":{"repository":{"issue":{"issueDependenciesSummary":{"blockedBy":{"edges":[]},"blocking":{"edges":[]}}}}}}`, nil
+		if strings.Contains(strings.Join(args, " "), "blockedBy(first:") {
+			return `{"data":{"repository":{"issue":{"blockedBy":{"edges":[]},"blocking":{"edges":[]}}}}}`, nil
 		}
 		if strings.Contains(strings.Join(args, " "), "addBlockedBy") {
 			return `{"errors":[{"type":"INVALID_FIELD","path":["addBlockedBy"],"message":"Dependency cycle detected"}]}`, nil
@@ -620,5 +642,132 @@ func TestDepSync_CycleErrorSurfaced(t *testing.T) {
 	}
 	if !foundCycle {
 		t.Errorf("expected cycle error in result.Errors, got: %v", result.Errors)
+	}
+}
+
+// TestDepSync_MutationsUseNodeIDs verifies that DepSync sends GraphQL node ids
+// for both ends of every edge, never the issue number, and that the inverse
+// edge for "## Blocks" is set on the target with this issue as the blocker.
+func TestDepSync_MutationsUseNodeIDs(t *testing.T) {
+	type call struct{ op, issue, blocking string }
+	var calls []call
+	fake := func(_ context.Context, args ...string) (string, error) {
+		query, _ := ghVar(args, "query")
+		number, _ := ghVar(args, "number")
+		switch {
+		case strings.Contains(query, "blockedBy(first:"):
+			return `{"data":{"repository":{"issue":{"blockedBy":{"edges":[]},"blocking":{"edges":[]}}}}}`, nil
+		case strings.Contains(query, "addBlockedBy"):
+			issue, _ := ghVar(args, "issueId")
+			blocking, _ := ghVar(args, "blockingIssueId")
+			calls = append(calls, call{"add", issue, blocking})
+			return `{"data":{"addBlockedBy":{"clientMutationId":""}}}`, nil
+		default:
+			return `{"data":{"repository":{"issue":{"id":"I_` + number + `"}}}}`, nil
+		}
+	}
+	prov := NewGitHubProviderFuncWithRepo("owner/repo", fake)
+
+	result, err := DepSync(context.Background(), DepSyncOptions{
+		ChangeDir: t.TempDir(),
+		Provider:  prov,
+		Ref:       Ref{Provider: "github:owner/repo", ID: "42", URL: "https://github.com/owner/repo/issues/42"},
+		BlockedBy: []Ref{{Provider: "github:owner/repo", ID: "5", URL: "https://github.com/owner/repo/issues/5"}},
+		Blocks:    []Ref{{Provider: "github:owner/repo", ID: "10", URL: "https://github.com/owner/repo/issues/10"}},
+	})
+	if err != nil {
+		t.Fatalf("DepSync: %v", err)
+	}
+	if len(result.Errors) > 0 {
+		t.Fatalf("unexpected errors: %v", result.Errors)
+	}
+	want := []call{{"add", "I_42", "I_5"}, {"add", "I_10", "I_42"}}
+	if len(calls) != len(want) {
+		t.Fatalf("calls = %+v, want %+v", calls, want)
+	}
+	for i := range want {
+		if calls[i] != want[i] {
+			t.Errorf("call %d = %+v, want %+v", i, calls[i], want[i])
+		}
+	}
+}
+
+// TestDepSync_BlockingEdgeIsNotBlockedBy verifies that an edge where this
+// issue blocks another is not read as this issue being blocked by it.
+func TestDepSync_BlockingEdgeIsNotBlockedBy(t *testing.T) {
+	removed := false
+	fake := func(_ context.Context, args ...string) (string, error) {
+		query, _ := ghVar(args, "query")
+		number, _ := ghVar(args, "number")
+		switch {
+		case strings.Contains(query, "blockedBy(first:") && number == "42":
+			return `{"data":{"repository":{"issue":{"blockedBy":{"edges":[]},"blocking":{"edges":[{"node":{"id":"I_10","url":"https://github.com/owner/repo/issues/10"}}]}}}}}`, nil
+		case strings.Contains(query, "blockedBy(first:"):
+			return `{"data":{"repository":{"issue":{"blockedBy":{"edges":[{"node":{"id":"I_42","url":"https://github.com/owner/repo/issues/42"}}]},"blocking":{"edges":[]}}}}}`, nil
+		case strings.Contains(query, "removeBlockedBy"):
+			removed = true
+			return `{"data":{"removeBlockedBy":{"clientMutationId":""}}}`, nil
+		default:
+			return `{"data":{"repository":{"issue":{"id":"I_` + number + `"}}}}`, nil
+		}
+	}
+	dir := t.TempDir()
+	if err := saveDepBaseline(dir, "github:owner/repo", &DependencyBaseline{
+		BlockedBy: map[string]string{"owner/repo:10": "I_10"},
+		Blocks:    map[string]string{"owner/repo:10": "I_10"},
+	}); err != nil {
+		t.Fatalf("saveDepBaseline: %v", err)
+	}
+	result, err := DepSync(context.Background(), DepSyncOptions{
+		ChangeDir: dir,
+		Provider:  NewGitHubProviderFuncWithRepo("owner/repo", fake),
+		Ref:       Ref{Provider: "github:owner/repo", ID: "42", URL: "https://github.com/owner/repo/issues/42"},
+		Blocks:    []Ref{{Provider: "github:owner/repo", ID: "10", URL: "https://github.com/owner/repo/issues/10"}},
+	})
+	if err != nil {
+		t.Fatalf("DepSync: %v", err)
+	}
+	if removed || len(result.Removed) > 0 || len(result.PulledIn) > 0 || len(result.Added) > 0 {
+		t.Errorf("blocking edge misread as blocked-by: removed=%v result=%+v", removed, result)
+	}
+}
+
+// TestDependencyReport verifies that dependency sync outcomes become sync
+// output lines, with every error a failure line.
+func TestDependencyReport(t *testing.T) {
+	actions, failures := dependencyReport(&DepSyncResult{
+		Added:    []string{"owner/repo:5", "(blocks)owner/repo:10"},
+		Removed:  []string{"owner/repo:7"},
+		PulledIn: []string{"owner/repo:9"},
+		Errors:   []error{errors.New("addBlockedBy owner/repo:5: boom")},
+	}, nil)
+	wantActions := []string{
+		"dependency: blocked by owner/repo:5",
+		"dependency: blocks owner/repo:10",
+		"dependency removed: blocked by owner/repo:7",
+		"dependency on GitHub only: blocked by owner/repo:9 (add it to links.md to keep it)",
+	}
+	if strings.Join(actions, "\n") != strings.Join(wantActions, "\n") {
+		t.Errorf("actions = %q, want %q", actions, wantActions)
+	}
+	if len(failures) != 1 || failures[0] != "dependency: addBlockedBy owner/repo:5: boom" {
+		t.Errorf("failures = %q", failures)
+	}
+
+	_, failures = dependencyReport(nil, errors.New("read dependencies: nope"))
+	if len(failures) != 1 || !strings.Contains(failures[0], "read dependencies: nope") {
+		t.Errorf("DepSync error not reported: %q", failures)
+	}
+}
+
+// TestDependencyPreview verifies the dry-run listing of links.md edges.
+func TestDependencyPreview(t *testing.T) {
+	got := dependencyPreview(
+		[]Ref{{Provider: "github:owner/repo", ID: "5", URL: "https://github.com/owner/repo/issues/5"}},
+		[]Ref{{Provider: "github:owner/other", ID: "10", URL: "https://github.com/owner/other/issues/10"}},
+	)
+	want := []string{"dependency: ensure blocked by owner/repo:5", "dependency: ensure blocks owner/other:10"}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("preview = %q, want %q", got, want)
 	}
 }

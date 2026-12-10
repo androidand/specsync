@@ -1117,8 +1117,9 @@ func (p *GitHubProvider) ReferenceLine(ref Ref, allTasksComplete bool) string {
 }
 
 // ReadDependencies queries GitHub for the blockedBy and blocking edges on the
-// issue identified by ref. It returns the list of edges. This is the source of
-// truth for dependency reconciliation on GitHub.
+// issue identified by ref, from Issue.blockedBy and Issue.blocking (the
+// issueDependenciesSummary fields of the same names are only counts). This is
+// the source of truth for dependency reconciliation on GitHub.
 func (p *GitHubProvider) ReadDependencies(ctx context.Context, ref Ref) ([]DependencyEdge, error) {
 	owner, repo, number, err := parseIssueURL(ref.URL)
 	if err != nil {
@@ -1129,27 +1130,19 @@ func (p *GitHubProvider) ReadDependencies(ctx context.Context, ref Ref) ([]Depen
 		query($owner: String!, $repo: String!, $number: Int!) {
 			repository(owner: $owner, name: $repo) {
 				issue(number: $number) {
-					issueDependenciesSummary {
-						blockedBy {
-							edges {
-								node {
-									... on Issue {
-										id
-										databaseId
-										url
-									}
-								}
+					blockedBy(first: 100) {
+						edges {
+							node {
+								id
+								url
 							}
 						}
-						blocking {
-							edges {
-								node {
-									... on Issue {
-										id
-										databaseId
-										url
-									}
-								}
+					}
+					blocking(first: 100) {
+						edges {
+							node {
+								id
+								url
 							}
 						}
 					}
@@ -1158,29 +1151,19 @@ func (p *GitHubProvider) ReadDependencies(ctx context.Context, ref Ref) ([]Depen
 		}
 	`
 
+	type issueEdges struct {
+		Edges []struct {
+			Node struct {
+				ID  string `json:"id"`
+				URL string `json:"url"`
+			} `json:"node"`
+		} `json:"edges"`
+	}
 	var out struct {
 		Repository struct {
 			Issue struct {
-				IssueDependenciesSummary struct {
-					BlockedBy struct {
-						Edges []struct {
-							Node struct {
-								ID         string `json:"id"`
-								DatabaseID int    `json:"databaseId"`
-								URL        string `json:"url"`
-							} `json:"node"`
-						} `json:"edges"`
-					} `json:"blockedBy"`
-					Blocking struct {
-						Edges []struct {
-							Node struct {
-								ID         string `json:"id"`
-								DatabaseID int    `json:"databaseId"`
-								URL        string `json:"url"`
-							} `json:"node"`
-						} `json:"edges"`
-					} `json:"blocking"`
-				} `json:"issueDependenciesSummary"`
+				BlockedBy issueEdges `json:"blockedBy"`
+				Blocking  issueEdges `json:"blocking"`
 			} `json:"issue"`
 		} `json:"repository"`
 	}
@@ -1194,14 +1177,14 @@ func (p *GitHubProvider) ReadDependencies(ctx context.Context, ref Ref) ([]Depen
 	}
 
 	var edges []DependencyEdge
-	for _, e := range out.Repository.Issue.IssueDependenciesSummary.BlockedBy.Edges {
+	for _, e := range out.Repository.Issue.BlockedBy.Edges {
 		r := *refFromURL(e.Node.URL)
 		edges = append(edges, DependencyEdge{
 			Ref:    r,
 			NodeID: e.Node.ID,
 		})
 	}
-	for _, e := range out.Repository.Issue.IssueDependenciesSummary.Blocking.Edges {
+	for _, e := range out.Repository.Issue.Blocking.Edges {
 		r := *refFromURL(e.Node.URL)
 		edges = append(edges, DependencyEdge{
 			Ref:      r,
@@ -1265,35 +1248,36 @@ func (p *GitHubProvider) ResolveNodeID(ctx context.Context, url string) (string,
 	return out.Repository.Issue.ID, nil
 }
 
-// AddBlockedBy adds a dependency edge: the issue with number issueNum is
-// blocked by the issue with nodeID.
-func (p *GitHubProvider) AddBlockedBy(ctx context.Context, issueNum, blockedByNodeID string) error {
+// AddBlockedBy records that the issue with node id issueNodeID is blocked by
+// the issue with node id blockingNodeID. Both are GraphQL node ids, not
+// issue numbers.
+func (p *GitHubProvider) AddBlockedBy(ctx context.Context, issueNodeID, blockingNodeID string) error {
 	mutation := `
-		mutation($issueId: ID!, $blockedById: ID!) {
-			addBlockedBy(input: {issueId: $issueId, blockedById: $blockedById}) {
+		mutation($issueId: ID!, $blockingIssueId: ID!) {
+			addBlockedBy(input: {issueId: $issueId, blockingIssueId: $blockingIssueId}) {
 				clientMutationId
 			}
 		}
 	`
 	return p.graphql(ctx, "addBlockedBy", mutation, nil,
-		"-f", "issueId="+issueNum,
-		"-f", "blockedById="+blockedByNodeID,
+		"-f", "issueId="+issueNodeID,
+		"-f", "blockingIssueId="+blockingNodeID,
 	)
 }
 
-// RemoveBlockedBy removes a dependency edge: the issue with number issueNum
-// is no longer blocked by the issue with nodeID.
-func (p *GitHubProvider) RemoveBlockedBy(ctx context.Context, issueNum, blockedByNodeID string) error {
+// RemoveBlockedBy removes the edge that blocks the issue with node id
+// issueNodeID on the issue with node id blockingNodeID.
+func (p *GitHubProvider) RemoveBlockedBy(ctx context.Context, issueNodeID, blockingNodeID string) error {
 	mutation := `
-		mutation($issueId: ID!, $blockedById: ID!) {
-			removeBlockedBy(input: {issueId: $issueId, blockedById: $blockedById}) {
+		mutation($issueId: ID!, $blockingIssueId: ID!) {
+			removeBlockedBy(input: {issueId: $issueId, blockingIssueId: $blockingIssueId}) {
 				clientMutationId
 			}
 		}
 	`
 	return p.graphql(ctx, "removeBlockedBy", mutation, nil,
-		"-f", "issueId="+issueNum,
-		"-f", "blockedById="+blockedByNodeID,
+		"-f", "issueId="+issueNodeID,
+		"-f", "blockingIssueId="+blockingNodeID,
 	)
 }
 

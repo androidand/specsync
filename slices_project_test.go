@@ -223,7 +223,7 @@ func TestGitHubProvider_SliceProjectorUsesNodeIdsAndTheRightMutations(t *testing
 		t.Fatal(err)
 	}
 	all := strings.Join(calls, "\n")
-	for _, want := range []string{"addSubIssue", "issueId=I_parent", "subIssueId=I_child", "addBlockedBy", "issueId=I_child", "blockedById=I_parent"} {
+	for _, want := range []string{"addSubIssue", "issueId=I_parent", "subIssueId=I_child", "addBlockedBy", "issueId=I_child", "blockingIssueId=I_parent"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("calls lack %q:\n%s", want, all)
 		}
@@ -376,8 +376,8 @@ func TestGitHubProvider_ReadsNestingAndBlockedByBackForSelfHealing(t *testing.T)
 		switch {
 		case strings.Contains(joined, "readParent"+"") || strings.Contains(joined, "parent {"):
 			return `{"data":{"repository":{"issue":{"parent":{"url":"https://github.com/acme/app/issues/7"}}}}}`, nil
-		case strings.Contains(joined, "issueDependenciesSummary"):
-			return `{"data":{"repository":{"issue":{"issueDependenciesSummary":{"blockedBy":{"edges":[{"node":{"id":"I_1","databaseId":5,"url":"https://github.com/acme/app/issues/5"}}]},"blocking":{"edges":[]}}}}}}`, nil
+		case strings.Contains(joined, "blockedBy(first:"):
+			return `{"data":{"repository":{"issue":{"blockedBy":{"edges":[{"node":{"id":"I_1","databaseId":5,"url":"https://github.com/acme/app/issues/5"}}]},"blocking":{"edges":[]}}}}}`, nil
 		}
 		return `{"data":{}}`, nil
 	}

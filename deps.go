@@ -186,8 +186,9 @@ func DepSync(ctx context.Context, opts DepSyncOptions) (*DepSyncResult, error) {
 	// Build remote sets (keyed by depKey).
 	remoteBlockedByMap := make(map[string]string)
 	for _, e := range remoteBlockedBy {
-		k := depKey(e.Ref)
-		remoteBlockedByMap[k] = e.NodeID
+		if !e.IsBlocks {
+			remoteBlockedByMap[depKey(e.Ref)] = e.NodeID
+		}
 	}
 	remoteBlocksMap := make(map[string]string)
 	for _, e := range remoteBlockedBy {
@@ -198,6 +199,19 @@ func DepSync(ctx context.Context, opts DepSyncOptions) (*DepSyncResult, error) {
 	}
 
 	result := &DepSyncResult{}
+
+	var ourNodeID string
+	ourNode := func() (string, error) {
+		if ourNodeID != "" {
+			return ourNodeID, nil
+		}
+		id, err := opts.Provider.ResolveNodeID(ctx, opts.Ref.URL)
+		if err != nil {
+			return "", fmt.Errorf("resolve node id for %s: %w", depKey(opts.Ref), err)
+		}
+		ourNodeID = id
+		return id, nil
+	}
 
 	// --- BlockedBy reconciliation ---
 
@@ -211,7 +225,12 @@ func DepSync(ctx context.Context, opts DepSyncOptions) (*DepSyncResult, error) {
 			}
 			result.Added = append(result.Added, k)
 			if !opts.DryRun {
-				if err := opts.Provider.AddBlockedBy(ctx, opts.Ref.ID, nodeID); err != nil {
+				issueID, err := ourNode()
+				if err != nil {
+					result.Errors = append(result.Errors, err)
+					continue
+				}
+				if err := opts.Provider.AddBlockedBy(ctx, issueID, nodeID); err != nil {
 					result.Errors = append(result.Errors, fmt.Errorf("addBlockedBy %s: %w", k, err))
 				}
 			}
@@ -225,7 +244,12 @@ func DepSync(ctx context.Context, opts DepSyncOptions) (*DepSyncResult, error) {
 				// Was in baseline but removed locally → remove from GitHub.
 				result.Removed = append(result.Removed, k)
 				if !opts.DryRun {
-					if err := opts.Provider.RemoveBlockedBy(ctx, opts.Ref.ID, nodeID); err != nil {
+					issueID, err := ourNode()
+					if err != nil {
+						result.Errors = append(result.Errors, err)
+						continue
+					}
+					if err := opts.Provider.RemoveBlockedBy(ctx, issueID, nodeID); err != nil {
 						result.Errors = append(result.Errors, fmt.Errorf("removeBlockedBy %s: %w", k, err))
 					}
 				}
@@ -256,16 +280,19 @@ func DepSync(ctx context.Context, opts DepSyncOptions) (*DepSyncResult, error) {
 			}
 		}
 		if !hasEdge {
-			// Need to set the inverse edge: add our issue as blockedBy on target.
-			ourNodeID, err := opts.Provider.ResolveNodeID(ctx, opts.Ref.URL)
+			blockingID, err := ourNode()
 			if err != nil {
-				result.Errors = append(result.Errors, fmt.Errorf("resolve our node id for Blocks: %w", err))
+				result.Errors = append(result.Errors, err)
 				continue
 			}
-			// We need the target issue's issue number.
+			targetID, err := opts.Provider.ResolveNodeID(ctx, r.URL)
+			if err != nil {
+				result.Errors = append(result.Errors, fmt.Errorf("resolve node id for %s: %w", k, err))
+				continue
+			}
 			result.Added = append(result.Added, "(blocks)"+k)
 			if !opts.DryRun {
-				if err := opts.Provider.AddBlockedBy(ctx, r.ID, ourNodeID); err != nil {
+				if err := opts.Provider.AddBlockedBy(ctx, targetID, blockingID); err != nil {
 					result.Errors = append(result.Errors, fmt.Errorf("addBlockedBy (inverse) %s: %w", k, err))
 				}
 			}
