@@ -881,6 +881,18 @@ func (p *GitHubProvider) SubIssues(ctx context.Context, parent Ref) ([]SubIssue,
 	return subs, notes, nil
 }
 
+// listLimit is the --limit an issue listing was asked for, or 30 (gh's default).
+func listLimit(args []string) int {
+	for i, a := range args {
+		if a == "--limit" && i+1 < len(args) {
+			if n, err := strconv.Atoi(args[i+1]); err == nil {
+				return n
+			}
+		}
+	}
+	return 30
+}
+
 // findMarker runs an issue listing and keeps the issues whose body carries
 // slug's identity marker; the search index is a hint, the marker is the proof.
 func (p *GitHubProvider) findMarker(ctx context.Context, args []string, slug string) ([]Ref, error) {
@@ -901,11 +913,14 @@ func (p *GitHubProvider) findMarker(ctx context.Context, args []string, slug str
 		return nil, fmt.Errorf("parse gh issue list: %w", err)
 	}
 	want := marker(slug)
+	// A full page may hide more matches, an open one among them: then no state
+	// counts as read, so AllClosed cannot relax the ambiguity guard.
+	full := len(items) >= listLimit(args)
 	var matches []Ref
 	for _, it := range items {
 		if strings.Contains(it.Body, want) {
 			matches = append(matches, Ref{Provider: p.Name(), ID: fmt.Sprintf("%d", it.Number), URL: it.URL,
-				RemoteClosed: strings.EqualFold(it.State, "closed")})
+				RemoteClosed: !full && strings.EqualFold(it.State, "closed")})
 		}
 	}
 	return matches, nil

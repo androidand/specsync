@@ -111,6 +111,10 @@ func Archive(ctx context.Context, opts ArchiveOptions) (*ArchiveResult, error) {
 				if pr.Error != nil {
 					return nil, fmt.Errorf("final push: %w", pr.Error)
 				}
+				if pr.Skipped != "" {
+					// A bulk sync may pass over such a change; archiving it must not.
+					return nil, fmt.Errorf("final push: %s", pr.Skipped)
+				}
 			}
 		}
 	}

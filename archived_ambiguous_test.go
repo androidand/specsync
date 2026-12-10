@@ -3,6 +3,7 @@ package specsync
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -120,5 +121,28 @@ func TestAmbiguousMarkerAllClosedUnknownStateIsOpen(t *testing.T) {
 	}
 	if (&AmbiguousMarkerError{Slug: "dup"}).AllClosed() {
 		t.Error("AllClosed = true with no candidates")
+	}
+}
+
+// A marker search that fills its page may hide an open duplicate: no state
+// counts as read, so the archived change still fails instead of being skipped.
+func TestMarkerSearchFullPageNeverReadsAsAllClosed(t *testing.T) {
+	var items []string
+	for i := 1; i <= 30; i++ {
+		items = append(items, fmt.Sprintf(`{"number":%d,"url":"u%d","state":"CLOSED","body":"<!-- specsync:change=dup -->"}`, i, i))
+	}
+	p := NewGitHubProviderFuncWithRepo("o/r", func(_ context.Context, args ...string) (string, error) {
+		if args[0] == "issue" && args[1] == "list" {
+			return "[" + strings.Join(items, ",") + "]", nil
+		}
+		return "", nil
+	})
+	_, err := p.Find(context.Background(), "dup")
+	var ambig *AmbiguousMarkerError
+	if !errors.As(err, &ambig) {
+		t.Fatalf("want AmbiguousMarkerError, got %v", err)
+	}
+	if ambig.AllClosed() {
+		t.Error("a full page of closed matches must not count as all closed")
 	}
 }
