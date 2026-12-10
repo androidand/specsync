@@ -1084,9 +1084,17 @@ specsync install-skill --agents        # ~/.agents/skills/specsync
 ```
 
 `--agents` installs the generic Agent Skills copy used by Codex, OpenCode and
-other hosts; `--codex` and `--opencode` are aliases for it. `--drift` reports
-installed copies that differ from the bundled skill, and `--rollback`
-restores the bundled copy over local edits.
+other hosts; `--codex` and `--opencode` are aliases for it.
+
+Every install writes `.specsync-skill.sha256` beside `SKILL.md`, a
+`sha256sum`-format record of the file it wrote. After an upgrade, a file that
+still matches its record is specsync's own copy and is replaced; one that was
+edited since is kept. A file with no record (installed by an older release) is
+kept too. `specsync doctor` applies the same rule when it auto-updates skills.
+
+`--drift` reports each installed copy as `none`, `outdated` (an unedited older
+copy; the next install replaces it) or `drifted` (edited). `--rollback`
+restores the bundled copy over local edits and writes the record.
 
 ### `version`
 

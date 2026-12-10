@@ -1028,7 +1028,7 @@
           "type": "boolean",
           "required": false,
           "default": false,
-          "description": "report drift for every known agent directory (no install)"
+          "description": "report each installed skill as none, outdated (unedited older copy) or drifted (edited) (no install)"
         },
         {
           "name": "opencode",
@@ -1042,7 +1042,7 @@
           "type": "boolean",
           "required": false,
           "default": false,
-          "description": "restore canonical content to all selected targets, overwriting local overrides"
+          "description": "restore canonical content to all selected targets, overwriting local edits"
         },
         {
           "name": "temp",
@@ -1053,7 +1053,8 @@
         }
       ],
       "safety_rules": [
-        "Writes SKILL.md under the agent's skills directory in your home directory"
+        "Writes SKILL.md and a .specsync-skill.sha256 record of it under the agent's skills directory in your home directory",
+        "Replaces an installed SKILL.md only when it still matches that record; an edited or unrecorded one is kept (-rollback replaces it)"
       ],
       "examples": [
         "specsync install-skill -claude-code",
