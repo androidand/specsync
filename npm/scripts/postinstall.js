@@ -6,7 +6,7 @@ const os = require("os");
 const path = require("path");
 const { version } = require("../package.json");
 const { installBinary } = require("./installer");
-const { installSkillTo } = require("./skill");
+const { RECORD_NAME, installSkillTo } = require("./skill");
 
 const GOOS = { darwin: "darwin", linux: "linux" }[process.platform];
 const GOARCH = { x64: "amd64", arm64: "arm64" }[process.arch];
@@ -36,11 +36,14 @@ function installSkill() {
   const skill = fs.readFileSync(skillSrc);
   for (const dir of agentDirs) {
     try {
-      if (installSkillTo(dir, skill) === "kept") {
-        console.log(`specsync: kept edited skill → ${dir} (run 'specsync install-skill -rollback' to replace it)`);
-      } else {
-        console.log(`specsync: skill installed → ${dir}`);
-      }
+      const notes = {
+        installed: `skill installed → ${dir}`,
+        "installed-unrecorded": `skill installed → ${dir} (could not write ${RECORD_NAME})`,
+        "kept-symlink": `kept symlinked skill → ${dir}`,
+        "kept-edited": `kept edited skill → ${dir} (run 'specsync install-skill -rollback' to replace it)`,
+        "kept-newer": `kept newer skill → ${dir}`,
+      };
+      console.log(`specsync: ${notes[installSkillTo(dir, skill, version)]}`);
     } catch (e) {
       // Silently skip — permission issues or read-only filesystems are non-fatal.
     }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -80,10 +81,11 @@ func checkDrift(home string) map[string]string {
 }
 
 // skillRecordName is the file install-skill writes beside SKILL.md to record
-// what it installed. It holds one line in `sha256sum` format
-// ("<hex>  SKILL.md"), so `shasum -a 256 -c .specsync-skill.sha256` checks it
-// by hand. It is a dotfile, so agent hosts that list a skill directory's
-// resources skip it, and it never ends in .md.
+// what it installed. Its first line is in `sha256sum` format
+// ("<hex>  SKILL.md"); a second line, "# specsync <version>", names the
+// specsync version that wrote it, so an auto-update never downgrades a skill
+// a newer specsync installed. It is a dotfile, so agent hosts that list a
+// skill directory's resources skip it, and it never ends in .md.
 const skillRecordName = ".specsync-skill.sha256"
 
 // skillState classifies an installed SKILL.md.
@@ -95,6 +97,7 @@ const (
 	skillOwn                          // matches its record: specsync's unedited older copy
 	skillEdited                       // differs from its record: edited after install
 	skillUnrecorded                   // differs from the embedded skill and has no record
+	skillLinked                       // the skill directory or SKILL.md is a symlink: user-managed
 )
 
 func skillHash(content []byte) string {
@@ -106,23 +109,54 @@ func skillRecordPath(skillFile string) string {
 	return filepath.Join(filepath.Dir(skillFile), skillRecordName)
 }
 
+// readSkillRecordFull returns the hash and the specsync version recorded
+// beside skillFile; either is "" when absent.
+func readSkillRecordFull(skillFile string) (hash, ver string) {
+	b, err := os.ReadFile(skillRecordPath(skillFile))
+	if err != nil {
+		return "", ""
+	}
+	for i, line := range strings.Split(string(b), "\n") {
+		fields := strings.Fields(line)
+		switch {
+		case i == 0 && len(fields) > 0:
+			hash = strings.ToLower(fields[0])
+		case len(fields) == 3 && fields[0] == "#" && fields[1] == "specsync":
+			ver = fields[2]
+		}
+	}
+	return hash, ver
+}
+
 // readSkillRecord returns the hash recorded beside skillFile, or "" when there
 // is no readable record.
 func readSkillRecord(skillFile string) string {
-	b, err := os.ReadFile(skillRecordPath(skillFile))
-	if err != nil {
-		return ""
+	hash, _ := readSkillRecordFull(skillFile)
+	return hash
+}
+
+func isSymlink(path string) bool {
+	fi, err := os.Lstat(path)
+	return err == nil && fi.Mode()&os.ModeSymlink != 0
+}
+
+// skillLinkedPath returns the skill directory or SKILL.md when either is a
+// symlink, else "".
+func skillLinkedPath(skillFile string) string {
+	for _, p := range []string{filepath.Dir(skillFile), skillFile} {
+		if isSymlink(p) {
+			return p
+		}
 	}
-	fields := strings.Fields(string(b))
-	if len(fields) == 0 {
-		return ""
-	}
-	return strings.ToLower(fields[0])
+	return ""
 }
 
 // classifySkill reports what the file at skillFile is relative to the
 // embedded skill and its install record.
 func classifySkill(skillFile string) skillState {
+	if skillLinkedPath(skillFile) != "" {
+		return skillLinked
+	}
 	content, err := os.ReadFile(skillFile)
 	if err != nil {
 		return skillAbsent
@@ -140,21 +174,74 @@ func classifySkill(skillFile string) skillState {
 	}
 }
 
+// recordError reports that SKILL.md was written but its record was not.
+type recordError struct{ err error }
+
+func (e *recordError) Error() string {
+	return fmt.Sprintf("wrote SKILL.md but could not record it in %s: %v", skillRecordName, e.err)
+}
+
+func (e *recordError) Unwrap() error { return e.err }
+
+// writeFileAtomic writes content to a temp file in path's directory and
+// renames it over path, so path is never left half-written. A symlink at
+// path is replaced, not written through.
+func writeFileAtomic(path string, content []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	_, werr := tmp.Write(content)
+	cerr := tmp.Close()
+	if err := errors.Join(werr, cerr, os.Chmod(name, 0o644)); err != nil {
+		os.Remove(name)
+		return err
+	}
+	if err := os.Rename(name, path); err != nil {
+		os.Remove(name)
+		return err
+	}
+	return nil
+}
+
+// writeRecordFile writes the install record; tests replace it to simulate a
+// failed record write.
+var writeRecordFile = writeFileAtomic
+
 // writeSkill writes the embedded skill to dir/SKILL.md and records its hash
-// beside it.
+// and the specsync version beside it. The old record is removed before
+// SKILL.md is replaced, so an interrupted write leaves an unrecorded file
+// (kept by install, replaced by a newer auto-update) rather than new text
+// under an old record, which would read as edited forever. When only the
+// record fails, it returns the path with a *recordError.
 func writeSkill(dir string) (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
 	dest := filepath.Join(dir, "SKILL.md")
-	if err := os.WriteFile(dest, skillContent, 0o644); err != nil {
+	record := skillRecordPath(dest)
+	if err := os.Remove(record); err != nil && !os.IsNotExist(err) {
+		return "", fmt.Errorf("remove old %s: %w", skillRecordName, err)
+	}
+	if err := writeFileAtomic(dest, skillContent); err != nil {
 		return "", err
 	}
-	record := skillHash(skillContent) + "  SKILL.md\n"
-	if err := os.WriteFile(skillRecordPath(dest), []byte(record), 0o644); err != nil {
-		return "", fmt.Errorf("record %s: %w", skillRecordName, err)
+	text := skillHash(skillContent) + "  SKILL.md\n# specsync " + version + "\n"
+	if err := writeRecordFile(record, []byte(text)); err != nil {
+		return dest, &recordError{err}
 	}
 	return dest, nil
+}
+
+// skillWriteNote is the trailing note for a write that succeeded but could
+// not be recorded, or "".
+func skillWriteNote(err error) string {
+	var re *recordError
+	if errors.As(err, &re) {
+		return "  (" + re.Error() + ")"
+	}
+	return ""
 }
 
 // checkSingleDrift evaluates a single installed SKILL.md against the canonical
@@ -168,6 +255,15 @@ func checkSingleDrift(installedPath string) driftStatus {
 		return ""
 	case skillCurrent:
 		return driftNone
+	case skillLinked:
+		content, err := os.ReadFile(installedPath)
+		if err != nil {
+			return ""
+		}
+		if bytes.Equal(content, skillContent) {
+			return driftNone
+		}
+		return driftDrifted
 	case skillOwn:
 		return driftOutdated
 	case skillEdited:
@@ -247,7 +343,7 @@ func (*installSkillCmd) Spec() Spec {
 		Workflow: AgentCommandWorkflow{Position: "setup"},
 		Safety: []string{
 			"Writes SKILL.md and a .specsync-skill.sha256 record of it under the agent's skills directory in your home directory",
-			"Replaces an installed SKILL.md only when it still matches that record; an edited or unrecorded one is kept (-rollback replaces it)",
+			"Replaces an installed SKILL.md only when it still matches that record; an edited, unrecorded or symlinked one is kept (-rollback replaces it)",
 		},
 		Examples: []string{
 			"specsync install-skill -claude-code",
@@ -351,14 +447,23 @@ func (cm *installSkillCmd) run() {
 			}
 			dir := filepath.Join(append([]string{home}, t.relPath...)...)
 
-			// Write canonical content (overriding any local changes).
+			// Write canonical content (overriding any local changes). A
+			// symlinked SKILL.md is replaced by a regular file; a symlinked
+			// directory is written through.
+			var linkNote string
+			switch linked := skillLinkedPath(filepath.Join(dir, "SKILL.md")); {
+			case linked == dir:
+				linkNote = "  (written through the symlinked directory)"
+			case linked != "":
+				linkNote = "  (replaced the symlink with a regular file)"
+			}
 			dest, err := writeSkill(dir)
-			if err != nil {
+			if dest == "" {
 				fmt.Printf("  skipped  %-20s (%s)\n", t.label, err)
 				continue
 			}
 
-			fmt.Printf("  rolled   %-20s %s\n", t.label, dest)
+			fmt.Printf("  rolled   %-20s %s%s%s\n", t.label, dest, linkNote, skillWriteNote(err))
 		}
 
 		if canonicalVer != "" && canonicalVer != "dev" {
@@ -395,13 +500,13 @@ func (cm *installSkillCmd) run() {
 			}
 
 			skillPath, err := writeSkill(skillDir)
-			if err != nil {
+			if skillPath == "" {
 				cleanup()
 				fmt.Printf("  skipped  %-20s (%s)\n", t.label, err)
 				continue
 			}
 
-			fmt.Printf("  wrote    %-20s %s\n", t.label, skillPath)
+			fmt.Printf("  wrote    %-20s %s%s\n", t.label, skillPath, skillWriteNote(err))
 			fmt.Printf("             temp root: %s (not cleaned up)\n", tempRootOf(skillDir, t))
 
 			// Store the cleanup function so we can report it;
@@ -434,10 +539,13 @@ func (cm *installSkillCmd) run() {
 		case skillUnrecorded:
 			fmt.Printf("  skipped  %-20s (local override preserved; -rollback replaces it)\n", t.label)
 			continue
+		case skillLinked:
+			fmt.Printf("  skipped  %-20s (symlink, managed outside specsync; -rollback replaces it)\n", t.label)
+			continue
 		}
 
 		dest, err := writeSkill(dir)
-		if err != nil {
+		if dest == "" {
 			fmt.Printf("  skipped  %-20s (%s)\n", t.label, err)
 			continue
 		}
@@ -447,7 +555,7 @@ func (cm *installSkillCmd) run() {
 			extra = "  Used by: Codex, OpenCode, and other Agent Skills hosts"
 		}
 
-		fmt.Printf("  wrote    %-20s %s\n", t.label, dest)
+		fmt.Printf("  wrote    %-20s %s%s\n", t.label, dest, skillWriteNote(err))
 		if extra != "" {
 			fmt.Printf("             %s\n", extra)
 		}

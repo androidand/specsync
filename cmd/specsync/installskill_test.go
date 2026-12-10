@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -562,6 +563,129 @@ func TestAutoUpdateSkillsUnrecordedKeepsPreviousBehaviour(t *testing.T) {
 	if readSkillRecord(same) != "" {
 		t.Error("a file that was not replaced must not gain a record")
 	}
+}
+
+// TestAutoUpdateSkillsNeverDowngrades: an older binary leaves a recorded copy
+// that a newer specsync wrote, and replaces one an older specsync wrote.
+func TestAutoUpdateSkillsNeverDowngrades(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	old := olderSkill()
+	newerRec := placeSkill(t, home, skillTargets[0], old, old)
+	writeRecordVersion(t, newerRec, old, "10.0.0")
+	olderRec := placeSkill(t, home, skillTargets[1], old, old)
+	writeRecordVersion(t, olderRec, old, "9.0.0")
+
+	updateSkillsIfNeeded("9.9.9")
+
+	assertSkill(t, newerRec, old, "copy recorded by a newer specsync")
+	assertSkill(t, olderRec, skillContent, "copy recorded by an older specsync")
+	if _, ver := readSkillRecordFull(olderRec); ver != version {
+		t.Errorf("record version = %q, want %q", ver, version)
+	}
+}
+
+func writeRecordVersion(t *testing.T, skillFile string, content []byte, ver string) {
+	t.Helper()
+	rec := skillHash(content) + "  SKILL.md\n# specsync " + ver + "\n"
+	if err := os.WriteFile(skillRecordPath(skillFile), []byte(rec), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestWriteSkillRecordFailure: when the record cannot be written, SKILL.md is
+// new, no stale record remains (so the file is not read as edited), and the
+// output says the file was written but not recorded.
+func TestWriteSkillRecordFailure(t *testing.T) {
+	home := t.TempDir()
+	old := olderSkill()
+	dest := placeSkill(t, home, skillTargets[0], old, old)
+	orig := writeRecordFile
+	writeRecordFile = func(string, []byte) error { return errors.New("disk full") }
+	t.Cleanup(func() { writeRecordFile = orig })
+
+	out := runInstallSkillIn(t, home, "-claude-code")
+
+	assertSkill(t, dest, skillContent, "SKILL.md after failed record")
+	if readSkillRecord(dest) != "" {
+		t.Error("the old record must be gone after a failed record write")
+	}
+	if !strings.Contains(out, "wrote") || !strings.Contains(out, "could not record") || strings.Contains(out, "skipped") {
+		t.Errorf("output should report the write and the record failure, got:\n%s", out)
+	}
+	entries, _ := os.ReadDir(filepath.Dir(dest))
+	for _, e := range entries {
+		if strings.Contains(e.Name(), ".tmp-") {
+			t.Errorf("temp file left behind: %s", e.Name())
+		}
+	}
+}
+
+// TestInstallSkillLeavesSymlinks: a symlinked SKILL.md or skill directory is
+// user-managed. Install and auto-update leave it and write nothing through
+// it; -rollback replaces a symlinked SKILL.md with a regular file and says so.
+func TestInstallSkillLeavesSymlinks(t *testing.T) {
+	home := t.TempDir()
+	elsewhere := t.TempDir()
+	old := olderSkill()
+
+	// SKILL.md is a symlink to a file in another repo.
+	linkTarget := filepath.Join(elsewhere, "my-skill.md")
+	if err := os.WriteFile(linkTarget, old, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fileDir := filepath.Join(append([]string{home}, skillTargets[0].relPath...)...)
+	if err := os.MkdirAll(fileDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fileLink := filepath.Join(fileDir, "SKILL.md")
+	if err := os.Symlink(linkTarget, fileLink); err != nil {
+		t.Fatal(err)
+	}
+	// Record it as if it were specsync's own copy: the link still wins.
+	writeRecordVersion(t, fileLink, old, "0.0.1")
+
+	// The agents skill directory is a symlink to a directory elsewhere.
+	linkedDir := filepath.Join(elsewhere, "skilldir")
+	if err := os.MkdirAll(linkedDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(linkedDir, "SKILL.md"), old, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	agentsDir := filepath.Join(append([]string{home}, skillTargets[1].relPath...)...)
+	if err := os.MkdirAll(filepath.Dir(agentsDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(linkedDir, agentsDir); err != nil {
+		t.Fatal(err)
+	}
+
+	out := runInstallSkillIn(t, home, "-all")
+	if strings.Count(out, "symlink") != 2 {
+		t.Errorf("both targets should be kept as symlinks, got:\n%s", out)
+	}
+	if updateSkillsIfNeeded("9.9.9") {
+		t.Error("auto-update must not write through a symlink")
+	}
+	assertSkill(t, linkTarget, old, "symlinked SKILL.md target")
+	assertSkill(t, filepath.Join(linkedDir, "SKILL.md"), old, "file in symlinked dir")
+	if _, err := os.Stat(filepath.Join(linkedDir, skillRecordName)); !os.IsNotExist(err) {
+		t.Error("no record may be written into a symlinked directory")
+	}
+	if got := checkSingleDrift(fileLink); got != driftDrifted {
+		t.Errorf("drift of a differing symlink = %q, want %q", got, driftDrifted)
+	}
+
+	out = runInstallSkillIn(t, home, "-claude-code", "-rollback")
+	if !strings.Contains(out, "replaced the symlink") {
+		t.Errorf("rollback should say it replaced the symlink, got:\n%s", out)
+	}
+	if isSymlink(fileLink) {
+		t.Error("rollback should leave a regular SKILL.md")
+	}
+	assertSkill(t, fileLink, skillContent, "SKILL.md after rollback")
+	assertSkill(t, linkTarget, old, "symlink target after rollback")
 }
 
 // TestInstallSkillTempWritesRecord: -temp writes SKILL.md and its record.

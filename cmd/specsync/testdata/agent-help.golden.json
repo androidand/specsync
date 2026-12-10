@@ -1054,7 +1054,7 @@
       ],
       "safety_rules": [
         "Writes SKILL.md and a .specsync-skill.sha256 record of it under the agent's skills directory in your home directory",
-        "Replaces an installed SKILL.md only when it still matches that record; an edited or unrecorded one is kept (-rollback replaces it)"
+        "Replaces an installed SKILL.md only when it still matches that record; an edited, unrecorded or symlinked one is kept (-rollback replaces it)"
       ],
       "examples": [
         "specsync install-skill -claude-code",

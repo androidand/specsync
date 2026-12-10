@@ -60,30 +60,47 @@ func versionCompare(current, installed string) bool {
 }
 
 // staleSkillDirs returns the skill directories under home whose SKILL.md
-// the auto-update replaces: specsync's own unedited older copy (it still
-// matches its install record), or an unrecorded file whose version marker is
-// older than binaryVersion (how the auto-update treated every file before
-// records existed). An edited file, one that differs from its record, is
-// never replaced, and a directory with no SKILL.md is never created.
+// the auto-update replaces, and only when binaryVersion is newer than what is
+// installed, so an older binary never downgrades a skill:
+//   - specsync's own unedited copy (it matches its record) when binaryVersion
+//     is newer than the specsync version in the record (or, for a record
+//     without one, than the file's version marker);
+//   - an unrecorded file whose version marker is older than binaryVersion
+//     (how the auto-update treated every file before records existed).
+//
+// An edited file, a symlinked one, and a directory with no SKILL.md are never
+// touched.
 func staleSkillDirs(home, binaryVersion string) []string {
 	var dirs []string
 	for _, t := range skillTargets {
 		dir := filepath.Join(append([]string{home}, t.relPath...)...)
 		skillFile := filepath.Join(dir, "SKILL.md")
+		var installed string
 		switch classifySkill(skillFile) {
 		case skillOwn:
-			dirs = append(dirs, dir)
+			_, installed = readSkillRecordFull(skillFile)
+			if installed == "" {
+				installed = markerVersion(skillFile)
+			}
 		case skillUnrecorded:
-			content, err := os.ReadFile(skillFile)
-			if err != nil {
-				continue
-			}
-			if installed := extractSkillVersion(content); installed != "" && versionCompare(binaryVersion, installed) {
-				dirs = append(dirs, dir)
-			}
+			installed = markerVersion(skillFile)
+		default:
+			continue
+		}
+		if installed != "" && versionCompare(binaryVersion, installed) {
+			dirs = append(dirs, dir)
 		}
 	}
 	return dirs
+}
+
+// markerVersion returns the version marker in the file at path, or "".
+func markerVersion(path string) string {
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return extractSkillVersion(content)
 }
 
 // updateSkillsIfNeeded replaces every installed skill staleSkillDirs selects
@@ -101,9 +118,13 @@ func updateSkillsIfNeeded(binaryVersion string) bool {
 
 	var updated int
 	for _, dir := range staleSkillDirs(home, binaryVersion) {
-		if _, err := writeSkill(dir); err != nil {
+		dest, err := writeSkill(dir)
+		if dest == "" {
 			fmt.Fprintf(os.Stderr, "specsync: warning: could not auto-update skill in %s (%v)\n", dir, err)
 			continue
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "specsync: warning: %s: %v\n", dir, err)
 		}
 		updated++
 	}
