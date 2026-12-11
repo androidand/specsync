@@ -48,16 +48,8 @@ It SHALL NOT archive a change; when `cleanup.archive` is true and the issue is c
 - **THEN** the remote branch is not deleted
 
 #### Scenario: Hook configured
-- **WHEN** a cleanup hook is configured and the config is trusted
+- **WHEN** a cleanup hook is configured
 - **THEN** it runs first, in the worktree, for each cleaned worktree
-
-#### Scenario: Untrusted config
-- **WHEN** a hook is configured in a config the user has not trusted with `specsync trust`
-- **THEN** no hook runs, the hook commands are printed and the worktree is skipped, not removed
-
-#### Scenario: Several repos
-- **WHEN** `-root` covers repos with different trust states
-- **THEN** each repo's hooks run only if that repo's config is trusted
 
 ### Requirement: Never remove unsafe work
 `cleanup` SHALL NOT remove a worktree that is dirty, has unpushed commits, has an open request, is
@@ -90,7 +82,7 @@ and that have unpushed commits, and SHALL NOT remove them.
 - **THEN** it is skipped as "has ignored files: debug.log"
 
 ### Requirement: Order and fresh checks
-For each candidate `cleanup` SHALL re-verify it from fresh facts, then run hooks in the worktree (only when trusted), remove the worktree, delete the local branch only while it still points at the verified head, and delete the remote branch only when the upstream has the same remote and name and its tip, read at that moment, is the head being removed or the merged head. A failed hook SHALL leave the worktree and branch in place. Unreadable git status or ignored-file checks SHALL make the worktree not a candidate. A request merged into a branch other than the base SHALL NOT count as proof.
+For each candidate `cleanup` SHALL re-verify it from fresh facts, then run hooks in the worktree, remove the worktree, delete the local branch only while it still points at the verified head, and delete the remote branch only when the upstream has the same remote and name and its tip, read at that moment, is the head being removed or the merged head. A failed hook SHALL leave the worktree and branch in place. Unreadable git status or ignored-file checks SHALL make the worktree not a candidate. A request merged into a branch other than the base SHALL NOT count as proof.
 
 #### Scenario: Remote moved on
 - **WHEN** someone pushed to the remote branch after the merge

@@ -14,7 +14,7 @@ func approvedPR() *ChangeRequest {
 
 func baseFacts() FlowFacts {
 	return FlowFacts{HasChange: true, Slug: "add-forms", IssueID: "42", Branch: "feat/42-add-forms",
-		Worktree: "/w/add-forms", TasksDone: 9, TasksTotal: 9, Head: "abc", GatesPassed: true, Trusted: true}
+		Worktree: "/w/add-forms", TasksDone: 9, TasksTotal: 9, Head: "abc", GatesPassed: true}
 }
 
 func current(t *testing.T, w Ways, f FlowFacts) StepState {
@@ -68,21 +68,7 @@ func TestFlowGatesNotRunNamesTheGateCommands(t *testing.T) {
 	}
 }
 
-func TestFlowGatesUntrustedNeverSuggestsTheCommands(t *testing.T) {
-	f := baseFacts()
-	f.GatesPassed, f.Trusted = false, false
-	s := current(t, defaultWays(), f)
-	if s.Command != "specsync trust" || !strings.Contains(s.Reason, "review the commands first") {
-		t.Fatalf("an untrusted config must point at trust: %+v", s)
-	}
-	for _, field := range []string{s.Command, s.Reason} {
-		if strings.Contains(field, "make lint") || strings.Contains(field, "make test") {
-			t.Fatalf("repository commands must not be suggested before trust: %+v", s)
-		}
-	}
-}
-
-func TestFlowGatesTrustedPointsAtTheGatesVerb(t *testing.T) {
+func TestFlowGatesPointsAtTheGatesVerb(t *testing.T) {
 	f := baseFacts()
 	f.GatesPassed = false
 	s := current(t, defaultWays(), f)

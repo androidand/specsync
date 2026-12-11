@@ -359,7 +359,7 @@ func runPullWithWorktree(fs *flag.FlagSet, issue, change, repo, typ, base string
 	if err != nil {
 		fail(err)
 	}
-	ways, cfgRoot := worktreeWays(ctx, fs, cwd0, worktreeDir)
+	ways, _ := worktreeWays(ctx, fs, cwd0, worktreeDir)
 	orca, err := startLauncher("", ways.Worktrees.Launcher, os.Getenv, exec.LookPath, runtime.GOOS)
 	if err != nil {
 		fail(err)
@@ -380,7 +380,7 @@ func runPullWithWorktree(fs *flag.FlagSet, issue, change, repo, typ, base string
 			fail(fmt.Errorf("worktree: %w", err))
 		}
 	}
-	w, err := specsync.StartWork(ctx, specsync.StartOptions{RepoDir: cwd0, ConfigRoot: cfgRoot, Ways: ways, Slug: name, Issue: item.ID,
+	w, err := specsync.StartWork(ctx, specsync.StartOptions{RepoDir: cwd0, Ways: ways, Slug: name, Issue: item.ID,
 		Type: branchTypeFor(fs, typ, &item), Base: base, DryRun: dryRun, Orca: orca})
 	if err != nil {
 		fail(fmt.Errorf("worktree: %w", err))

@@ -197,26 +197,10 @@ func classifyCleanup(ctx context.Context, row ChangeTopology, opts CleanupOption
 		it.Status, it.Reason = CleanupSkipped, reason
 		return it, true
 	}
-	if reason := hooksCannotRun(row); reason != "" {
-		it.Status, it.Reason = CleanupSkipped, reason
-		return it, true
-	}
 	it.Status = CleanupCandidate
 	it.Steps = cleanupSteps(row)
 	it.FollowUps = followUps(row)
 	return it, true
-}
-
-// hooksCannotRun explains why an item with configured hooks must wait: the
-// hooks only run from a trusted config, and an item is not removed with its
-// hooks left undone.
-func hooksCannotRun(row ChangeTopology) string {
-	cfg, _ := LoadWays(row.Store)
-	if len(cfg.Cleanup.Hooks) == 0 || IsTrusted(row.Store) {
-		return ""
-	}
-	return fmt.Sprintf("its cleanup hooks cannot run because %s is not trusted (review it, then specsync trust -yes): %s",
-		SpecSyncConfigPath, strings.Join(cfg.Cleanup.Hooks, "; "))
 }
 
 // followUps are the steps cleanup leaves to the user. Archiving mutates the
@@ -591,17 +575,12 @@ func branchReflog(ctx context.Context, dir, branch string) (hasCommit bool, rese
 }
 
 // cleanupSteps names what applying would do for a candidate, from the repo's
-// config. Hooks appear only as text here; whether they run is decided at apply
-// time by trust.
+// config.
 func cleanupSteps(row ChangeTopology) []string {
 	cfg, _ := LoadWays(row.Store)
 	var steps []string
 	for _, h := range cfg.Cleanup.Hooks {
-		if IsTrusted(row.Store) {
-			steps = append(steps, "run hook in the worktree: "+h)
-		} else {
-			steps = append(steps, "hook not run, config not trusted (specsync trust): "+h)
-		}
+		steps = append(steps, "run hook in the worktree: "+h)
 	}
 	steps = append(steps, "remove worktree "+row.Worktree, "delete local branch "+row.Branch)
 	if cfg.Cleanup.RemoteBranch == "delete" && !row.Local.UpstreamGone {
@@ -684,7 +663,7 @@ func ApplyCleanup(ctx context.Context, items []CleanupItem, opts CleanupOptions)
 
 // applyOne does one candidate in a fixed order, stopping at the first failure:
 //  1. check it again from fresh facts (protected branch, ignored files, head,
-//     status, sessions, trust for its hooks, proof that its work is in the base);
+//     status, sessions, proof that its work is in the base);
 //  2. run the configured hooks in the worktree;
 //  3. remove the worktree and delete the local branch, only if its tip is
 //     still the verified head;

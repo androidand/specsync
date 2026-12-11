@@ -72,7 +72,6 @@ func (ff *flowFlags) currentPosition(args []string, fs *flag.FlagSet) specsync.F
 	}
 	facts := specsync.FactsFromRow(row)
 	facts.PRUnknown = topo.RequestState != "ok"
-	facts.Trusted = specsync.IsTrusted(root)
 	dir := cwd
 	if row != nil && row.Worktree != "" {
 		dir = row.Worktree

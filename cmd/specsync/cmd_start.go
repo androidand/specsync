@@ -37,7 +37,7 @@ func (*startCmd) Spec() Spec {
 		Args:     []Arg{{Name: "ref", Description: "a change slug, or the number or URL of an issue the change is linked to", Required: true}},
 		Safety: []string{
 			"Reuses the change's worktree when it exists and creates nothing; otherwise creates one from the worktrees: directory and branch pattern in openspec/specsync.yml",
-			"Start hooks run only in a newly created worktree, and only after `specsync trust -yes`",
+			"Start hooks run only in a newly created worktree",
 			"Refuses when the session provider reports a live session in the worktree, or cannot be asked while one is configured",
 			"Reads the change's issue first: a closed issue is refused and nothing is created unless -force; an issue that cannot be read is warned about, not refused",
 			"Records the branch-to-change link in the repository's git config; -dry-run changes nothing",
@@ -118,7 +118,7 @@ func (cm *startCmd) Run(ctx context.Context, args []string) error {
 	if orca == "" && (*cm.agent != "" || *cm.prompt != "") {
 		return fmt.Errorf("-agent and -prompt need the orca launcher")
 	}
-	opts := specsync.StartOptions{RepoDir: cwd, ConfigRoot: repoRoot, Ways: ways, Slug: change.Slug, Issue: issue, Type: typ, Base: *cm.base, DryRun: *cm.dryRun,
+	opts := specsync.StartOptions{RepoDir: cwd, Ways: ways, Slug: change.Slug, Issue: issue, Type: typ, Base: *cm.base, DryRun: *cm.dryRun,
 		Orca: orca, Agent: *cm.agent, Prompt: *cm.prompt}
 	if cmdline := cm.sessions.command(fs); cmdline != "" {
 		opts.SessionsChecked = true

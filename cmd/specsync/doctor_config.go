@@ -13,7 +13,6 @@ type ConfigDiagnostic struct {
 	Present  bool                   `json:"present"`
 	Flow     string                 `json:"flow"`
 	Steps    []string               `json:"steps"`
-	Trusted  bool                   `json:"trusted"`
 	Commands []string               `json:"commands,omitempty"`
 	Issues   []specsync.ConfigIssue `json:"issues,omitempty"`
 	Reserved []specsync.ConfigIssue `json:"reserved,omitempty"`
@@ -39,7 +38,6 @@ func configDiagnostic(root string) ConfigDiagnostic {
 		Present:  statErr == nil,
 		Flow:     ways.Flow,
 		Steps:    ways.Steps,
-		Trusted:  specsync.IsTrusted(root),
 		Commands: ways.GateCommands(true, nil),
 		Issues:   issues,
 		Reserved: ways.Reserved,
@@ -57,11 +55,7 @@ func printConfigDiagnostic(d ConfigDiagnostic) {
 	}
 	fmt.Printf("%s: flow %s (%v)\n", d.Path, d.Flow, d.Steps)
 	if len(d.Commands) > 0 {
-		state := "not trusted: run specsync trust before any command runs"
-		if d.Trusted {
-			state = "trusted"
-		}
-		fmt.Printf("  gate commands: %d, %s\n", len(d.Commands), state)
+		fmt.Printf("  gate commands: %d\n", len(d.Commands))
 	}
 	for _, r := range d.Reserved {
 		fmt.Printf("  note: line %d: %s\n", r.Line, r.Msg)

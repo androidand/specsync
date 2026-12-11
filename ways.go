@@ -130,7 +130,7 @@ func LoadWays(repoRoot string) (Ways, []ConfigIssue) {
 // UserWorktreeDefaults reads the worktrees: section of the user config
 // (~/.config/specsync/config.yaml, or $XDG_CONFIG_HOME/specsync/config.yaml).
 // Only dir, branch, path and launcher apply: hooks run commands, and commands
-// come from a repository's own trusted file, never from a user default.
+// come from the repository's own file, never from a user default.
 // A problem in that section is returned with the file named, and then nothing
 // from it applies.
 func UserWorktreeDefaults() (WorktreeConfig, bool, []ConfigIssue) {
@@ -428,13 +428,6 @@ func (w *Ways) readSection(sec string, n *YNode, add addIssue) {
 	}
 }
 
-// TrustedCommands is every command the config can make specsync run: the
-// gates, including optional ones, then the cleanup hooks. Trusting a config
-// trusts all of them.
-func (w Ways) TrustedCommands() []string {
-	return append(append(w.GateCommands(true, nil), w.Worktrees.Hooks...), w.Cleanup.Hooks...)
-}
-
 // GateCommands returns the commands to run, in order. Optional gates are
 // included only when includeOptional is set or they are named in only.
 func (w Ways) GateCommands(includeOptional bool, only []string) []string {
@@ -507,7 +500,7 @@ func (w Ways) optionalGateNames() []string {
 }
 
 // RunnableCommands is every command the config can make specsync run: all
-// gates (optional included) and the worktree start hooks.
+// gates (optional included), the worktree start hooks and the cleanup hooks.
 func (w Ways) RunnableCommands() []string {
-	return w.TrustedCommands()
+	return append(append(w.GateCommands(true, nil), w.Worktrees.Hooks...), w.Cleanup.Hooks...)
 }

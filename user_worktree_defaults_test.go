@@ -65,8 +65,8 @@ func TestUserWorktreeDefaultsApplyWithoutRepoSection(t *testing.T) {
 			if len(w.Worktrees.Hooks) != 0 {
 				t.Fatalf("hooks must never come from the user config, got %v", w.Worktrees.Hooks)
 			}
-			if got := w.TrustedCommands(); len(got) != 0 {
-				t.Fatalf("no commands to trust expected, got %v", got)
+			if got := w.RunnableCommands(); len(got) != 0 {
+				t.Fatalf("no runnable commands expected from the user config, got %v", got)
 			}
 		})
 	}

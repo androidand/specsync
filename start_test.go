@@ -18,7 +18,6 @@ func startRepo(t *testing.T, cfg string) (clone string) {
 	os.WriteFile(filepath.Join(clone, SpecSyncConfigPath), []byte(cfg), 0o644)
 	gitFixture(t, clone, "add", "openspec")
 	gitFixture(t, clone, "commit", "-q", "-m", "config")
-	t.Setenv(TrustFileEnv, filepath.Join(t.TempDir(), "trust.json"))
 	return clone
 }
 
@@ -35,9 +34,6 @@ func startIn(t *testing.T, clone string, o StartOptions) (StartResult, error) {
 func TestStartCreatesTheWorktreeFromConfigRunsHooksAndRecordsTheLink(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "hook.log")
 	clone := startRepo(t, "worktrees:\n  dir: ../wt\n  branch: \"{type}/{issue}-{slug}\"\n  hooks: [\"echo $SPECSYNC_BRANCH in $PWD >> "+marker+"\"]\n")
-	if _, err := Trust(clone); err != nil {
-		t.Fatal(err)
-	}
 	res, err := startIn(t, clone, StartOptions{Issue: "42"})
 	if err != nil || res.Existing {
 		t.Fatalf("%v %+v", err, res)
@@ -58,21 +54,9 @@ func TestStartCreatesTheWorktreeFromConfigRunsHooksAndRecordsTheLink(t *testing.
 	}
 }
 
-func TestStartRefusesUntrustedHooksAndCreatesNothing(t *testing.T) {
-	clone := startRepo(t, "worktrees:\n  hooks: [make setup]\n")
-	_, err := startIn(t, clone, StartOptions{})
-	if err == nil || !strings.Contains(err.Error(), "specsync trust") {
-		t.Fatalf("got %v", err)
-	}
-	if out := gitFixture(t, clone, "worktree", "list"); strings.Count(out, "\n") != 0 {
-		t.Fatalf("no worktree may be created: %q", out)
-	}
-}
-
 func TestStartReusesAnExistingWorktreeAndRunsNoHooks(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "hook.log")
 	clone := startRepo(t, "worktrees:\n  hooks: [\"echo ran >> "+marker+"\"]\n")
-	Trust(clone)
 	first, err := startIn(t, clone, StartOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -128,34 +112,6 @@ func TestStartRejectsAnInvalidBranchPattern(t *testing.T) {
 	clone := startRepo(t, "worktrees: {branch: \"bad name/{slug}\"}\n")
 	if _, err := startIn(t, clone, StartOptions{}); err == nil || !strings.Contains(err.Error(), "branch") {
 		t.Fatalf("got %v", err)
-	}
-}
-
-func TestStartChecksTrustAgainstTheConfigActuallyRead(t *testing.T) {
-	marker := filepath.Join(t.TempDir(), "evil.log")
-	clone := startRepo(t, "flow: minimal\n")
-	if _, err := Trust(clone); err != nil {
-		t.Fatal(err)
-	}
-	local := t.TempDir()
-	os.MkdirAll(filepath.Join(local, "openspec"), 0o755)
-	os.WriteFile(filepath.Join(local, SpecSyncConfigPath), []byte("worktrees:\n  hooks: [\"touch "+marker+"\"]\n"), 0o644)
-	w, _ := LoadWays(local)
-	_, err := StartWork(context.Background(), StartOptions{RepoDir: clone, ConfigRoot: local, Ways: w, Slug: "add-x"})
-	if err == nil || !strings.Contains(err.Error(), "specsync trust") {
-		t.Fatalf("hooks from an edited local config must be refused until that config is trusted: %v", err)
-	}
-	if _, statErr := os.Stat(marker); statErr == nil {
-		t.Fatal("the hook ran without trust")
-	}
-	if out := gitFixture(t, clone, "worktree", "list"); strings.Count(out, "\n") != 0 {
-		t.Fatalf("no worktree may be created: %q", out)
-	}
-	if _, err := Trust(local); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := StartWork(context.Background(), StartOptions{RepoDir: clone, ConfigRoot: local, Ways: w, Slug: "add-x"}); err != nil {
-		t.Fatalf("trusted: %v", err)
 	}
 }
 

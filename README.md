@@ -169,7 +169,6 @@ appear on someone else's repository.
 | `cleanup` | List finished worktrees and, with -apply, remove them and their branches. |
 | `doctor` | Diagnose skill installation, environment, and context health. |
 | `install-skill` | Install the specsync skill for your coding agent. |
-| `trust` | Allow specsync to run the commands in this repo's specsync.yml. |
 | `version` | Print the specsync version. |
 <!-- specsync:commands:end -->
 
@@ -605,8 +604,7 @@ branches (`main`, `master`, `develop`, `trunk`, `staging`, `production`, `prod`,
 and default branch on any remote, the one checked out in the main checkout), branches with commits
 from several authors (or whose authors cannot be told), a config with problems (`fix
 openspec/specsync.yml: ...`, never silently defaulted), the current worktree, the
-main checkout, worktrees with a live session, and items whose hooks cannot run because the config
-is not trusted. Live sessions are checked only when a session provider is configured
+main checkout and worktrees with a live session. Live sessions are checked only when a session provider is configured
 (`-sessions-cmd`): without one a dry run warns, and `-apply` refuses unless `-assume-no-sessions`
 is given.
 
@@ -618,8 +616,7 @@ branch's config is removed), delete the remote branch (only when its upstream ha
 tip, read now, is this head, and no open request targets it). A dry run writes nothing: no git
 objects and no request cache. A failed hook leaves the worktree and
 branch in place. Cleanup never archives: with `archive: true` and a closed issue it prints
-`specsync archive -change <slug>` as a follow-up. `specsync trust` lists every gate and cleanup
-hook, and `trust -yes` records them. Configure it in `openspec/specsync.yml`:
+`specsync archive -change <slug>` as a follow-up. Configure it in `openspec/specsync.yml`:
 
 ```yaml
 cleanup:
@@ -774,7 +771,7 @@ worktrees:
   dir: "../worktrees"
   branch: "{type}/{issue}-{slug}"
   path: "{dir}/{repo}/{name}" # optional; default {dir}/{repo}-{slug}. {name} is <issue>-<slug>
-  hooks: ["make setup"]       # run in a new worktree, after trust
+  hooks: ["make setup"]       # run in a new worktree
   launcher: git               # git (default), orca, or auto: Orca when installed
 save: {forbid_trailers: [Co-Authored-By], forbid_files: ["*.sql"]}
 pr: {confirm: [tests-run, manual-test], forbid_body: ["^Generated with"]}
@@ -786,19 +783,16 @@ A `worktrees:` section in `~/.config/specsync/config.yaml` (or `$XDG_CONFIG_HOME
 is the default for every repository; per key, a repository's own file wins. One machine file sets
 the layout everywhere. `start`, `pull -issue N -worktree` and `slice start` make every worktree the same
 way: the folder and branch from `worktrees:` (a slice adds `-slice-<n>` to `{slug}`), a branch without an
-upstream based on the remote default branch after a fetch unless `-base` is given, and the start hooks after
-trust. A local `origin/HEAD` that names a branch the remote no longer has is not trusted; the remote's default
+upstream based on the remote default branch after a fetch unless `-base` is given, and the start hooks. A local `origin/HEAD` that names a branch the remote no longer has is not trusted; the remote's default
 branch is used, with a note. Only `dir`, `branch`, `path` and `launcher` apply from there; `hooks` run
-commands and come only from a repository's own, trusted file.
+commands and come only from a repository's own file.
 
 Steps are `new, start, build, gate, review, merge, cleanup`. `specsync next` reads the current
 work's state (the same facts as `status`) and prints the next step and its command; `specsync flow`
 marks where the work is. Both only report. A gate counts as run when the commit it passed for is
 written to `<git-dir>/specsync/gates-passed`. `specsync doctor config` validates the file, with
-line numbers. Commands defined in the file run only after `specsync trust` records its hash for
-you and this repository: `specsync trust` prints them and records nothing, `specsync trust -yes`
-records trust, and a changed file needs trust again. Until then `next` and `flow` point at
-`specsync trust` instead of the commands.
+line numbers. specsync runs the commands in the file as written, like `make` runs a Makefile: they
+are the repository's own, so treat a repository you do not trust as you would its Makefile.
 
 ### Start, check and open work the same way every time
 
@@ -810,7 +804,7 @@ change nothing then. See `docs/flow-verbs.md` for moving a personal script onto 
   changes and open issues; the tracker issue is created only with `-yes`, and only once the template placeholders have been edited away.
 - `specsync start <slug|issue>` reuses the change's worktree or creates one from `worktrees:`
   (`worktrees.path` sets the layout; `pull -worktree` and `slice start` make theirs the same way),
-  runs the start hooks there (after trust) and refuses when the session provider reports a live session.
+  runs the start hooks there and refuses when the session provider reports a live session.
   It refuses a closed issue (`pull -issue N` too) unless `-force`. Without `-type`, `start`, `pull -worktree` and
   `slice start` name the branch `fix/…` for an issue of type Bug, labelled `bug` or titled "fix …", else `feat/…`,
   and resume a branch the change already has under another type.
@@ -827,7 +821,7 @@ change nothing then. See `docs/flow-verbs.md` for moving a personal script onto 
   worktree without its own `openspec/`, every verb reads the main checkout's. A branch matches its change by the link
   `start` records, then by its type prefix (any conventional type, `feature/`, `bugfix/`, `hotfix/`), never a change
   `start` linked to another branch.
-- `specsync gates` runs the configured gates after trust and stamps the commit when a full run passes on a clean tree. `-if-stale` runs nothing when the stamp already names HEAD, so a `pre-push` hook can call it on every push (see `docs/flow-verbs.md`).
+- `specsync gates` runs the configured gates and stamps the commit when a full run passes on a clean tree. `-if-stale` runs nothing when the stamp already names HEAD, so a `pre-push` hook can call it on every push (see `docs/flow-verbs.md`).
 - `specsync update` plans how to bring the branch current (the `sync:` strategy); `-apply` runs it,
   stops at a conflict, and `-push` publishes a rebase of a pushed branch only with `-force-with-lease`, leased on a freshly fetched sha; shared branches, and branches whose pull request state is open or unknown, are merged, never rewritten.
 - `specsync pr prep` checks the branch is not the default branch, a clean tree, tasks, `validate` of the change,

@@ -30,7 +30,7 @@ specsync pull -issue <N> [-change <slug>] [-dry-run] [-repo owner/name] [-force]
 - `-change <slug>` — Override auto-derived change name
 - `-dry-run` — Preview without writing files
 - `-repo owner/name` — Override auto-detected repo
-- `-worktree` — Create (or reuse) the change's worktree the way `specsync start` does — the folder and branch from `worktrees:` in `openspec/specsync.yml` (default `<dir>/<repo>-<slug>` on `{type}/{issue}-{slug}`), a branch without upstream from the remote default branch after a fetch, `worktrees.launcher`, and the start hooks after `specsync trust -yes` — then run the pull inside it
+- `-worktree` — Create (or reuse) the change's worktree the way `specsync start` does — the folder and branch from `worktrees:` in `openspec/specsync.yml` (default `<dir>/<repo>-<slug>` on `{type}/{issue}-{slug}`), a branch without upstream from the remote default branch after a fetch, `worktrees.launcher`, and the start hooks — then run the pull inside it
 - `-type <type>` — With `-worktree`, the branch type (default: `fix` for an issue of type Bug, labelled bug or titled "fix …", else `feat`)
 - `-base <ref>` — With `-worktree`, the start point of a new branch (default: the remote default branch after a fetch)
 - `-worktree-dir <dir>` — With `-worktree`, the folder for worktrees (default: `$SPECSYNC_WORKTREE_DIR`, else `worktrees.dir`, else `../worktrees`)

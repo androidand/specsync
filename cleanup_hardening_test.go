@@ -93,7 +93,6 @@ func TestCleanupMergedIntoAnotherFeatureBranchIsNotInTrunk(t *testing.T) {
 }
 
 func TestApplyCleanupRefusesWhenSessionsCouldNotBeVerified(t *testing.T) {
-	trustFile(t)
 	f := newCleanupFixture(t)
 	row := finishedRow(t, f)
 	items := PlanCleanup(context.Background(), []ChangeTopology{row}, CleanupOptions{})
@@ -161,7 +160,6 @@ func TestCleanupCurrentWorktreeGuardSurvivesCaseInsensitivePaths(t *testing.T) {
 }
 
 func TestCleanupTwoRowsForOneWorktreeAreOneItem(t *testing.T) {
-	trustFile(t)
 	f := newCleanupFixture(t)
 	row := finishedRow(t, f)
 	other := row
