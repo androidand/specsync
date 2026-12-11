@@ -17,7 +17,7 @@ Each project has its own gates, branch names and review rules. A general tool ca
 - Gates defined in config: commands per repo, run in order. Some are optional.
 - Presets: `minimal`, `pr-review` (default), `strict`.
 - `doctor` validates the config and says what is wrong.
-- **Trust.** Gates and hooks are commands from a file in the repository. specsync runs them only after you trust that exact config with `specsync trust`. A changed config needs trust again. Otherwise it prints the commands and refuses.
+- **Trust.** Gates and hooks are commands from a file in the repository. specsync runs them only after you trust that exact config with `specsync trust`. A changed config needs trust again. Otherwise it prints the commands and refuses. (Superseded: `remove-config-trust` removed trust.)
 
 Example:
 
@@ -47,7 +47,7 @@ Next: specsync gates
 
 ## Security
 
-A cloned repo must not run code just because you ran specsync in it. Trust is recorded per user, per repo, as a hash of the config. It is the same idea as `direnv allow`.
+A cloned repo must not run code just because you ran specsync in it. Trust is recorded per user, per repo, as a hash of the config. It is the same idea as `direnv allow`. (Superseded: `remove-config-trust` removed trust.)
 
 ## Out of scope
 

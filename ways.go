@@ -130,7 +130,7 @@ func LoadWays(repoRoot string) (Ways, []ConfigIssue) {
 // UserWorktreeDefaults reads the worktrees: section of the user config
 // (~/.config/specsync/config.yaml, or $XDG_CONFIG_HOME/specsync/config.yaml).
 // Only dir, branch, path and launcher apply: hooks run commands, and commands
-// come from a repository's own trusted file, never from a user default.
+// come from the repository's own file, never from a user default.
 // A problem in that section is returned with the file named, and then nothing
 // from it applies.
 func UserWorktreeDefaults() (WorktreeConfig, bool, []ConfigIssue) {

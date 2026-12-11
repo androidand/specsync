@@ -159,7 +159,7 @@ func TestGatesIfStaleRunsNothingWhenTheStampNamesHeadOnACleanTree(t *testing.T) 
 		t.Fatal("expected a stamp")
 	}
 	before := gateLog(t)
-	// A skip needs no trust: nothing is run.
+	// A skip runs nothing.
 	rep, _, err := runGatesIn(t, dir, GateOptions{IfStale: true})
 	if err != nil || !rep.Passed || !rep.Skipped {
 		t.Fatalf("a fresh stamp must skip: %v %+v", err, rep)

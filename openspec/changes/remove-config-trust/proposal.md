@@ -9,6 +9,9 @@ hooks and cleanup hooks refused to run until it matched. It never protected anyo
   Makefile or `package.json`, which a changed branch can edit without any new prompt.
 - `start` already installs dependencies, which runs the repository's own scripts with no check.
 - Gates run on code the user is about to push, which they run anyway when they test it.
+- `cleanup -apply` runs the main checkout's cleanup hooks over many worktrees without a person
+  present. Those hooks come from the same repository file as its Makefile, which the user's own
+  builds and tests already run, so trust added nothing there either.
 - Keyed by path, it asked again for every new worktree of a repository already trusted, with a
   byte-identical file, so a one-worktree-per-change flow met it on every change.
 

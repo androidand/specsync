@@ -663,7 +663,7 @@ func ApplyCleanup(ctx context.Context, items []CleanupItem, opts CleanupOptions)
 
 // applyOne does one candidate in a fixed order, stopping at the first failure:
 //  1. check it again from fresh facts (protected branch, ignored files, head,
-//     status, sessions, trust for its hooks, proof that its work is in the base);
+//     status, sessions, proof that its work is in the base);
 //  2. run the configured hooks in the worktree;
 //  3. remove the worktree and delete the local branch, only if its tip is
 //     still the verified head;
