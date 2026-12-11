@@ -428,13 +428,6 @@ func (w *Ways) readSection(sec string, n *YNode, add addIssue) {
 	}
 }
 
-// TrustedCommands is every command the config can make specsync run: the
-// gates, including optional ones, then the cleanup hooks. Trusting a config
-// trusts all of them.
-func (w Ways) TrustedCommands() []string {
-	return append(append(w.GateCommands(true, nil), w.Worktrees.Hooks...), w.Cleanup.Hooks...)
-}
-
 // GateCommands returns the commands to run, in order. Optional gates are
 // included only when includeOptional is set or they are named in only.
 func (w Ways) GateCommands(includeOptional bool, only []string) []string {
@@ -507,7 +500,7 @@ func (w Ways) optionalGateNames() []string {
 }
 
 // RunnableCommands is every command the config can make specsync run: all
-// gates (optional included) and the worktree start hooks.
+// gates (optional included), the worktree start hooks and the cleanup hooks.
 func (w Ways) RunnableCommands() []string {
-	return w.TrustedCommands()
+	return append(append(w.GateCommands(true, nil), w.Worktrees.Hooks...), w.Cleanup.Hooks...)
 }

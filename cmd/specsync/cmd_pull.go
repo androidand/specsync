@@ -44,7 +44,7 @@ func (*pullCmd) Spec() Spec {
 			"Verify the issue number is correct",
 			"Refuses a closed issue and creates nothing unless -force; with -worktree the branch type is fix for an issue labelled bug or titled \"fix …\", else feat",
 			"No openspec/ in the repo is normal, not a blocker: run `specsync init` (or pass -init) for a scratch spec kept out of git, then pull. Never commit the scratch openspec/",
-			"Work each issue in its own branch and worktree — -worktree makes them the way `specsync start` does (the worktrees: layout, a branch without upstream from the default branch after a fetch, the launcher and start hooks after trust), rather than accumulating unrelated changes on whatever branch happens to be checked out",
+			"Work each issue in its own branch and worktree — -worktree makes them the way `specsync start` does (the worktrees: layout, a branch without upstream from the default branch after a fetch, the launcher and start hooks), rather than accumulating unrelated changes on whatever branch happens to be checked out",
 		},
 		Examples: []string{
 			"specsync pull -issue 42 -dry-run",

@@ -32,7 +32,7 @@ func (*gatesCmd) Spec() Spec {
 		Mutates:  true,
 		Workflow: AgentCommandWorkflow{Position: "pre-merge", RelatedBefore: []string{"next"}, RelatedAfter: []string{"pr"}},
 		Safety: []string{
-			"Runs commands from openspec/specsync.yml, so nothing runs until `specsync trust -yes` has been given for that file",
+			"Runs the commands listed in openspec/specsync.yml, as they are written there",
 			"The stamp is written only for a full passing run on a clean tree; a new commit, a failed run or a partial run leaves no valid stamp",
 			"-dry-run lists the gates that would run and runs nothing",
 			"-if-stale runs nothing when the stamp already names HEAD on a clean tree, and otherwise behaves as a normal run",
@@ -82,7 +82,7 @@ func (cm *gatesCmd) Run(ctx context.Context, args []string) error {
 	if len(issues) > 0 {
 		return fmt.Errorf("fix the config first (specsync doctor config): %s", issues[0])
 	}
-	opts := specsync.GateOptions{Dir: cwd, Root: root, Ways: ways, Only: splitList(*cm.only), With: splitList(*cm.with), Continue: *cm.cont, IfStale: *cm.ifStale, Out: os.Stdout}
+	opts := specsync.GateOptions{Dir: cwd, Ways: ways, Only: splitList(*cm.only), With: splitList(*cm.with), Continue: *cm.cont, IfStale: *cm.ifStale, Out: os.Stdout}
 	if *cm.asJSON {
 		opts.Out = os.Stderr
 	}
@@ -94,9 +94,6 @@ func (cm *gatesCmd) Run(ctx context.Context, args []string) error {
 		fmt.Println("DRY RUN — would run, in order:")
 		for _, n := range names {
 			fmt.Println("  " + n)
-		}
-		if !specsync.IsTrusted(root) {
-			fmt.Println("note: the config is not trusted yet, so a real run would stop; read the commands and run: specsync trust -yes")
 		}
 		return nil
 	}

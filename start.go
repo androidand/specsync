@@ -20,11 +20,8 @@ const (
 // StartOptions describes one `specsync start`.
 type StartOptions struct {
 	RepoDir string // any directory of the repository
-	// ConfigRoot is the directory whose openspec/specsync.yml Ways was read from;
-	// trust is checked against that file, not against another checkout's copy.
-	ConfigRoot string
-	Ways       Ways
-	Slug       string
+	Ways    Ways
+	Slug    string
 	// Suffix is added to the slug in the branch and folder names only, e.g. a
 	// slice's "-slice-2"; the branch still belongs to the change Slug.
 	Suffix string
@@ -163,8 +160,7 @@ func liveSessionIn(path string, entries []SessionEntry) *SessionEntry {
 // StartWork finds or creates the worktree for a change using the repo's
 // config: directory and branch pattern, then runs the start hooks in a new
 // worktree and records which change the branch belongs to. It refuses when a
-// live session sits in an existing worktree, and never runs hooks before the
-// config is trusted.
+// live session sits in an existing worktree.
 func StartWork(ctx context.Context, o StartOptions) (StartResult, error) {
 	var res StartResult
 	root := mainCheckout(o.RepoDir)
@@ -192,13 +188,6 @@ func StartWork(ctx context.Context, o StartOptions) (StartResult, error) {
 	}
 
 	hooks := o.Ways.Worktrees.Hooks
-	configRoot := o.ConfigRoot
-	if configRoot == "" {
-		configRoot = root
-	}
-	if err := RequireTrust(configRoot, hooks); err != nil {
-		return res, err
-	}
 	base := o.Base
 	if base == "" {
 		if !o.DryRun {

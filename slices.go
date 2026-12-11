@@ -348,13 +348,11 @@ type StartSliceOptions struct {
 	IssueID   string // optional; the {issue} of the branch and folder names
 	Type      string // branch type; default feat
 	N         int
-	// Ways and ConfigRoot are the worktrees: config and where it was read, as
-	// for StartWork; the slice suffix goes into {slug}.
-	Ways       Ways
-	ConfigRoot string
-	Base       string // base for a slice with no `after`; default origin/HEAD after a fetch
-	DryRun     bool
-	Orca       string // the Orca CLI to create the worktree with, as for StartWork; "" uses git
+	// Ways is the worktrees: config, as for StartWork; the slice suffix goes into {slug}.
+	Ways   Ways
+	Base   string // base for a slice with no `after`; default origin/HEAD after a fetch
+	DryRun bool
+	Orca   string // the Orca CLI to create the worktree with, as for StartWork; "" uses git
 }
 
 // StartSliceResult says what StartSlice did, or on a dry run would do.
@@ -419,7 +417,7 @@ func StartSlice(ctx context.Context, opts StartSliceOptions) (*StartSliceResult,
 			res.Base, res.Stacked = ref, true
 		}
 	}
-	work := StartOptions{RepoDir: opts.RepoDir, ConfigRoot: opts.ConfigRoot, Ways: opts.Ways, Slug: opts.Slug,
+	work := StartOptions{RepoDir: opts.RepoDir, Ways: opts.Ways, Slug: opts.Slug,
 		Suffix: fmt.Sprintf("-slice-%d", s.N), Issue: opts.IssueID, Type: opts.Type, DryRun: opts.DryRun, Orca: opts.Orca}
 	if res.Base == "" {
 		res.Base = opts.Base

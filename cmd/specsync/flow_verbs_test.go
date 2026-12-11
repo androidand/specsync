@@ -23,7 +23,7 @@ func TestGatesDryRunListsAndRunsNothing(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "ran")
 	repo, env := waysRepo(t, "gates:\n  - {name: t, run: \"touch "+marker+"\"}\n")
 	out, err := runIn(t, bin, repo, env, "gates", "-dry-run")
-	if err != nil || !strings.Contains(out, "t: touch") || !strings.Contains(out, "not trusted") {
+	if err != nil || !strings.Contains(out, "t: touch") {
 		t.Fatalf("err=%v\n%s", err, out)
 	}
 	if _, statErr := os.Stat(marker); statErr == nil {
@@ -31,22 +31,12 @@ func TestGatesDryRunListsAndRunsNothing(t *testing.T) {
 	}
 }
 
-func TestGatesRefuseUntrustedThenRunAndStampAfterTrust(t *testing.T) {
+func TestGatesRunAndStamp(t *testing.T) {
 	bin := buildSpecsyncBinary(t)
 	marker := filepath.Join(t.TempDir(), "ran")
 	repo, env := waysRepo(t, "gates:\n  - {name: t, run: \"touch "+marker+"\"}\n")
 	commitAll(t, repo, "config")
 	out, err := runIn(t, bin, repo, env, "gates")
-	if err == nil || !strings.Contains(out, "specsync trust") {
-		t.Fatalf("untrusted must refuse: err=%v\n%s", err, out)
-	}
-	if _, statErr := os.Stat(marker); statErr == nil {
-		t.Fatal("nothing may run before trust")
-	}
-	if out, err := runIn(t, bin, repo, env, "trust", "-yes"); err != nil {
-		t.Fatalf("trust: %v\n%s", err, out)
-	}
-	out, err = runIn(t, bin, repo, env, "gates")
 	if err != nil || !strings.Contains(out, "stamped") {
 		t.Fatalf("err=%v\n%s", err, out)
 	}
@@ -59,18 +49,8 @@ func TestGatesFailureExitsNonZero(t *testing.T) {
 	bin := buildSpecsyncBinary(t)
 	repo, env := waysRepo(t, "gates:\n  - {name: bad, run: \"exit 2\"}\n")
 	commitAll(t, repo, "config")
-	runIn(t, bin, repo, env, "trust", "-yes")
 	out, err := runIn(t, bin, repo, env, "gates")
 	if err == nil || !strings.Contains(out, "gates failed") {
-		t.Fatalf("err=%v\n%s", err, out)
-	}
-}
-
-func TestTrustListsWorktreeHooksWithTheGates(t *testing.T) {
-	bin := buildSpecsyncBinary(t)
-	repo, env := waysRepo(t, "gates:\n  - {name: t, run: make test}\nworktrees:\n  hooks: [make setup]\n")
-	out, err := runIn(t, bin, repo, env, "trust")
-	if err != nil || !strings.Contains(out, "$ make test") || !strings.Contains(out, "$ make setup") {
 		t.Fatalf("err=%v\n%s", err, out)
 	}
 }
@@ -230,7 +210,7 @@ func TestUpdatePlansWithoutApplyAndAppliesWithIt(t *testing.T) {
 	}
 }
 
-// prRepo is a feature branch with a spec, pushed, with gates trusted and
+// prRepo is a feature branch with a spec, pushed, with gates and
 // stamped, and a gh that records `pr create` calls.
 func prRepo(t *testing.T, cfg string) (repo string, env []string, ghLog string) {
 	t.Helper()
@@ -241,7 +221,6 @@ func prRepo(t *testing.T, cfg string) (repo string, env []string, ghLog string) 
 	gitIn(t, root, "clone", "-q", origin, repo)
 	_, env = firstUseEnv(t)
 	env = withIdentity(env)
-	env = append(env, "SPECSYNC_TRUST_FILE="+filepath.Join(t.TempDir(), "trust.json"))
 	gitIn(t, repo, "checkout", "-q", "-b", "main")
 	os.MkdirAll(filepath.Join(repo, "openspec", "changes", "add-x"), 0o755)
 	os.WriteFile(filepath.Join(repo, "openspec", "specsync.yml"), []byte(cfg), 0o644)
@@ -270,7 +249,6 @@ func TestPrPrepFailsNamingTheGatesStep(t *testing.T) {
 	if err == nil || !strings.Contains(out, "gates") || !strings.Contains(out, "specsync gates") {
 		t.Fatalf("err=%v\n%s", err, out)
 	}
-	runIn(t, bin, repo, env, "trust", "-yes")
 	if out, err := runIn(t, bin, repo, env, "gates"); err != nil {
 		t.Fatalf("gates: %v\n%s", err, out)
 	}
@@ -353,7 +331,6 @@ func startRepoCLI(t *testing.T, cfg string) (repo string, env []string) {
 	gitIn(t, root, "clone", "-q", origin, repo)
 	_, env = firstUseEnv(t)
 	env = withIdentity(env)
-	env = append(env, "SPECSYNC_TRUST_FILE="+filepath.Join(t.TempDir(), "trust.json"))
 	gitIn(t, repo, "checkout", "-q", "-b", "main")
 	os.MkdirAll(filepath.Join(repo, "openspec", "changes", "add-x"), 0o755)
 	os.WriteFile(filepath.Join(repo, "openspec", "specsync.yml"), []byte(cfg), 0o644)
@@ -644,7 +621,6 @@ func TestSaveParkAndGatesFromASubdirectoryUseTheRepoConfig(t *testing.T) {
 	env = withIdentity(env)
 	os.MkdirAll(filepath.Join(repo, "sub"), 0o755)
 	commitAll(t, repo, "config")
-	runIn(t, bin, repo, env, "trust", "-yes")
 	sub := filepath.Join(repo, "sub")
 	os.WriteFile(filepath.Join(repo, "openspec", "specsync.yml"), []byte(readFile(t, filepath.Join(repo, "openspec", "specsync.yml"))+"# edit\n"), 0o644)
 	out, err := runIn(t, bin, sub, env, "save", "-m", "x\n\nCo-Authored-By: A <a@example.com>")
@@ -1077,12 +1053,6 @@ func TestPullWorktreeMakesTheWorktreeLikeStart(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "hook-ran")
 	repo, env := startRepoCLI(t, "worktrees:\n  dir: ../wt\n  hooks:\n    - touch "+marker+"\n")
 	env = ghIssueStub(t, env, `{"number":9,"url":"https://github.com/acme/app/issues/9","title":"Add the header","body":"","state":"OPEN","labels":[]}`)
-	if out, err := runIn(t, bin, repo, env, "pull", "-issue", "9", "-worktree", "-repo", "acme/app"); err == nil || !strings.Contains(out, "trust") {
-		t.Fatalf("hooks need trust first, as for start: err=%v\n%s", err, out)
-	}
-	if out, err := runIn(t, bin, repo, env, "trust", "-yes"); err != nil {
-		t.Fatalf("trust: %v\n%s", err, out)
-	}
 	out, err := runIn(t, bin, repo, env, "pull", "-issue", "9", "-worktree", "-repo", "acme/app", "-type", "fix", "-dry-run")
 	if err != nil || !strings.Contains(out, "branch: fix/9-add-the-header") || !strings.Contains(out, "clone-add-the-header") {
 		t.Fatalf("-type fix names the branch, the folder follows start: err=%v\n%s", err, out)
@@ -1162,7 +1132,6 @@ func plainRepoCLI(t *testing.T) (repo string, env []string) {
 	gitIn(t, root, "clone", "-q", origin, repo)
 	_, env = firstUseEnv(t)
 	env = withIdentity(env)
-	env = append(env, "SPECSYNC_TRUST_FILE="+filepath.Join(t.TempDir(), "trust.json"))
 	gitIn(t, repo, "checkout", "-q", "-b", "main")
 	os.WriteFile(filepath.Join(repo, "README.md"), []byte("x\n"), 0o644)
 	commitAll(t, repo, "base")

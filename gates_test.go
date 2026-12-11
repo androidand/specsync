@@ -25,7 +25,6 @@ func gateRepo(t *testing.T, config string) string {
 	}
 	gitFixture(t, dir, "add", "openspec")
 	commitFile(t, dir, "a.txt", "a")
-	t.Setenv(TrustFileEnv, filepath.Join(t.TempDir(), "trust.json"))
 	return dir
 }
 
@@ -33,7 +32,7 @@ func runGatesIn(t *testing.T, dir string, o GateOptions) (GateReport, string, er
 	t.Helper()
 	w, _ := LoadWays(dir)
 	var out bytes.Buffer
-	o.Dir, o.Root, o.Ways, o.Out = dir, dir, w, &out
+	o.Dir, o.Ways, o.Out = dir, w, &out
 	rep, err := RunGates(context.Background(), o)
 	return rep, out.String(), err
 }
@@ -44,22 +43,8 @@ const gateConfig = `gates:
   - {name: slow, run: "echo ran-slow >> LOG/order.log", optional: true}
 `
 
-func TestGatesRefuseUntrustedConfigAndRunNothing(t *testing.T) {
-	dir := gateRepo(t, gateConfig)
-	_, _, err := runGatesIn(t, dir, GateOptions{})
-	if err == nil || !strings.Contains(err.Error(), "specsync trust") {
-		t.Fatalf("want a trust error, got %v", err)
-	}
-	if _, statErr := os.Stat(filepath.Join(gateLogDir, "order.log")); statErr == nil {
-		t.Fatal("no gate may run before the config is trusted")
-	}
-}
-
 func TestGatesRunInOrderSkipOptionalAndStampTheHead(t *testing.T) {
 	dir := gateRepo(t, gateConfig)
-	if _, err := Trust(dir); err != nil {
-		t.Fatal(err)
-	}
 	rep, _, err := runGatesIn(t, dir, GateOptions{})
 	if err != nil || !rep.Passed {
 		t.Fatalf("passed=%v err=%v", rep.Passed, err)
@@ -76,9 +61,6 @@ func TestGatesRunInOrderSkipOptionalAndStampTheHead(t *testing.T) {
 
 func TestGatesWithIncludesAnOptionalGateAndOnlyNeverStamps(t *testing.T) {
 	dir := gateRepo(t, gateConfig)
-	if _, err := Trust(dir); err != nil {
-		t.Fatal(err)
-	}
 	if rep, _, err := runGatesIn(t, dir, GateOptions{With: []string{"slow"}}); err != nil || len(rep.Results) != 3 {
 		t.Fatalf("with: %v %+v", err, rep)
 	}
@@ -95,9 +77,6 @@ func TestGatesWithIncludesAnOptionalGateAndOnlyNeverStamps(t *testing.T) {
 
 func TestGatesStopAtFirstFailureUnlessContinuedAndFailureRemovesTheStamp(t *testing.T) {
 	dir := gateRepo(t, "gates:\n  - {name: bad, run: \"exit 3\"}\n  - {name: after, run: \"echo x >> LOG/after.log\"}\n")
-	if _, err := Trust(dir); err != nil {
-		t.Fatal(err)
-	}
 	head := gitFixture(t, dir, "rev-parse", "HEAD")
 	rep, _, err := runGatesIn(t, dir, GateOptions{})
 	if err != nil || rep.Passed || len(rep.Results) != 2 || rep.Results[1].Status != "skipped" {
@@ -117,9 +96,6 @@ func TestGatesStopAtFirstFailureUnlessContinuedAndFailureRemovesTheStamp(t *test
 
 func TestGateStampGoesStaleOnANewCommitAndOnADirtyTree(t *testing.T) {
 	dir := gateRepo(t, "gates:\n  - {name: ok, run: \"true\"}\n")
-	if _, err := Trust(dir); err != nil {
-		t.Fatal(err)
-	}
 	rep, _, _ := runGatesIn(t, dir, GateOptions{})
 	if !rep.Stamped {
 		t.Fatal("expected a stamp")
@@ -137,9 +113,6 @@ func TestGateStampGoesStaleOnANewCommitAndOnADirtyTree(t *testing.T) {
 
 func TestGatesRejectUnknownNames(t *testing.T) {
 	dir := gateRepo(t, gateConfig)
-	if _, err := Trust(dir); err != nil {
-		t.Fatal(err)
-	}
 	if _, _, err := runGatesIn(t, dir, GateOptions{Only: []string{"nope"}}); err == nil || !strings.Contains(err.Error(), "nope") {
 		t.Fatalf("got %v", err)
 	}
@@ -157,14 +130,11 @@ func TestGatesWithNothingConfiguredSaysSo(t *testing.T) {
 
 func TestGatesRunAtTheRepoTopAndStampFromASubdirectory(t *testing.T) {
 	dir := gateRepo(t, "gates:\n  - {name: where, run: \"pwd > LOG/where.log\"}\n")
-	if _, err := Trust(dir); err != nil {
-		t.Fatal(err)
-	}
 	sub := filepath.Join(dir, "pkg", "x")
 	os.MkdirAll(sub, 0o755)
 	w, _ := LoadWays(dir)
 	var out bytes.Buffer
-	rep, err := RunGates(context.Background(), GateOptions{Dir: sub, Root: dir, Ways: w, Out: &out})
+	rep, err := RunGates(context.Background(), GateOptions{Dir: sub, Ways: w, Out: &out})
 	if err != nil || !rep.Passed || !rep.Stamped {
 		t.Fatalf("%v %+v", err, rep)
 	}
@@ -185,15 +155,11 @@ func gateLog(t *testing.T) string {
 
 func TestGatesIfStaleRunsNothingWhenTheStampNamesHeadOnACleanTree(t *testing.T) {
 	dir := gateRepo(t, gateConfig)
-	if _, err := Trust(dir); err != nil {
-		t.Fatal(err)
-	}
 	if rep, _, _ := runGatesIn(t, dir, GateOptions{}); !rep.Stamped {
 		t.Fatal("expected a stamp")
 	}
 	before := gateLog(t)
 	// A skip needs no trust: nothing is run.
-	t.Setenv(TrustFileEnv, filepath.Join(t.TempDir(), "other-trust.json"))
 	rep, _, err := runGatesIn(t, dir, GateOptions{IfStale: true})
 	if err != nil || !rep.Passed || !rep.Skipped {
 		t.Fatalf("a fresh stamp must skip: %v %+v", err, rep)
@@ -205,9 +171,6 @@ func TestGatesIfStaleRunsNothingWhenTheStampNamesHeadOnACleanTree(t *testing.T) 
 
 func TestGatesIfStaleRunsAfterANewCommit(t *testing.T) {
 	dir := gateRepo(t, gateConfig)
-	if _, err := Trust(dir); err != nil {
-		t.Fatal(err)
-	}
 	runGatesIn(t, dir, GateOptions{})
 	commitFile(t, dir, "b.txt", "b")
 	before := gateLog(t)
@@ -222,9 +185,6 @@ func TestGatesIfStaleRunsAfterANewCommit(t *testing.T) {
 
 func TestGatesIfStaleRunsOnADirtyTreeEvenWithAStampOnHead(t *testing.T) {
 	dir := gateRepo(t, gateConfig)
-	if _, err := Trust(dir); err != nil {
-		t.Fatal(err)
-	}
 	runGatesIn(t, dir, GateOptions{})
 	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("changed"), 0o644)
 	before := gateLog(t)
@@ -239,9 +199,6 @@ func TestGatesIfStaleRunsOnADirtyTreeEvenWithAStampOnHead(t *testing.T) {
 
 func TestGatesIfStaleWithOnlyIsRefusedAndRunsNothing(t *testing.T) {
 	dir := gateRepo(t, gateConfig)
-	if _, err := Trust(dir); err != nil {
-		t.Fatal(err)
-	}
 	_, _, err := runGatesIn(t, dir, GateOptions{IfStale: true, Only: []string{"one"}})
 	if err == nil || !strings.Contains(err.Error(), "-only") {
 		t.Fatalf("got %v", err)

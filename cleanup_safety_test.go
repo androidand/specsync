@@ -89,7 +89,6 @@ func TestCleanupIgnoredFilesAreRealData(t *testing.T) {
 }
 
 func TestApplyCleanup_RechecksIgnoredFilesBeforeRemoving(t *testing.T) {
-	trustFile(t)
 	f := newCleanupFixture(t)
 	writeCommit(t, f.wt, ".gitignore", "*.log\n")
 	row := finishedRow(t, f)
@@ -113,7 +112,6 @@ func remoteFor(t *testing.T, f *cleanupFixture) string {
 }
 
 func TestApplyCleanup_RemoteBranchIsDeletedOnlyWhenItsTipIsTheHeadBeingRemoved(t *testing.T) {
-	trustFile(t)
 	f := newCleanupFixture(t)
 	bare := remoteFor(t, f)
 	row := finishedRow(t, f)
@@ -136,7 +134,6 @@ func TestApplyCleanup_RemoteBranchIsDeletedOnlyWhenItsTipIsTheHeadBeingRemoved(t
 }
 
 func TestApplyCleanup_RemoteBranchIsKeptWhenTheUpstreamHasAnotherName(t *testing.T) {
-	trustFile(t)
 	f := newCleanupFixture(t)
 	f.writeConfig("cleanup:\n  remote_branch: delete\n")
 	bare := f.withRemote()
@@ -153,12 +150,12 @@ func TestApplyCleanup_RemoteBranchIsKeptWhenTheUpstreamHasAnotherName(t *testing
 	}
 }
 
-func TestWaysTrustedCommandsIncludeGatesAndCleanupHooks(t *testing.T) {
+func TestWaysRunnableCommandsIncludeGatesAndCleanupHooks(t *testing.T) {
 	w, issues := ParseWays([]byte("gates:\n  - name: test\n    run: make test\ncleanup:\n  hooks:\n    - make stop\n"))
 	if len(issues) != 0 {
 		t.Fatalf("%+v", issues)
 	}
-	if got := w.TrustedCommands(); !reflect.DeepEqual(got, []string{"make test", "make stop"}) {
+	if got := w.RunnableCommands(); !reflect.DeepEqual(got, []string{"make test", "make stop"}) {
 		t.Fatalf("got %v", got)
 	}
 }
@@ -180,7 +177,6 @@ func TestCleanupSessionsAreSharedByEveryRowOfAWorktree(t *testing.T) {
 }
 
 func TestApplyCleanup_RechecksLiveSessionsBeforeRemoving(t *testing.T) {
-	trustFile(t)
 	f := newCleanupFixture(t)
 	row := finishedRow(t, f)
 	opts := CleanupOptions{Overview: OverviewOptions{SessionsCmd: `printf '[{"cwd":"` + f.wt + `","name":"late agent"}]'`}}
@@ -215,12 +211,8 @@ func TestSessionsCheckNoteSaysWhenSessionsWereNotChecked(t *testing.T) {
 }
 
 func TestApplyCleanup_HooksRunBeforeTheWorktreeIsRemoved(t *testing.T) {
-	trustFile(t)
 	f := newCleanupFixture(t)
 	f.writeConfig("cleanup:\n  hooks:\n    - make stop\n")
-	if _, err := Trust(f.main); err != nil {
-		t.Fatal(err)
-	}
 	row := finishedRow(t, f)
 	items := PlanCleanup(context.Background(), []ChangeTopology{row}, CleanupOptions{})
 	var existed bool
@@ -244,14 +236,10 @@ func TestApplyCleanup_HooksRunBeforeTheWorktreeIsRemoved(t *testing.T) {
 }
 
 func TestApplyCleanup_AFailingHookOrArchiveLeavesTheWorkInPlace(t *testing.T) {
-	trustFile(t)
 	for _, name := range []string{"hook"} {
 		t.Run(name, func(t *testing.T) {
 			f := newCleanupFixture(t)
 			f.writeConfig("cleanup:\n  hooks:\n    - make stop\n")
-			if _, err := Trust(f.main); err != nil {
-				t.Fatal(err)
-			}
 			row := finishedRow(t, f)
 			opts := CleanupOptions{
 				RunHook: func(context.Context, string, string, []string) error {

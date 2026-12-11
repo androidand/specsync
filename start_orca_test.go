@@ -38,9 +38,6 @@ func fakeOrca(t *testing.T, suffix string) *[][]string {
 func TestStartCreatesTheWorktreeThroughOrca(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "hook.log")
 	clone := startRepo(t, "worktrees:\n  hooks: [\"echo $PWD >> "+marker+"\"]\n")
-	if _, err := Trust(clone); err != nil {
-		t.Fatal(err)
-	}
 	calls := fakeOrca(t, "")
 
 	res, err := startIn(t, clone, StartOptions{Issue: "42", Orca: "/bin/orca", Agent: "claude", Prompt: "Implement it"})

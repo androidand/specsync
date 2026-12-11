@@ -22,7 +22,6 @@ type FlowFacts struct {
 	Dirty       bool
 	Head        string
 	GatesPassed bool // a gate stamp exists for Head
-	Trusted     bool // the config's commands may run
 	PR          *ChangeRequest
 	// PRUnknown is true when pull request state could not be read (offline, or
 	// the lookup failed), so a missing PR does not mean there is none.
@@ -148,9 +147,6 @@ func (w Ways) evaluate(step string, f FlowFacts) StepState {
 		switch {
 		case len(w.Gates) == 0:
 			s.Reason += "; no gates configured: add gates: to openspec/specsync.yml"
-		case !f.Trusted:
-			s.Command = "specsync trust"
-			s.Reason += "; the commands in " + SpecSyncConfigPath + " have not been trusted: review the commands first (specsync trust prints them)"
 		default:
 			s.Command = "specsync gates"
 			if opt := w.optionalGateNames(); strict && len(opt) > 0 {

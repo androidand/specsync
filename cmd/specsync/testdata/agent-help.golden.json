@@ -40,7 +40,6 @@
     "status",
     "sync",
     "trace",
-    "trust",
     "update",
     "validate",
     "verify",
@@ -627,7 +626,7 @@
         "A worktree is a candidate only when its work is provably in the base (its request merged with this head, or the head is in the base) and its tree is clean; a request closed without merging is never a candidate",
         "Never removes a dirty tree, a worktree with ignored files other than common build output (unless -include-ignored), unpushed commits, an open request, a protected branch (main, master, develop, trunk, staging, production, prod, gh-pages, release/*, hotfix/*, cleanup.protect globs, the base or default branch, or the one checked out in the main checkout) or a branch with commits from several authors, the current worktree or the main checkout",
         "Live sessions protect a worktree only when a session provider is configured and answers; otherwise the dry run warns and -apply refuses unless -assume-no-sessions is given",
-        "Each candidate is checked again from fresh facts just before it is touched, in this order: hooks (in the main checkout with SPECSYNC_WORKTREE set, 60 s limit; an item whose hooks cannot run because the config is not trusted is skipped), remove the worktree, delete the local branch only if its tip is still the verified head (the result says how to restore it), delete the remote branch; a failed hook leaves the worktree and branch in place",
+        "Each candidate is checked again from fresh facts just before it is touched, in this order: hooks (in the main checkout with SPECSYNC_WORKTREE set, 60 s limit), remove the worktree, delete the local branch only if its tip is still the verified head (the result says how to restore it), delete the remote branch; a failed hook leaves the worktree and branch in place",
         "The remote branch is deleted only when its upstream is the same remote and branch name, its tip, read now, is the head being removed, and no open request targets it",
         "A dry run writes nothing: no git objects (no merge prediction) and no request cache; a config with problems makes the items skip, never fall back to defaults",
         "Never archives a change or touches the tracker: when cleanup.archive is true and the issue is closed it prints the specsync archive command as a follow-up"
@@ -855,7 +854,7 @@
         }
       ],
       "safety_rules": [
-        "Runs commands from openspec/specsync.yml, so nothing runs until `specsync trust -yes` has been given for that file",
+        "Runs the commands listed in openspec/specsync.yml, as they are written there",
         "The stamp is written only for a full passing run on a clean tree; a new commit, a failed run or a partial run leaves no valid stamp",
         "-dry-run lists the gates that would run and runs nothing",
         "-if-stale runs nothing when the stamp already names HEAD on a clean tree, and otherwise behaves as a normal run"
@@ -1950,7 +1949,7 @@
         "Verify the issue number is correct",
         "Refuses a closed issue and creates nothing unless -force; with -worktree the branch type is fix for an issue labelled bug or titled \"fix …\", else feat",
         "No openspec/ in the repo is normal, not a blocker: run `specsync init` (or pass -init) for a scratch spec kept out of git, then pull. Never commit the scratch openspec/",
-        "Work each issue in its own branch and worktree — -worktree makes them the way `specsync start` does (the worktrees: layout, a branch without upstream from the default branch after a fetch, the launcher and start hooks after trust), rather than accumulating unrelated changes on whatever branch happens to be checked out"
+        "Work each issue in its own branch and worktree — -worktree makes them the way `specsync start` does (the worktrees: layout, a branch without upstream from the default branch after a fetch, the launcher and start hooks), rather than accumulating unrelated changes on whatever branch happens to be checked out"
       ],
       "examples": [
         "specsync pull -issue 42 -dry-run",
@@ -2508,7 +2507,7 @@
         "Use -dry-run to see the branch, worktree and base first",
         "Creates a branch and a worktree and records the binding under the change's .specsync/ folder; never creates a pull request",
         "A slice with `after` is based on the previous slice's branch; otherwise on -base (default origin/HEAD after a fetch)",
-        "The folder and branch follow worktrees: in openspec/specsync.yml, like start, with the slice suffix in {slug}; the branch has no upstream, worktrees.launcher applies, and start hooks run after `specsync trust -yes`",
+        "The folder and branch follow worktrees: in openspec/specsync.yml, like start, with the slice suffix in {slug}; the branch has no upstream, worktrees.launcher applies, and start hooks run",
         "Starting a slice that is already started changes nothing"
       ],
       "examples": [
@@ -2783,7 +2782,7 @@
       ],
       "safety_rules": [
         "Reuses the change's worktree when it exists and creates nothing; otherwise creates one from the worktrees: directory and branch pattern in openspec/specsync.yml",
-        "Start hooks run only in a newly created worktree, and only after `specsync trust -yes`",
+        "Start hooks run only in a newly created worktree",
         "Refuses when the session provider reports a live session in the worktree, or cannot be asked while one is configured",
         "Reads the change's issue first: a closed issue is refused and nothing is created unless -force; an issue that cannot be read is warned about, not refused",
         "Records the branch-to-change link in the repository's git config; -dry-run changes nothing",
@@ -3126,57 +3125,6 @@
         "specsync trace",
         "specsync trace -change my-change",
         "specsync trace -json"
-      ]
-    },
-    "trust": {
-      "command": "trust",
-      "description": "Allow specsync to run the commands in this repo's specsync.yml.",
-      "mutates": true,
-      "workflow": {
-        "position": "setup",
-        "related_after": [
-          "doctor"
-        ]
-      },
-      "flags": [
-        {
-          "name": "dry-run",
-          "type": "boolean",
-          "required": false,
-          "default": false,
-          "description": "with -yes, show what would be recorded without recording it"
-        },
-        {
-          "name": "openspec",
-          "type": "string",
-          "required": false,
-          "default": "openspec",
-          "description": "path to the openspec/ directory"
-        },
-        {
-          "name": "revoke",
-          "type": "boolean",
-          "required": false,
-          "default": false,
-          "description": "remove the trust record for this repository"
-        },
-        {
-          "name": "yes",
-          "type": "boolean",
-          "required": false,
-          "default": false,
-          "description": "record trust for the commands printed (without it nothing is recorded)"
-        }
-      ],
-      "safety_rules": [
-        "Without -yes it only prints the commands and records nothing; read them, then run the printed specsync trust -yes",
-        "Writes only a per-user record (a hash of the config) outside the repo",
-        "A changed config needs trust again; specsync never runs repository-defined commands without it"
-      ],
-      "examples": [
-        "specsync trust",
-        "specsync trust -yes",
-        "specsync trust -revoke"
       ]
     },
     "update": {

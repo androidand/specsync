@@ -16,7 +16,6 @@ judgement in it and call these verbs for the mechanics. Local conventions move t
 
 Things to know:
 
-- Commands in the config run only after `specsync trust -yes`; read what `specsync trust` prints first.
 - `save` never stages untracked files unless named with `-add`, and never pushes without `-push`.
 - `pr open` refuses unless `pr prep` passes and no pull request is open. Only a failed size check can be waived,
   with `-confirm oversized`. It pushes only with `-push` (the guards of `save -push`), and `-sync` marks the change
