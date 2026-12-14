@@ -3055,7 +3055,8 @@
       "safety_rules": [
         "Always use -dry-run first to preview changes",
         "Pass -change for one change or -all for every change; without either a writing sync is refused (-dry-run previews all)",
-        "Confirm git remote points to the right repo"
+        "Confirm git remote points to the right repo",
+        "Several issues carrying one change's marker (ambiguous marker) fail that change; resolve with `specsync adopt`. An archived change whose candidates are all closed is skipped with a note instead"
       ],
       "examples": [
         "specsync -dry-run -change my-change",

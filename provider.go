@@ -126,6 +126,11 @@ type Ref struct {
 	// of a missing or refused type). Transient, like Adopted.
 	ItemType  string `json:"-"`
 	KindLabel string `json:"-"`
+
+	// RemoteClosed is the item's closed state as read by the lookup that found
+	// it (the marker search). false also means "not read", so it may only make
+	// a guard stricter, never looser. Transient, like Adopted.
+	RemoteClosed bool `json:"-"`
 }
 
 // WorkProvider projects WorkItems outward. Implementations must be idempotent:
