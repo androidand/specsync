@@ -16,7 +16,7 @@ issues carry that marker.
 
 ## Out of scope
 
-The MCP provider's `findQuery` template, which the user configures.
+The MCP provider's `findQuery` template stays user config; only its documented GitHub example quotes the slug.
 
 ## Release note
 

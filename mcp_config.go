@@ -56,7 +56,7 @@ type MCPConfig struct {
 	// change slug. Defaults to "{marker}" (the literal marker text) when
 	// unset. Real search tools vary: some do literal/substring text search
 	// (the default works), others need the tracker's own query syntax (e.g.
-	// GitHub's search_issues wants "specsync:change={slug} in:body" — its
+	// GitHub's search_issues wants `"specsync:change={slug}" in:body` — its
 	// "query" is natural-language/qualifier search, not a literal match).
 	FindQuery string `json:"findQuery,omitempty"`
 

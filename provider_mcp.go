@@ -766,7 +766,7 @@ func (p *MCPProvider) Push(ctx context.Context, item WorkItem, existing *Ref) (R
 // MCPConfig.FindQuery: real search tools vary between literal/substring
 // matching (the default, the marker text itself) and a tracker-specific
 // query syntax that has to be configured (e.g. GitHub's search_issues wants
-// "specsync:change=<slug> in:body", not the raw marker comment).
+// `"specsync:change=<slug>" in:body`, not the raw marker comment).
 func (p *MCPProvider) findQuery(slug string) string {
 	tmpl := p.cfg.FindQuery
 	if tmpl == "" {
