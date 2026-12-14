@@ -13,6 +13,9 @@ issues carry that marker.
 - The GitHub marker search always quotes `specsync:change=<slug>`, as it already does for epic and slice slugs, so it
   returns only issues whose body carries that exact phrase.
 - The marker in the issue body stays the proof; the search is still only a hint.
+- Removes `openspec/changes/change-status-cli/`, a stale copy of the change archived as
+  `archive/2026-07-25-change-status-cli` that an old merge brought back. The exact search finds all three of its closed
+  issues, and as an active change it would fail every sync.
 
 ## Out of scope
 
