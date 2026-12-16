@@ -406,7 +406,8 @@ result shapes differently, which is why the rest of this config exists:
   (`{marker}` = the literal identity comment, `{slug}` = the bare change
   slug). Defaults to the literal marker text; some search tools need the
   tracker's own query syntax instead (GitHub's wants
-  `"specsync:change={slug} in:body"`, not a literal string match).
+  `"specsync:change={slug}" in:body`, the slug quoted as one phrase, not a
+  literal string match).
 - **`idField`** / **`idFieldNumeric`** — the argument key (and, if needed,
   JSON-number typing) an existing item's identifier is sent under for
   updates/comments/etc. Defaults to a plain string `"id"`; GitHub wants a
@@ -442,7 +443,7 @@ repo. Here's the config that worked:
   "args": ["stdio", "--toolsets", "issues"],
   "env": {"GITHUB_PERSONAL_ACCESS_TOKEN": "${GH_TOKEN}"},
   "context": {"owner": "your-org", "repo": "your-repo"},
-  "findQuery": "specsync:change={slug} in:body",
+  "findQuery": "\"specsync:change={slug}\" in:body",
   "findIdField": "number",
   "idField": "issue_number",
   "idFieldNumeric": true,

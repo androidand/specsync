@@ -725,13 +725,10 @@ func oneMatch(slug string, matches []Ref) (*Ref, error) {
 
 // findBySearch finds the issues carrying slug's marker through the search index.
 func (p *GitHubProvider) findBySearch(ctx context.Context, slug string) ([]Ref, error) {
-	// Search the inner token (not the full HTML comment) for friendlier indexing.
-	// A slug with a colon (an epic or a slice) is quoted: unquoted, GitHub reads
-	// the colon as a qualifier.
-	search := fmt.Sprintf("specsync:change=%s in:body", slug)
-	if strings.Contains(slug, ":") {
-		search = fmt.Sprintf("\"specsync:change=%s\" in:body", slug)
-	}
+	// Search the inner token (not the full HTML comment) as one quoted phrase.
+	// Unquoted, GitHub splits the slug into words (sync-design-notes matches
+	// dozens of issues, filling the page) and reads a colon as a qualifier.
+	search := fmt.Sprintf("\"specsync:change=%s\" in:body", slug)
 	args := append([]string{"issue", "list"}, p.repoFlag()...)
 	args = append(args, "--state", "all", "--search", search, "--json", "number,url,body,state", "--limit", "30")
 	return p.findMarker(ctx, args, slug)

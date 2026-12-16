@@ -313,7 +313,7 @@ func TestGitHubProvider_FindsAnUnlabelledSliceThroughItsSubIssueRelation(t *test
 		case strings.Contains(joined, "--label type:slice"):
 			labelSearched = true
 			return "[]", nil
-		case strings.Contains(joined, "specsync:change=big in:body"):
+		case strings.Contains(joined, `"specsync:change=big" in:body`):
 			parentSearched = true
 			return "[]", nil
 		case len(args) > 1 && args[0] == "api" && args[1] == "graphql" && strings.Contains(joined, "subIssues") && strings.Contains(joined, "number=7"):

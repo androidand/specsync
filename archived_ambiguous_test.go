@@ -146,3 +146,25 @@ func TestMarkerSearchFullPageNeverReadsAsAllClosed(t *testing.T) {
 		t.Error("a full page of closed matches must not count as all closed")
 	}
 }
+
+func TestMarkerSearchQuotesEverySlugAsOnePhrase(t *testing.T) {
+	var searches []string
+	p := NewGitHubProviderFuncWithRepo("o/r", func(_ context.Context, args ...string) (string, error) {
+		for i, a := range args {
+			if a == "--search" && i+1 < len(args) {
+				searches = append(searches, args[i+1])
+			}
+		}
+		return "[]", nil
+	})
+	for _, slug := range []string{"sync-design-notes", "epic:big", "big:slice-1"} {
+		searches = nil
+		if _, err := p.Find(context.Background(), slug); err != nil {
+			t.Fatalf("%s: %v", slug, err)
+		}
+		want := `"specsync:change=` + slug + `" in:body`
+		if len(searches) == 0 || searches[0] != want {
+			t.Errorf("%s: searched %q, want %q first", slug, searches, want)
+		}
+	}
+}
