@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-func writeUserConfig(t *testing.T, body string) {
+func writeXDGUserConfig(t *testing.T, body string) {
 	t.Helper()
 	xdg := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", xdg)
@@ -49,7 +49,7 @@ worktrees:
 `
 
 func TestUserWorktreeDefaultsApplyWithoutRepoSection(t *testing.T) {
-	writeUserConfig(t, userWorktrees)
+	writeXDGUserConfig(t, userWorktrees)
 	for name, repoCfg := range map[string]string{
 		"no repo config":                "",
 		"repo config without worktrees": "flow: minimal\n",
@@ -62,18 +62,15 @@ func TestUserWorktreeDefaultsApplyWithoutRepoSection(t *testing.T) {
 			if w.Worktrees.Path != "{dir}/{repo}/{name}" || w.Worktrees.Dir != "../worktrees" || w.Worktrees.Launcher != "auto" {
 				t.Fatalf("user default not applied: %+v", w.Worktrees)
 			}
-			if len(w.Worktrees.Hooks) != 0 {
-				t.Fatalf("hooks must never come from the user config, got %v", w.Worktrees.Hooks)
-			}
-			if got := w.RunnableCommands(); len(got) != 0 {
-				t.Fatalf("no runnable commands expected from the user config, got %v", got)
+			if len(w.Worktrees.Hooks) != 1 || w.Worktrees.Hooks[0] != "echo from-user-config" {
+				t.Fatalf("the user's hooks apply to every repo, got %v", w.Worktrees.Hooks)
 			}
 		})
 	}
 }
 
 func TestRepoWorktreeKeysWinOverUserDefaultsKeyByKey(t *testing.T) {
-	writeUserConfig(t, userWorktrees)
+	writeXDGUserConfig(t, userWorktrees)
 	w, _ := LoadWays(writeRepoConfig(t, "worktrees:\n  dir: ../wt\n  hooks: [\"make setup\"]\n"))
 	if w.Worktrees.Dir != "../wt" {
 		t.Fatalf("the repo's dir must win, got %+v", w.Worktrees)
@@ -81,13 +78,13 @@ func TestRepoWorktreeKeysWinOverUserDefaultsKeyByKey(t *testing.T) {
 	if w.Worktrees.Path != "{dir}/{repo}/{name}" || w.Worktrees.Launcher != "auto" {
 		t.Fatalf("keys the repo leaves out must come from the user config, got %+v", w.Worktrees)
 	}
-	if len(w.Worktrees.Hooks) != 1 || w.Worktrees.Hooks[0] != "make setup" {
-		t.Fatalf("repo hooks lost: %v", w.Worktrees.Hooks)
+	if got := strings.Join(w.Worktrees.Hooks, "; "); got != "echo from-user-config; make setup" {
+		t.Fatalf("want the user's hooks, then the repo's, got %q", got)
 	}
 }
 
 func TestNoUserConfigKeepsBuiltInDefaults(t *testing.T) {
-	writeUserConfig(t, "")
+	writeXDGUserConfig(t, "")
 	w, _ := LoadWays(writeRepoConfig(t, ""))
 	if w.Worktrees.Path != "" || w.Worktrees.Dir != "" || w.Worktrees.Launcher != "" {
 		t.Fatalf("expected empty worktrees config, got %+v", w.Worktrees)
@@ -98,7 +95,7 @@ func TestNoUserConfigKeepsBuiltInDefaults(t *testing.T) {
 }
 
 func TestUserConfigStillGivesDefaultStore(t *testing.T) {
-	writeUserConfig(t, userWorktrees)
+	writeXDGUserConfig(t, userWorktrees)
 	t.Setenv(DefaultStoreEnv, "")
 	if got := DefaultStore(); got != "notes" {
 		t.Fatalf("default-store = %q, want notes", got)
@@ -106,7 +103,7 @@ func TestUserConfigStillGivesDefaultStore(t *testing.T) {
 }
 
 func TestUserDefaultPathResolvesAgainstEachRepo(t *testing.T) {
-	writeUserConfig(t, userWorktrees)
+	writeXDGUserConfig(t, userWorktrees)
 	ws := t.TempDir()
 	repo := filepath.Join(ws, "portal")
 	if err := os.MkdirAll(repo, 0o755); err != nil {
@@ -150,7 +147,7 @@ func TestIssueSlugMatchesWhatPullDerives(t *testing.T) {
 }
 
 func TestWorktreePlanNamesTheFolderAfterTheChange(t *testing.T) {
-	writeUserConfig(t, userWorktrees)
+	writeXDGUserConfig(t, userWorktrees)
 	ws := t.TempDir()
 	repo := filepath.Join(ws, "portal")
 	if err := os.MkdirAll(repo, 0o755); err != nil {
@@ -164,13 +161,13 @@ func TestWorktreePlanNamesTheFolderAfterTheChange(t *testing.T) {
 }
 
 func TestInvalidUserWorktreesAreReportedNotApplied(t *testing.T) {
-	writeUserConfig(t, "worktrees:\n  path: \"{dir}/{repo}/{bogus}\"\n  colour: blue\n")
+	writeXDGUserConfig(t, "worktrees:\n  path: \"{dir}/{repo}/{bogus}\"\n  colour: blue\n")
 	w, issues := LoadWays(writeRepoConfig(t, ""))
 	if len(issues) < 2 {
 		t.Fatalf("want the bad placeholder and the unknown key reported, got %v", issues)
 	}
 	for _, i := range issues {
-		if !strings.Contains(i.Msg, "config.yaml") {
+		if !strings.Contains(i.String(), "config.yaml") {
 			t.Fatalf("issue does not name the user config: %v", i)
 		}
 	}

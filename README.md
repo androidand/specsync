@@ -801,8 +801,7 @@ is the default for every repository; per key, a repository's own file wins. One 
 the layout everywhere. `start`, `pull -issue N -worktree` and `slice start` make every worktree the same
 way: the folder and branch from `worktrees:` (a slice adds `-slice-<n>` to `{slug}`), a branch without an
 upstream based on the remote default branch after a fetch unless `-base` is given, and the start hooks. A local `origin/HEAD` that names a branch the remote no longer has is not trusted; the remote's default
-branch is used, with a note. Only `dir`, `branch`, `path` and `launcher` apply from there; `hooks` run
-commands and come only from a repository's own file.
+branch is used, with a note. Hooks from both files run, the user's first.
 
 Steps are `new, start, build, gate, review, merge, cleanup`. `specsync next` reads the current
 work's state (the same facts as `status`) and prints the next step and its command; `specsync flow`
@@ -820,7 +819,9 @@ change nothing then. See `docs/flow-verbs.md` for moving a personal script onto 
 - `specsync new <title>` creates a change from a short template after showing likely duplicate
   changes and open issues; the tracker issue is created only with `-yes`, and only once the template placeholders have been edited away.
 - `specsync start <slug|issue>` reuses the change's worktree or creates one from `worktrees:`
-  (`worktrees.path` sets the layout; `pull -worktree` and `slice start` make theirs the same way),
+  (`worktrees.path` sets the layout; `pull -worktree` and `slice start` make theirs the same way;
+  set `worktrees:` once for all your repos, or per workspace folder, in `~/.config/specsync/config.yaml`,
+  see `docs/flow-verbs.md`),
   runs the start hooks there and refuses when the session provider reports a live session.
   It refuses a closed issue (`pull -issue N` too) unless `-force`. Without `-type`, `start`, `pull -worktree` and
   `slice start` name the branch `fix/…` for an issue of type Bug, labelled `bug` or titled "fix …", else `feat/…`,

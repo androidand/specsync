@@ -43,7 +43,7 @@ func DefaultStore() string {
 	if v := strings.TrimSpace(os.Getenv(DefaultStoreEnv)); v != "" {
 		return v
 	}
-	path := userConfigFile()
+	path := UserConfigFile()
 	if path == "" {
 		return ""
 	}
@@ -56,18 +56,6 @@ func DefaultStore() string {
 		v = v[:i]
 	}
 	return strings.TrimSpace(v)
-}
-
-// userConfigFile is the user config's path: $XDG_CONFIG_HOME/specsync/config.yaml,
-// else ~/.config/specsync/config.yaml, else "" when there is no home directory.
-func userConfigFile() string {
-	if xdg := os.Getenv("XDG_CONFIG_HOME"); xdg != "" {
-		return filepath.Join(xdg, "specsync", "config.yaml")
-	}
-	if home, err := os.UserHomeDir(); err == nil {
-		return filepath.Join(home, UserConfigPath)
-	}
-	return ""
 }
 
 // ResolvedRoot is a spec root and how it was found.
