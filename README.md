@@ -113,6 +113,7 @@ appear on someone else's repository.
 | `next` | Say the next step for your current work, and the command for it. |
 | `overview` | List all work in all repositories, grouped by epic. |
 | `relate` | Show the work connected to a change or a file path. |
+| `resolve` | Find the issue, pull requests, change and worktrees any identifier belongs to. |
 | `scan` | Scan for existing work in a code area or topic. |
 | `status` | Show where your current work stands, or every change with -everything. |
 | `trace` | Trace dependencies and relationships of a change. |
@@ -197,6 +198,7 @@ specsync [sync]          # project changes -> issues (default command)
 specsync pull            # pull an issue into a local change
 specsync adopt           # bind an existing change and an existing issue as the same work
 specsync scan            # what already exists in an area?
+specsync resolve         # the issue, PRs, change and worktrees for any identifier
 specsync trace           # print the raw spec<->commit<->issue link graph
 specsync link            # cross-link two or more changes
 specsync spinoff         # spawn emergent work as a linked sibling
@@ -637,6 +639,20 @@ with no linked change, and recent commits touching that area:
 ```bash
 specsync scan cmd/ auth          # area = the cmd/ path + the topic "auth"
 specsync scan -json pkg/api      # machine-readable, for a planning agent
+```
+
+### `resolve` — what does this identifier belong to?
+
+Give it one identifier — a PR or issue number or URL, `owner/repo#N`, a branch
+(a review branch `chore/review-<N>-<slug>` too), a worktree path, a change slug
+or words of a title — and it returns the issues, pull requests, changes and
+local worktrees that belong together. A PR is found from any of its worktrees,
+whatever their branch is called. Read-only:
+
+```bash
+specsync resolve 42                            # issue or PR 42 and all it links to
+specsync resolve -json chore/review-42-inbox   # the PR a review worktree is for
+specsync resolve -offline add-inbox            # local branches, worktrees, changes only
 ```
 
 ### `link` — cross-link changes

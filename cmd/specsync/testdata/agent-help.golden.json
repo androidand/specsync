@@ -28,6 +28,7 @@
     "pull",
     "relate",
     "release-plan",
+    "resolve",
     "review-map",
     "save",
     "scan",
@@ -2089,6 +2090,50 @@
         "specsync release-plan",
         "specsync release-plan --since v0.9.0",
         "specsync release-plan -json"
+      ]
+    },
+    "resolve": {
+      "command": "resolve",
+      "description": "Find the issue, pull requests, change and worktrees any identifier belongs to.",
+      "mutates": false,
+      "workflow": {
+        "position": "any",
+        "related_after": [
+          "status",
+          "scan"
+        ]
+      },
+      "flags": [
+        {
+          "name": "dir",
+          "type": "string",
+          "required": false,
+          "default": ".",
+          "description": "any folder of the repository to look in"
+        },
+        {
+          "name": "json",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "description": "output as JSON"
+        },
+        {
+          "name": "offline",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "description": "skip GitHub: local branches, worktrees and changes only"
+        }
+      ],
+      "safety_rules": [
+        "Read-only: runs git and gh reads, changes nothing"
+      ],
+      "examples": [
+        "specsync resolve 42",
+        "specsync resolve https://github.com/owner/repo/pull/42 -json",
+        "specsync resolve chore/review-42-add-inbox",
+        "specsync resolve -offline add-inbox"
       ]
     },
     "review-map": {
