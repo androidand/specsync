@@ -109,6 +109,7 @@ specsync agent-help                # overview
 - `next` — Say the next step for your current work, and the command for it.
 - `overview` — List all work in all repositories, grouped by epic.
 - `relate` — Show the work connected to a change or a file path.
+- `resolve` — Find the issue, pull requests, change and worktrees any identifier belongs to.
 - `scan` — Scan for existing work in a code area or topic.
 - `status` — Show where your current work stands, or every change with -everything.
 - `trace` — Trace dependencies and relationships of a change.

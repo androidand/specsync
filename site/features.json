@@ -25,6 +25,12 @@
   },
   {
     "group": "plan",
+    "icon": "scan",
+    "title": "Resolve any identifier",
+    "body": "<code>specsync resolve</code> takes a PR or issue number or URL, a branch, a review branch, a worktree path, a change slug or title words, and returns the issue, pull requests, change and worktrees that belong together. <code>-json</code> for tools."
+  },
+  {
+    "group": "plan",
     "icon": "flow",
     "title": "Where your work stands",
     "body": "<code>specsync status</code> shows where your work stands: pull request, checks, review, unpushed and uncommitted work, how far the base has moved and whether a merge would conflict — with the commands to catch up. Under an epic or with blockers it also lists every related item across your repos, and how to pick each piece up again, including its agent session through an optional provider. Read-only, and <code>-json</code> gives agents the same facts."
