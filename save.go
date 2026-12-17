@@ -189,28 +189,49 @@ func DefaultBranchName(ctx context.Context, dir string) string {
 	return b
 }
 
+// IsDefaultBranch reports whether branch is the repository's default branch,
+// or main or master when the default cannot be told.
+func IsDefaultBranch(ctx context.Context, dir, branch string) bool {
+	if def := DefaultBranchName(ctx, dir); def != "" {
+		return branch == def
+	}
+	return branch == "main" || branch == "master"
+}
+
 // PushGuards refuses a push that would surprise someone: from a detached HEAD,
 // from the default branch, or onto a branch with an open pull request or one
 // that could not be checked. pushToRequest overrides the last two.
 func PushGuards(ctx context.Context, dir, branch string, pushToRequest bool, openRequest func(context.Context, string) (int, error)) error {
+	return PushGuardsHint(ctx, dir, branch, pushToRequest, openRequest, "")
+}
+
+// PushGuardsHint is PushGuards for a caller without -push-to-request: a
+// non-empty hint replaces the advice to pass it.
+func PushGuardsHint(ctx context.Context, dir, branch string, pushToRequest bool, openRequest func(context.Context, string) (int, error), hint string) error {
+	anyway := func(it string) string {
+		if hint != "" {
+			return hint
+		}
+		return "pass -push-to-request to push " + it + "anyway"
+	}
 	if branch == "HEAD" || branch == "" {
 		return fmt.Errorf("not pushed: HEAD is detached; check out a branch")
 	}
 	if pushToRequest {
 		return nil
 	}
-	if def := DefaultBranchName(ctx, dir); (def != "" && branch == def) || (def == "" && (branch == "main" || branch == "master")) {
-		return fmt.Errorf("not pushed: %s is the default branch; pass -push-to-request to push it anyway", branch)
+	if IsDefaultBranch(ctx, dir, branch) {
+		return fmt.Errorf("not pushed: %s is the default branch; %s", branch, anyway("it "))
 	}
 	if openRequest == nil {
-		return fmt.Errorf("not pushed: cannot tell whether a pull request is open for %s; pass -push-to-request to push anyway", branch)
+		return fmt.Errorf("not pushed: cannot tell whether a pull request is open for %s; %s", branch, anyway(""))
 	}
 	n, err := openRequest(ctx, branch)
 	if err != nil {
-		return fmt.Errorf("not pushed: cannot tell whether a pull request is open for %s (%v); pass -push-to-request to push anyway", branch, err)
+		return fmt.Errorf("not pushed: cannot tell whether a pull request is open for %s (%v); %s", branch, err, anyway(""))
 	}
 	if n > 0 {
-		return fmt.Errorf("not pushed: %s has an open pull request (#%d), and a push notifies its reviewers; pass -push-to-request to push anyway", branch, n)
+		return fmt.Errorf("not pushed: %s has an open pull request (#%d), and a push notifies its reviewers; %s", branch, n, anyway(""))
 	}
 	return nil
 }
@@ -366,15 +387,22 @@ func Save(ctx context.Context, o SaveOptions) (SaveResult, error) {
 }
 
 func pushBranch(ctx context.Context, o SaveOptions, branch string, res *SaveResult) error {
-	remote, err := pushRemote(ctx, o.Dir, branch)
-	if err != nil {
-		return err
-	}
-	if _, err := gitIn(ctx, o.Dir, "push", "-u", remote, branch+":refs/heads/"+branch); err != nil {
+	if err := PushBranch(ctx, o.Dir, branch); err != nil {
 		return err
 	}
 	res.Pushed = true
 	return nil
+}
+
+// PushBranch pushes branch to its remote with an upstream, by explicit
+// refspec and never forcing. Callers run PushGuards first.
+func PushBranch(ctx context.Context, dir, branch string) error {
+	remote, err := pushRemote(ctx, dir, branch)
+	if err != nil {
+		return err
+	}
+	_, err = gitIn(ctx, dir, "push", "-u", remote, branch+":refs/heads/"+branch)
+	return err
 }
 
 // pushRemote is the remote a branch is pushed to: its configured remote, else

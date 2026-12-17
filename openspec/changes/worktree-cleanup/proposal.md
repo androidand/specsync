@@ -15,7 +15,7 @@ The rule is known: remove the worktree when the PR merges. It is still forgotten
 - **Dry run by default.** It prints what it would do and why. `-apply` does it.
 - **A worktree is a candidate** only when its work is provably in the base: its request is merged and the branch head equals the head the request merged with (nothing was pushed after the merge), or the branch head is an ancestor of the base. It must also be clean. A request closed without merging is never a candidate.
 - **Steps per candidate**, each configurable:
-  1. run `cleanup.hooks` in the worktree (for example stop services or remove notes), only when the config is trusted (see `ways-of-working-and-next`)
+  1. run `cleanup.hooks` in the worktree (for example stop services or remove notes), (the trust condition was removed by `remove-config-trust`)
   2. remove the worktree
   3. delete the local branch
   4. delete the remote branch (default: keep), only when its tip is still this head

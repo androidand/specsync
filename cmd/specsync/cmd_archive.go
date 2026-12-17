@@ -9,8 +9,8 @@ import (
 	"github.com/androidand/specsync"
 )
 
-// archiveCmd archives a completed change: final push, close + spec:archived
-// label, then retention (move or prune). Refuses without -force when tasks
+// archiveCmd archives a completed change: final push, close (+ spec:archived
+// label with -labels), then retention (move or prune). Refuses without -force when tasks
 // are unchecked.
 type archiveCmd struct {
 	openspec  *string
@@ -20,6 +20,7 @@ type archiveCmd struct {
 	retain    *string
 	force     *bool
 	dryRun    *bool
+	labels    *bool
 
 	reason      *string
 	duplicateOf *string
@@ -60,6 +61,7 @@ func (cm *archiveCmd) Flags(fs *flag.FlagSet) {
 	cm.reason = fs.String("reason", "completed", "why the issue closes: completed, not-planned or duplicate (the last two need no -force)")
 	cm.duplicateOf = fs.String("duplicate-of", "", "original issue number or URL, required with -reason duplicate")
 	cm.comment = fs.String("comment", "", "closing comment, posted with the close")
+	cm.labels = fs.Bool("labels", false, "add the spec:archived label to the closed issue, and reconcile specsync/stage:<stage> in the final sync (off by default)")
 }
 
 func (cm *archiveCmd) Run(_ context.Context, args []string) error {
@@ -108,6 +110,7 @@ func (cm *archiveCmd) run(args []string) {
 		Reason:      *cm.reason,
 		DuplicateOf: *cm.duplicateOf,
 		Comment:     *cm.comment,
+		Labels:      *cm.labels,
 	})
 	if err != nil {
 		fail(err)

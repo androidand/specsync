@@ -70,6 +70,10 @@ the wrong issue:
 
 - **Ambiguous marker match**: if marker search returns more than one issue,
   `sync` stops and names `adopt` instead of silently picking the first hit.
+  One exception: an archived change whose candidates are all closed is
+  skipped with a note naming them (nothing is written, the run does not fail;
+  `-dry-run` prints the same note). An open candidate, or an active change,
+  still fails.
 - **Closed issue**: `sync` refuses to write to a closed issue unless `-force`
   — a closed issue is the strongest available signal that a cached ref is
   stale. (This guard only applies to a plain content push; `-close-completed`'s

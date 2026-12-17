@@ -35,19 +35,15 @@ The user config SHALL accept a `workspaces` list whose entries have a `root` and
 - **WHEN** the user config sets `worktrees.dir: ../worktrees`
 - **THEN** each repository's worktrees go in the `worktrees` folder beside that repository's main checkout
 
-### Requirement: Trust follows the file
-Hooks that come from the user config SHALL run without `specsync trust`. Hooks that come from the repository file SHALL still require it, and while they are untrusted no hook SHALL run, including the user's. `worktrees.hooks` and `cleanup.hooks` SHALL run every layer's commands, lowest layer first, each command once.
+### Requirement: Hooks from every layer
+`worktrees.hooks` and `cleanup.hooks` SHALL run every layer's commands, lowest layer first, each command once.
 
 #### Scenario: User hook
-- **WHEN** `worktrees.hooks` is set only in the user config and the repository is not trusted
+- **WHEN** `worktrees.hooks` is set only in the user config
 - **THEN** `specsync start` runs the hook
 
-#### Scenario: Repo hook
-- **WHEN** `worktrees.hooks` is set in the repository file and the repository is not trusted
-- **THEN** `specsync start` refuses, names the hooks, and runs none, the user's included
-
 #### Scenario: Both declare hooks
-- **WHEN** the user config and the trusted repository file both set `worktrees.hooks`
+- **WHEN** the user config and the repository file both set `worktrees.hooks`
 - **THEN** the user's hooks run first, then the repository's, and a command in both runs once
 
 ### Requirement: Protections never weaken

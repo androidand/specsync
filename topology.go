@@ -2,11 +2,13 @@ package specsync
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -24,6 +26,10 @@ type Topology struct {
 	// (a provider failed) or "off" (-state=off). Empty when none was needed.
 	// An absent pr block only means "no request" when this is "ok".
 	RequestState string `json:"requestState,omitempty"`
+
+	// requests are the request listings this run read, by lower-case repo;
+	// a repo whose listing failed maps to nil.
+	requests map[string]*ChangeRequestSet
 }
 
 // ChangeTopology is one row of the join.
@@ -52,6 +58,9 @@ type ChangeTopology struct {
 	Sync *SyncAdvice `json:"sync,omitempty"`
 	// NoChange marks the row for a branch that belongs to no change (Slug is empty).
 	NoChange bool `json:"noChange,omitempty"`
+	// TrackerOnly marks an epic's child whose repository has no local clone:
+	// everything on the row comes from the tracker.
+	TrackerOnly bool `json:"trackerOnly,omitempty"`
 	// Tasks counts the change's checklist items.
 	Tasks *TaskCount `json:"tasks,omitempty"`
 	// Slice is the slice a `slice start` bound this row's branch to.
@@ -60,6 +69,11 @@ type ChangeTopology struct {
 	dir string
 	// PR is the change request on the row's branch, from the work provider.
 	PR *ChangeRequest `json:"pr,omitempty"`
+	// RequestsUnknown is true when the row's branch or issue could have a request
+	// but the lookup was skipped (-state=off) or failed, so a missing PR block
+	// means "unknown", not "none". A provider that cannot list requests, or a
+	// repository with no remote, leaves it false.
+	RequestsUnknown bool `json:"requestsUnknown,omitempty"`
 	// LastNote is the last line of the change's discoveries.md.
 	LastNote string `json:"lastNote,omitempty"`
 	// Sessions are the provider's sessions whose cwd is inside Worktree, most
@@ -135,6 +149,9 @@ type TopologyOptions struct {
 	// row with NoChange set. Outside a git worktree everything is returned.
 	Dir        string
 	gitCurrent func(ctx context.Context, dir string) (toplevel, branch string, err error)
+
+	// Kinds maps the epic kind to its issue type and label (zero = defaults).
+	Kinds KindConfig
 
 	// LocalOnly (-state=off) skips every gh call and the provider: local git
 	// facts only, instant and offline.
@@ -289,6 +306,7 @@ func BuildTopology(ctx context.Context, opts TopologyOptions) (*Topology, error)
 	repos := map[string]string{}
 	repoFailed := map[string]bool{}
 	epicLabel := map[string]bool{}
+	epics := &epicReader{run: opts.run, kinds: opts.Kinds}
 	ghDown := opts.LocalOnly
 	requestSets := map[string]*ChangeRequestSet{}
 	requestState := ""
@@ -309,6 +327,10 @@ func BuildTopology(ctx context.Context, opts TopologyOptions) (*Topology, error)
 			worktreeFailed[storePath] = true
 			addStatus("git worktree list failed in %s: %v", storePath, err)
 			return nil
+		}
+		links := BranchChangeLinks(ctx, storePath)
+		for i := range es {
+			es[i].change = links[es[i].branch]
 		}
 		worktrees[storePath] = es
 		return es
@@ -384,6 +406,13 @@ func BuildTopology(ctx context.Context, opts TopologyOptions) (*Topology, error)
 		}
 		return got
 	}
+	// requestsUnknown reports whether a repo's requests were not looked up
+	// (-state=off) or the lookup failed, so a missing request means nothing. A
+	// provider that cannot list requests, or a repo with no remote, is not
+	// unknown: there is no request to know of. Call it after requestsFor.
+	requestsUnknown := func(repo string) bool {
+		return opts.LocalOnly || requestsFailed[repo]
+	}
 
 	// enrich adds everything that needs the row's branch and worktree: the
 	// request, local git state, attention flags and the sync suggestion.
@@ -394,6 +423,8 @@ func BuildTopology(ctx context.Context, opts TopologyOptions) (*Topology, error)
 			if set := requestsFor(row.Repo); set != nil {
 				cr = set.ForBranch(row.Branch)
 				row.PR = cr
+			} else {
+				row.RequestsUnknown = requestsUnknown(row.Repo)
 			}
 		}
 
@@ -441,6 +472,62 @@ func BuildTopology(ctx context.Context, opts TopologyOptions) (*Topology, error)
 		} else {
 			scoped, curTop, curBranch = true, top, branch
 		}
+	}
+
+	// isEpicRef asks the tracker once per issue whether it is an epic. An
+	// issue that cannot be found or read (deleted, private) is no epic; any
+	// other gh failure marks gh as down for the rest of the run.
+	isEpicRef := func(ref Ref) (bool, error) {
+		cacheKey := ref.Provider + "#" + ref.ID
+		if isEpic, cached := epicLabel[cacheKey]; cached {
+			return isEpic, nil
+		}
+		isEpic, err := epics.isEpic(ctx, repoFromKey(ref.Provider), ref.ID)
+		if err != nil && issueUnreadable(err) {
+			isEpic, err = false, nil
+		}
+		if err != nil {
+			ghDown = true
+			addStatus("gh unavailable: issue state omitted")
+			return false, err
+		}
+		epicLabel[cacheKey] = isEpic
+		return isEpic, nil
+	}
+
+	// parentOf returns the URL of an issue's native parent. The first ask for
+	// a repository reads the parents of all its changes' issues in one query.
+	// A server whose schema has no parent field (an older GitHub Enterprise)
+	// has no native parents: that is not gh being down, and is not reported.
+	parents := map[string]map[string]string{}
+	noParents := false
+	parentOf := func(repo, id string) string {
+		if noParents || ghDown {
+			return ""
+		}
+		key := strings.ToLower(repo)
+		if got, ok := parents[key]; ok {
+			return got[id]
+		}
+		var numbers []string
+		for _, l := range all {
+			if opts.Slug != "" && l.change.Slug != opts.Slug {
+				continue
+			}
+			if k, ref := firstRef(l.refs); len(l.refs) > 0 && strings.EqualFold(repoFromKey(k), repo) && ref.ID != "" {
+				numbers = append(numbers, ref.ID)
+			}
+		}
+		got, err := NewGitHubProviderFuncWithRepo(repo, opts.run).parentsOf(ctx, repo, numbers)
+		switch {
+		case IsMissingField(err):
+			noParents = true
+		case err != nil:
+			ghDown = true
+			addStatus("gh unavailable: epic parents omitted (%s)", errReason(err))
+		}
+		parents[key] = got
+		return got[id]
 	}
 
 	var rows []ChangeTopology
@@ -509,6 +596,20 @@ func BuildTopology(ctx context.Context, opts TopologyOptions) (*Topology, error)
 		}
 		if row.Branch != "" {
 			enrich(&row)
+		} else if row.Issue != nil && requestsFor(row.Repo) == nil {
+			row.RequestsUnknown = requestsUnknown(row.Repo) // a request could exist for the issue, but was not looked up
+		}
+
+		// A change's epic is its issue's native parent when that parent is an
+		// epic, before any "## Related" link.
+		if row.Issue != nil && repoFromKey(row.Issue.Provider) != "" {
+			if parent := parentOf(repoFromKey(row.Issue.Provider), row.Issue.ID); parent != "" {
+				if pref := refFromURL(parent); pref.ID != "" {
+					if isEpic, err := isEpicRef(*pref); err == nil && isEpic {
+						row.Epic = parent
+					}
+				}
+			}
 		}
 
 		for _, link := range c.Links {
@@ -518,30 +619,23 @@ func BuildTopology(ctx context.Context, opts TopologyOptions) (*Topology, error)
 			}
 			ref := refFromURL(link.URL)
 			if row.Epic != "" || ghDown {
-				if ref != nil && refKey(*ref) != "" && link.URL != row.Epic {
+				if ref != nil && refKey(*ref) != "" && !sameIssueURL(link.URL, row.Epic) {
 					row.LinkedRefs = append(row.LinkedRefs, refKey(*ref))
 				}
 				continue
 			}
 			// An unresolved related URL might be the change's coordination
-			// epic (specsync epic never writes a local link back to the
-			// child, only a remote "## Related" edit — see epic.go). Confirm
-			// via the epic's "type:epic" label rather than guessing from
-			// text, since a sibling link renders identically.
+			// epic (without sub-issues, specsync epic never writes a local
+			// link back to the child, only a remote "## Related" edit — see
+			// epic.go). Confirm via the epic's identity marker (or its legacy
+			// "type:epic" label) rather than guessing from text, since a
+			// sibling link renders identically.
 			if ref == nil || ref.ID == "" || ref.Provider == "" {
 				continue
 			}
-			cacheKey := ref.Provider + "#" + ref.ID
-			isEpic, cached := epicLabel[cacheKey]
-			if !cached {
-				var err error
-				isEpic, err = issueHasLabel(ctx, opts.run, repoFromKey(ref.Provider), ref.ID, "type:epic")
-				if err != nil {
-					ghDown = true
-					addStatus("gh unavailable: issue state omitted")
-					continue
-				}
-				epicLabel[cacheKey] = isEpic
+			isEpic, err := isEpicRef(*ref)
+			if err != nil {
+				continue
 			}
 			if isEpic {
 				row.Epic = link.URL
@@ -579,7 +673,17 @@ func BuildTopology(ctx context.Context, opts TopologyOptions) (*Topology, error)
 		return a.Slug < b.Slug
 	})
 
-	return &Topology{Changes: rows, Status: status, RequestState: requestState}, nil
+	listed := map[string]*ChangeRequestSet{}
+	for repo, set := range requestSets {
+		if set == nil {
+			set = &ChangeRequestSet{Repo: repo} // the provider cannot list requests: there are none to know of
+		}
+		listed[strings.ToLower(repo)] = set
+	}
+	for repo := range requestsFailed {
+		listed[strings.ToLower(repo)] = nil
+	}
+	return &Topology{Changes: rows, Status: status, RequestState: requestState, requests: listed}, nil
 }
 
 // fetchIssueState returns an issue's open/closed state via gh.
@@ -591,24 +695,92 @@ func fetchIssueState(ctx context.Context, run func(context.Context, ...string) (
 	return strings.ToLower(strings.TrimSpace(out)), nil
 }
 
-// issueHasLabel reports whether an issue carries the given label, via gh.
-func issueHasLabel(ctx context.Context, run func(context.Context, ...string) (string, error), repo, id, label string) (bool, error) {
-	out, err := run(ctx, "issue", "view", id, "-R", repo, "--json", "labels", "-q", ".labels[].name")
+// epicReader decides, via gh, whether issues are specsync epics: the body
+// starts with the "specsync:change=epic:" identity marker, the issue has the
+// epic kind label (type:epic, from before types or under the label opt-in), or
+// its issue type is the one epic maps to.
+type epicReader struct {
+	run   func(context.Context, ...string) (string, error)
+	kinds KindConfig
+	// noTypeField is set once gh rejects the issueType field (an older gh, a
+	// GitHub Enterprise without issue types); the run stops asking for it.
+	noTypeField bool
+}
+
+// isEpic reads the issue once, with its type when types are on and gh knows
+// the field; a rejected field is retried without it, once per run.
+func (r *epicReader) isEpic(ctx context.Context, repo, id string) (bool, error) {
+	fields := "labels,body"
+	if r.kinds.TypeFor(KindEpic) != "" && !r.noTypeField {
+		fields += ",issueType"
+	}
+	out, err := r.run(ctx, "issue", "view", id, "-R", repo, "--json", fields)
+	if err != nil && fields != "labels,body" {
+		if out, err = r.run(ctx, "issue", "view", id, "-R", repo, "--json", "labels,body"); err == nil {
+			r.noTypeField = true
+		}
+	}
 	if err != nil {
 		return false, err
 	}
-	for _, l := range strings.Split(out, "\n") {
-		if strings.TrimSpace(l) == label {
-			return true, nil
-		}
+	var v struct {
+		Body   string `json:"body"`
+		Labels []struct {
+			Name string `json:"name"`
+		} `json:"labels"`
+		IssueType *struct {
+			Name string `json:"name"`
+		} `json:"issueType"`
 	}
-	return false, nil
+	if err := json.Unmarshal([]byte(out), &v); err != nil {
+		return false, fmt.Errorf("parse gh issue view: %w", err)
+	}
+	labels := make([]string, 0, len(v.Labels))
+	for _, l := range v.Labels {
+		labels = append(labels, l.Name)
+	}
+	itemType := ""
+	if v.IssueType != nil {
+		itemType = v.IssueType.Name
+	}
+	return r.kinds.IsKind(KindEpic, itemType, labels, v.Body) || slices.Contains(labels, "type:epic"), nil
+}
+
+// epicMarkerPrefix is how every epic body starts: renderBody prepends the
+// identity marker marker("epic:<slug>") as an HTML comment. Derived from
+// marker() so the two cannot drift.
+var epicMarkerPrefix = strings.TrimSuffix(marker("epic:"), " -->")
+
+// hasEpicMarker reports whether body starts with an epic identity marker.
+// Only the leading comment counts: an issue that mentions the marker text in
+// prose or a code span is not an epic. specsync regenerates the whole epic
+// body on every run, so the marker is always first.
+func hasEpicMarker(body string) bool {
+	return strings.HasPrefix(strings.TrimSpace(body), epicMarkerPrefix)
 }
 
 // worktreeEntry is one entry from `git worktree list --porcelain`.
 type worktreeEntry struct {
 	path   string
 	branch string // short branch name (e.g. "feat/159-x"); "" when detached or bare
+	change string // the change `specsync start` linked the branch to, if any
+}
+
+// BranchChangeLinks reads the branch-to-change links `specsync start` records
+// (branch.<name>.specsyncChange), keyed by branch. A failed read is no links.
+func BranchChangeLinks(ctx context.Context, repoDir string) map[string]string {
+	out, err := gitIn(ctx, repoDir, "config", "--get-regexp", `^branch\..*\.specsyncchange$`)
+	links := map[string]string{}
+	if err != nil {
+		return links
+	}
+	for _, line := range strings.Split(out, "\n") {
+		key, slug, ok := strings.Cut(line, " ")
+		if name, found := strings.CutSuffix(strings.TrimPrefix(key, "branch."), ".specsyncchange"); ok && found {
+			links[name] = strings.TrimSpace(slug)
+		}
+	}
+	return links
 }
 
 // gitWorktreeListReal shells out to `git -C repoDir worktree list --porcelain`.
@@ -660,12 +832,18 @@ func listWorktrees(ctx context.Context, run func(context.Context, string) (strin
 	return entries, nil
 }
 
-// worktreeBranchPattern matches this repo's branch convention: feat/<issue>-<slug>.
-var worktreeBranchPattern = regexp.MustCompile(`^feat/\d+-(.+)$`)
+// worktreeBranchPattern matches <type>/<issue>-<slug> for any of BranchPrefixes.
+var worktreeBranchPattern = regexp.MustCompile(`^` + BranchPrefixPattern + `/\d+-(.+)$`)
 
-// matchWorktree finds the worktree for a change: first by branch name
-// (feat/<n>-<slug>), then by directory basename, per agent-topology-command.
+// matchWorktree finds the worktree for a change: first by the link start
+// recorded, then by branch name (<type>/<n>-<slug>), then by directory
+// basename, per agent-topology-command.
 func matchWorktree(entries []worktreeEntry, slug string) (branch, path string, ok bool) {
+	for _, e := range entries {
+		if e.change == slug {
+			return e.branch, e.path, true
+		}
+	}
 	for _, e := range entries {
 		if m := worktreeBranchPattern.FindStringSubmatch(e.branch); m != nil && m[1] == slug {
 			return e.branch, e.path, true
@@ -802,4 +980,11 @@ func refKey(r Ref) string {
 		return ""
 	}
 	return repo + "#" + r.ID
+}
+
+// issueUnreadable reports whether a gh failure is about one issue (deleted,
+// transferred away, or private to this token) rather than gh or the network.
+func issueUnreadable(err error) bool {
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "could not resolve to") || strings.Contains(msg, "not found") || strings.Contains(msg, "http 404")
 }

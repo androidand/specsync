@@ -34,6 +34,7 @@ func (ff *flowFlags) currentPosition(args []string, fs *flag.FlagSet) specsync.F
 	if !validState(*ff.state) {
 		fail(fmt.Errorf("-state must be on, fresh or off, got %q", *ff.state))
 	}
+	*ff.openspec = topologyOpenspec(fs, *ff.openspec)
 	abs, err := filepath.Abs(*ff.openspec)
 	if err != nil {
 		fail(err)
@@ -51,6 +52,7 @@ func (ff *flowFlags) currentPosition(args []string, fs *flag.FlagSet) specsync.F
 		scopeDir = ""
 	}
 	topo, err := specsync.BuildTopology(ctx, specsync.TopologyOptions{
+		Kinds:           kindConfig(),
 		OpenSpecDir:     *ff.openspec,
 		Slug:            *ff.change,
 		Dir:             scopeDir,
@@ -70,7 +72,6 @@ func (ff *flowFlags) currentPosition(args []string, fs *flag.FlagSet) specsync.F
 	}
 	facts := specsync.FactsFromRow(row)
 	facts.PRUnknown = topo.RequestState != "ok"
-	facts.Trusted = specsync.IsTrusted(root)
 	dir := cwd
 	if row != nil && row.Worktree != "" {
 		dir = row.Worktree

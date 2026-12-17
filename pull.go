@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // PullOptions configures an issue-first pull: reading an existing tracker issue
@@ -19,6 +20,7 @@ type PullOptions struct {
 	Slug        string       // change slug; derived from the issue when empty
 	DryRun      bool         // when true, render but never touch disk
 	Project     BoardTarget  // optional GitHub Projects board; unset = no board operations
+	Force       bool         // pull a closed issue instead of refusing it
 }
 
 // PullResult reports what a pull produced (or would produce on a dry run).
@@ -56,6 +58,86 @@ type PullResult struct {
 // list: it makes a new change pass validate without inventing placeholder
 // tasks that the next sync would push to the issue.
 const starterTasks = "# Tasks\n\n"
+
+// ReadIssue reads one issue through the provider's IssueReader capability.
+func ReadIssue(ctx context.Context, provider WorkProvider, issueID string) (FetchedItem, error) {
+	reader, ok := provider.(IssueReader)
+	if !ok {
+		return FetchedItem{}, fmt.Errorf("provider %q cannot read issues", provider.Name())
+	}
+	return reader.Get(ctx, strings.TrimSpace(issueID))
+}
+
+// CheckIssueOpen refuses a closed issue unless force: work does not start on an
+// issue that was closed or abandoned.
+func CheckIssueOpen(item FetchedItem, force bool) error {
+	if item.Closed && !force {
+		return fmt.Errorf("issue %s is closed; nothing was created (pass -force to work on it anyway)", item.URL)
+	}
+	return nil
+}
+
+var fixTitle = regexp.MustCompile(`(?i)^\s*fix\b`)
+
+// IssueBranchType is the branch type an issue implies when -type is not given:
+// fix for the issue type Bug, a label naming a bug (bug, type:bug, kind/bug) or
+// a title starting with "fix", else feat. Every command that makes a worktree uses it.
+func IssueBranchType(item FetchedItem) string {
+	if strings.EqualFold(strings.TrimSpace(item.Type), "bug") {
+		return "fix"
+	}
+	for _, l := range item.Labels {
+		l = strings.ToLower(strings.TrimSpace(l))
+		if i := strings.LastIndexAny(l, ":/"); i >= 0 {
+			l = strings.TrimSpace(l[i+1:])
+		}
+		if l == "bug" {
+			return "fix"
+		}
+	}
+	if fixTitle.MatchString(item.Title) {
+		return "fix"
+	}
+	return "feat"
+}
+
+// IssueSlug is the change slug Pull derives for an issue when no -change is
+// given: the issue's change marker, else its title (see titleSlug; openspecDir
+// may be ""). `pull -worktree` names the worktree with it before the pull, so
+// the folder matches the change.
+func IssueSlug(item FetchedItem, openspecDir string) (string, error) {
+	if parent, n, ok := SliceMarker(item.Body); ok {
+		return "", fmt.Errorf("issue %s is slice %d of change %q: pull the change's own issue instead", item.URL, n, parent)
+	}
+	if slug := slugFromMarker(item.Body); slug != "" {
+		if !validChangeName.MatchString(slug) {
+			return "", fmt.Errorf("issue %s names change %q, which cannot be a folder or branch name; pass -change", item.URL, slug)
+		}
+		return slug, nil
+	}
+	slug := titleSlug(openspecDir, item.Title, item.ID)
+	if slug == "" {
+		return "", fmt.Errorf("could not derive a change name from issue %s; pass -change", item.URL)
+	}
+	return slug, nil
+}
+
+// titleSlug is the slug for an issue title. A change pulled before slugs folded
+// accents keeps its name: when openspecDir has a change under the old, unfolded
+// slug that is linked to issueID, that is used.
+func titleSlug(openspecDir, title, issueID string) string {
+	slug, old := slugify(title), unfoldedSlug(title)
+	if openspecDir == "" || old == slug || old == "" {
+		return slug
+	}
+	if refs, _ := LoadRefs(filepath.Join(openspecDir, "changes", old)); refsContainIssue(refs, issueID) {
+		return old
+	}
+	return slug
+}
+
+// validChangeName is what a change name may be when it also names a folder and a branch.
+var validChangeName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
 // Pull materializes a local change from an existing issue. The change
 // is linked to the source issue (via a cached ref) so a later push updates that
@@ -95,6 +177,9 @@ func Pull(ctx context.Context, opts PullOptions) (PullResult, error) {
 	if err != nil {
 		return PullResult{}, err
 	}
+	if err := CheckIssueOpen(item, opts.Force); err != nil {
+		return PullResult{}, err
+	}
 
 	if parent, n, ok := SliceMarker(item.Body); ok {
 		return PullResult{}, fmt.Errorf("issue %s is slice %d of change %q: pull the change's own issue instead", item.URL, n, parent)
@@ -105,7 +190,7 @@ func Pull(ctx context.Context, opts PullOptions) (PullResult, error) {
 		slug = slugFromMarker(item.Body)
 	}
 	if slug == "" {
-		slug = slugify(item.Title)
+		slug = titleSlug(opts.OpenSpecDir, item.Title, issueID)
 	}
 	if slug == "" {
 		return PullResult{}, fmt.Errorf("could not derive a change name from issue %s; pass -change", opts.IssueID)
@@ -298,12 +383,13 @@ func Pull(ctx context.Context, opts PullOptions) (PullResult, error) {
 	if err := saveRef(res.Dir, opts.Provider.Name(), ref); err != nil {
 		return PullResult{}, err
 	}
-	// Transition stage:intake → stage:active when pulling an intake issue.
+	// The pulled issue is no longer an idea: drop the stage:intake label `idea` set. stage:active is not
+	// added here; a sync with -labels adds the stage, and without it nothing would ever remove it.
 	if la, ok := opts.Provider.(LabelApplier); ok {
 		for _, lbl := range item.Labels {
 			if lbl == "stage:intake" {
-				if err := la.ApplyLabelDelta(ctx, item.ID, []string{"stage:active"}, []string{"stage:intake"}); err != nil {
-					fmt.Fprintf(os.Stderr, "specsync: warning: could not transition intake → active: %v\n", err)
+				if err := la.ApplyLabelDelta(ctx, item.ID, nil, []string{"stage:intake"}); err != nil {
+					fmt.Fprintf(os.Stderr, "specsync: warning: could not remove stage:intake: %v\n", err)
 				}
 				break
 			}
@@ -546,17 +632,27 @@ func slugFromMarker(body string) string {
 
 func rawMarkerSlug(body string) string {
 	const open = "<!-- specsync:change="
-	i := strings.Index(body, open)
-	if i < 0 {
-		return ""
+	for {
+		i := strings.Index(body, open)
+		if i < 0 {
+			return ""
+		}
+		body = body[i+len(open):]
+		j := strings.Index(body, "-->")
+		if j < 0 {
+			return ""
+		}
+		// An empty marker (left by older related-link edits) is no identity: look further.
+		if slug := strings.TrimSpace(body[:j]); slug != "" {
+			return slug
+		}
+		body = body[j:]
 	}
-	rest := body[i+len(open):]
-	j := strings.Index(rest, "-->")
-	if j < 0 {
-		return ""
-	}
-	return strings.TrimSpace(rest[:j])
 }
+
+// MarkerSlug is the change slug of the first non-empty identity marker in an
+// issue body, or "" when the issue carries none.
+func MarkerSlug(body string) string { return rawMarkerSlug(body) }
 
 // maxSlugLen caps a generated slug's length. Long enough for
 // add-agent-help-command-style names with room to spare, short enough to
@@ -566,26 +662,63 @@ func rawMarkerSlug(body string) string {
 // generated name.
 const maxSlugLen = 48
 
-// slugify turns a title into a kebab-case slug: lowercase, with each run of
-// non-alphanumeric characters collapsed to a single hyphen and trimmed, then
-// capped at maxSlugLen.
-func slugify(s string) string {
+// slugify turns a title into a kebab-case slug: lowercase, Latin letters with
+// diacritics folded to their base letter (å→a, ö→o, é→e, ß→ss), each run of
+// other characters collapsed to a single hyphen and trimmed, then capped at
+// maxSlugLen.
+func slugify(s string) string { return slugWith(s, true) }
+
+// unfoldedSlug is the slug specsync derived before it folded diacritics, where
+// every such letter was a separator. Lookups also try it, so identities made
+// with it keep resolving.
+func unfoldedSlug(s string) string { return slugWith(s, false) }
+
+func slugWith(s string, fold bool) string {
 	var b strings.Builder
 	pendingHyphen := false
+	write := func(r rune) {
+		if pendingHyphen && b.Len() > 0 {
+			b.WriteByte('-')
+		}
+		pendingHyphen = false
+		b.WriteRune(r)
+	}
 	for _, r := range strings.ToLower(s) {
 		switch {
 		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
-			if pendingHyphen && b.Len() > 0 {
-				b.WriteByte('-')
+			write(r)
+		case fold && unicode.Is(unicode.Mn, r):
+			// A combining mark of a decomposed letter (o + U+0308) belongs to the letter before it.
+		case fold && latinFold[r] != "":
+			for _, c := range latinFold[r] {
+				write(c)
 			}
-			pendingHyphen = false
-			b.WriteRune(r)
 		default:
 			pendingHyphen = true
 		}
 	}
 	return capSlug(b.String(), maxSlugLen)
 }
+
+// latinFold maps lowercase Latin letters with diacritics, and the ligatures and
+// letters with no decomposition (ø, æ, ß, ł), to ASCII. Letters it does not
+// list, such as other scripts, still separate words as before.
+var latinFold = func() map[rune]string {
+	m := map[rune]string{}
+	for base, letters := range map[string]string{
+		// Latin-1, Latin Extended-A and B (Romanian ș ț), and the Vietnamese
+		// letters of Latin Extended Additional.
+		"a": "àáâãäåāăąạảấầẩẫậắằẳẵặ", "c": "çćĉċč", "d": "ďđð", "e": "èéêëēĕėęěẹẻẽếềểễệ", "g": "ĝğġģ", "h": "ĥħ",
+		"i": "ìíîïĩīĭįıỉị", "j": "ĵ", "k": "ķ", "l": "ĺļľŀł", "n": "ñńņňŉ", "o": "òóôõöøōŏőơọỏốồổỗộớờởỡợ",
+		"r": "ŕŗř", "s": "śŝşšſș", "t": "ţťŧț", "u": "ùúûüũūŭůűųưụủứừửữự", "w": "ŵ", "y": "ýÿŷỳỵỷỹ", "z": "źżž",
+		"ae": "æ", "oe": "œ", "ss": "ß", "th": "þ", "ng": "ŋ", "ij": "ĳ",
+	} {
+		for _, r := range letters {
+			m[r] = base
+		}
+	}
+	return m
+}()
 
 // capSlug truncates s to at most max characters, preferring a word boundary
 // (the last hyphen at or before the cut) so truncation never splits a word.

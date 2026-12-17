@@ -39,9 +39,9 @@ Work, `specsync -change <slug>`, and never commit `openspec/`. A shared store wo
 **Pull issues into specs:**
 ```bash
 specsync pull -issue N [-change <slug>]
-specsync pull -issue N -worktree   # also creates/reuses a dedicated git worktree + branch
+specsync pull -issue N -worktree   # also creates/reuses the change's worktree, as start does
 ```
-One issue, one branch, one worktree — don't stack unrelated changes on whatever branch is currently checked out. `-worktree` sets both up for the issue-first path; see `specsync agent-help` for the general convention (also applies spec-first, where you branch/worktree by hand: `git worktree add ../worktrees/<slug> -b feat/<n>-<slug>`).
+One issue, one branch, one worktree — don't stack unrelated changes on whatever branch is currently checked out. `specsync start <slug|issue>` makes the worktree from the `worktrees:` config (spec-first, or after a pull); `pull -worktree` does it on the issue-first path. Open the pull request with `specsync pr open` once `specsync pr prep` passes.
 
 **Orca workspace hooks** (`orca.yaml` `scripts.setup` / `scripts.archive`):
 ```bash
@@ -62,8 +62,12 @@ holds immediately regardless of indexing.
 **See where your work stands** (use this instead of hand-running `git status`, `git rev-list` and `gh pr view`):
 ```bash
 specsync status                # current worktree: PR, checks, review, unpushed/uncommitted, base moved
-specsync status -json          # same facts for agents; read `attention` and `sync`
+specsync status -json          # same facts for agents; read `attention` and `sync` (add -reviewers for reviewers)
 specsync status -everything    # every change; -state=off for local git facts only
+specsync status -table         # the work, its related issues and their PRs as one table: checks, requested reviewers, review state, size
+specsync status -table -urls   # plus a plain URL list for pasting; on a terminal the numbers are clickable links anyway
+specsync overview -table       # the same table for all work in all repositories
+specsync overview -epic owner/repo#N  # every sub-issue and checklist child of an epic, also with no local change
 ```
 `attention` lists what needs a person; `sync` is advice (commands as text) that status never runs. `resume` says how to pick the work up again (`cd <worktree>`, or an agent session when `-sessions-cmd` / `SPECSYNC_SESSIONS_CMD` names a provider) and `lastNote` is the last `specsync note`.
 
@@ -82,6 +86,9 @@ specsync link <change1> <change2>
 ```bash
 specsync epic "Feature X" --repo owner/planning --child owner/backend#12 --child frontend-slug
 ```
+On GitHub the children become sub-issues of the epic. A child that already has
+another parent, or that GitHub refuses to nest, is linked through `## Related`
+instead (listed on the epic, with a backlink on the child), and the run says which.
 
 **Get help on any command:**
 ```bash
@@ -102,6 +109,7 @@ specsync agent-help                # overview
 - `next` — Say the next step for your current work, and the command for it.
 - `overview` — List all work in all repositories, grouped by epic.
 - `relate` — Show the work connected to a change or a file path.
+- `resolve` — Find the issue, pull requests, change and worktrees any identifier belongs to.
 - `scan` — Scan for existing work in a code area or topic.
 - `status` — Show where your current work stands, or every change with -everything.
 - `trace` — Trace dependencies and relationships of a change.
@@ -146,7 +154,6 @@ specsync agent-help                # overview
 - `cleanup` — List finished worktrees and, with -apply, remove them and their branches.
 - `doctor` — Diagnose skill installation, environment, and context health.
 - `install-skill` — Install the specsync skill for your coding agent.
-- `trust` — Allow specsync to run the commands in this repo's specsync.yml.
 - `version` — Print the specsync version.
 <!-- specsync:commands:end -->
 

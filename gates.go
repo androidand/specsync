@@ -15,7 +15,6 @@ import (
 // GateOptions selects and runs the configured gates.
 type GateOptions struct {
 	Dir      string // worktree the gates run in
-	Root     string // repository root holding the config, for trust
 	Ways     Ways
 	Only     []string // run exactly these gates; never stamps
 	With     []string // optional gates to include
@@ -122,8 +121,7 @@ func PlanGates(o GateOptions) ([]string, error) {
 	return out, nil
 }
 
-// RunGates runs the selected gates in order in Dir. The commands come from the
-// repository's config, so nothing runs until the config is trusted. A full
+// RunGates runs the selected gates in order in Dir, from the repository's config. A full
 // run (no Only) that passes on a clean tree writes a stamp naming HEAD; any
 // other run removes an existing stamp, so the stamp only ever says "the
 // configured gates passed on exactly this commit".
@@ -144,7 +142,7 @@ func RunGates(ctx context.Context, o GateOptions) (GateReport, error) {
 	}
 	if o.IfStale {
 		// A fresh stamp on a clean tree means these gates already passed on exactly this commit, so a
-		// hook can call this on every push. Nothing runs, so no trust is needed.
+		// hook can call this on every push.
 		if top, err := gitIn(ctx, o.Dir, "rev-parse", "--show-toplevel"); err == nil {
 			head, herr := gitIn(ctx, top, "rev-parse", "HEAD")
 			st, serr := gitIn(ctx, top, "status", "--porcelain", "--untracked-files=normal")
@@ -154,13 +152,6 @@ func RunGates(ctx context.Context, o GateOptions) (GateReport, error) {
 				return rep, nil
 			}
 		}
-	}
-	cmds := make([]string, len(gates))
-	for i, g := range gates {
-		cmds[i] = g.Run
-	}
-	if err := RequireTrust(o.Root, cmds); err != nil {
-		return rep, err
 	}
 	top, err := gitIn(ctx, o.Dir, "rev-parse", "--show-toplevel")
 	if err != nil {

@@ -14,8 +14,7 @@ People also keep separate workspaces, for example personal projects under one fo
 - Protections never get weaker. Refusal lists (`save.forbid_trailers`, `save.forbid_files`, `pr.confirm`, `cleanup.protect`) add up across layers. For a safety choice the stricter declared value wins, whichever layer sets it: `cleanup.remote_branch: keep`, `cleanup.archive: false`, the larger `cleanup.min_age_days`, `sync.force: never`. A repository you cloned cannot turn on what you turned off.
 - Hooks (`worktrees.hooks`, `cleanup.hooks`) from every layer run, the user's first, each command once.
 - Paths in the user config may start with `~/` or use `$VAR`. A relative `worktrees.dir` is taken from the repo's main checkout, as in the repo file, so one setting works on any machine.
-- Hooks from the user config run without `specsync trust`: the user wrote them. Hooks from a repo file still need trust, and while they are untrusted nothing runs, the user's hooks included. The trust record still covers only the repo file, so editing the user config never revokes it.
-- A user config that other users can write is reported as a problem: its commands run without trust. Commands that run hooks, push or delete already refuse while the config has a problem, and that now covers the user config too.
+- A user config that other users can write is reported as a problem: its hooks run in every repository. Commands that run hooks, push or delete already refuse while the config has a problem, and that now covers the user config too.
 - `specsync doctor config` names where each effective value came from and reports problems in the user config with its file and line.
 - Keys that only make sense per repo (`gates`, `flow`, `board`, `text`, `ideas_repo`) are refused in the user config.
 - The built-in default does not change.

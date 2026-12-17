@@ -113,6 +113,7 @@ appear on someone else's repository.
 | `next` | Say the next step for your current work, and the command for it. |
 | `overview` | List all work in all repositories, grouped by epic. |
 | `relate` | Show the work connected to a change or a file path. |
+| `resolve` | Find the issue, pull requests, change and worktrees any identifier belongs to. |
 | `scan` | Scan for existing work in a code area or topic. |
 | `status` | Show where your current work stands, or every change with -everything. |
 | `trace` | Trace dependencies and relationships of a change. |
@@ -169,7 +170,6 @@ appear on someone else's repository.
 | `cleanup` | List finished worktrees and, with -apply, remove them and their branches. |
 | `doctor` | Diagnose skill installation, environment, and context health. |
 | `install-skill` | Install the specsync skill for your coding agent. |
-| `trust` | Allow specsync to run the commands in this repo's specsync.yml. |
 | `version` | Print the specsync version. |
 <!-- specsync:commands:end -->
 
@@ -198,6 +198,7 @@ specsync [sync]          # project changes -> issues (default command)
 specsync pull            # pull an issue into a local change
 specsync adopt           # bind an existing change and an existing issue as the same work
 specsync scan            # what already exists in an area?
+specsync resolve         # the issue, PRs, change and worktrees for any identifier
 specsync trace           # print the raw spec<->commit<->issue link graph
 specsync link            # cross-link two or more changes
 specsync spinoff         # spawn emergent work as a linked sibling
@@ -407,7 +408,8 @@ result shapes differently, which is why the rest of this config exists:
   (`{marker}` = the literal identity comment, `{slug}` = the bare change
   slug). Defaults to the literal marker text; some search tools need the
   tracker's own query syntax instead (GitHub's wants
-  `"specsync:change={slug} in:body"`, not a literal string match).
+  `"specsync:change={slug}" in:body`, the slug quoted as one phrase, not a
+  literal string match).
 - **`idField`** / **`idFieldNumeric`** — the argument key (and, if needed,
   JSON-number typing) an existing item's identifier is sent under for
   updates/comments/etc. Defaults to a plain string `"id"`; GitHub wants a
@@ -443,7 +445,7 @@ repo. Here's the config that worked:
   "args": ["stdio", "--toolsets", "issues"],
   "env": {"GITHUB_PERSONAL_ACCESS_TOKEN": "${GH_TOKEN}"},
   "context": {"owner": "your-org", "repo": "your-repo"},
-  "findQuery": "specsync:change={slug} in:body",
+  "findQuery": "\"specsync:change={slug}\" in:body",
   "findIdField": "number",
   "idField": "issue_number",
   "idFieldNumeric": true,
@@ -501,7 +503,7 @@ worktrees; it never edits a tracked `.gitignore`). It is idempotent, refuses whe
 tracked, and nothing creates the folder without it. To keep specs in a shared
 store instead, pass `-store <id>` or set `SPECSYNC_DEFAULT_STORE` (or
 `default-store:` in `~/.config/specsync/config.yaml`); the default store applies
-only when there is no local `openspec/`.
+only when the repository has no `openspec/` of its own (one in a folder above it does not count).
 
 ### See all your work
 
@@ -516,7 +518,16 @@ epic, then branches with no change:
 specsync overview -attention             # only work that needs a look
 specsync overview -repo api -epic #1     # scopes combine
 specsync overview -mine -json            # for agents
+specsync overview -epic acme/plan#1      # an epic's children, from the tracker
 ```
+
+With `-epic owner/repo#N` (or the issue URL), the epic's children come from the
+tracker: its GitHub sub-issues and the issues on its checklist (`- [ ] owner/repo#N`,
+an issue URL, or `#N` in the epic's repository). Every child is a row, with its issue state and closing request, and with
+local state when a clone holds its branch; a child whose repository has no clone is
+marked tracker only. Only the clones of the children's repositories and the epic's,
+and clones with a change whose `links.md` names the epic, are scanned; the epic
+needs no epic label. A bare `-epic #N` keeps the local scan.
 
 Each row also says how to resume it: `resume` is `cd <worktree>`, or the agent
 session reported by an optional provider (`-sessions-cmd` or `SPECSYNC_SESSIONS_CMD`,
@@ -581,21 +592,22 @@ specsync cleanup -root ~/dev     # every repo under a folder
 ```
 
 A worktree is finished only when its work is provably in the base: its request merged with this
-head into the base branch (a request merged into another feature branch proves nothing), or the
+head into the base branch, or with a head that contains this one (GitHub's "Update branch" adds
+merge commits after your last push; checked locally when that head is known, else with GitHub's
+compare API, read-only), into the base branch (a request merged into another feature branch proves nothing), or the
 head is already in the base, the branch's reflog shows commits made on it and no reset (a reset can
 discard commits, so a reset branch needs a merged request), and the tree is clean. A request closed without merging is never a
 candidate, and old work with unpushed commits is listed as needing attention, never removed.
 
 Skipped, with the reason shown: dirty trees or a `git status` that cannot be read, worktrees with
 ignored files (a top-level `node_modules`, `dist`, `build`, `target`, `.next`, `vendor` or
-`__pycache__` alone does not block; a nested one does; `-include-ignored` overrides), open requests, protected
+`__pycache__`, or a top-level `*.tsbuildinfo` file, alone does not block; a nested one does; `-include-ignored` overrides), open requests, protected
 branches (`main`, `master`, `develop`, `trunk`, `staging`, `production`, `prod`, `gh-pages`,
 `release/*`, `hotfix/*`, `cleanup.protect` globs where a trailing `/*` covers every depth, the base
 and default branch on any remote, the one checked out in the main checkout), branches with commits
 from several authors (or whose authors cannot be told), a config with problems (`fix
 openspec/specsync.yml: ...`, never silently defaulted), the current worktree, the
-main checkout, worktrees with a live session, and items whose hooks cannot run because the config
-is not trusted. Live sessions are checked only when a session provider is configured
+main checkout and worktrees with a live session. Live sessions are checked only when a session provider is configured
 (`-sessions-cmd`): without one a dry run warns, and `-apply` refuses unless `-assume-no-sessions`
 is given.
 
@@ -607,8 +619,7 @@ branch's config is removed), delete the remote branch (only when its upstream ha
 tip, read now, is this head, and no open request targets it). A dry run writes nothing: no git
 objects and no request cache. A failed hook leaves the worktree and
 branch in place. Cleanup never archives: with `archive: true` and a closed issue it prints
-`specsync archive -change <slug>` as a follow-up. `specsync trust` lists every gate and cleanup
-hook, and `trust -yes` records them. Configure it in `openspec/specsync.yml`:
+`specsync archive -change <slug>` as a follow-up. Configure it in `openspec/specsync.yml`:
 
 ```yaml
 cleanup:
@@ -630,6 +641,20 @@ specsync scan cmd/ auth          # area = the cmd/ path + the topic "auth"
 specsync scan -json pkg/api      # machine-readable, for a planning agent
 ```
 
+### `resolve` — what does this identifier belong to?
+
+Give it one identifier — a PR or issue number or URL, `owner/repo#N`, a branch
+(a review branch `chore/review-<N>-<slug>` too), a worktree path, a change slug
+or words of a title — and it returns the issues, pull requests, changes and
+local worktrees that belong together. A PR is found from any of its worktrees,
+whatever their branch is called. Read-only:
+
+```bash
+specsync resolve 42                            # issue or PR 42 and all it links to
+specsync resolve -json chore/review-42-inbox   # the PR a review worktree is for
+specsync resolve -offline add-inbox            # local branches, worktrees, changes only
+```
+
 ### `link` — cross-link changes
 
 Records each change's issue URL in the others' `links.md` and re-syncs them so
@@ -646,18 +671,31 @@ When a discovery doesn't belong in the current change, spin it off into its own
 scoped change instead of scope-creep:
 
 ```bash
-specsync spinoff -from my-change -task 3 -kind bug       # from task 3
+specsync spinoff -from my-change -task 3                 # from task 3
 specsync spinoff -from my-change -text "fix X" -dry-run  # free text
 ```
 
 Extracts text from the parent's task (or uses `-text`), scaffolds a new change
 with a seeded `proposal.md`, marks the parent task as moved (`[>] moved: <child>`),
-and links the two.
+and links the two. `-kind bug|task|followup` records the kind in the child's
+`specsync.yml`, so the sync that creates its issue sets the `Bug` or `Task` issue
+type (see [Issue types](#issue-types)).
 
 ### `epic` — create a coordination issue and wire children
 
-Mints a `type:epic` coordination issue and attaches all children as `## Related`
-cross-references. Idempotent — re-running with the same title finds the existing
+Mints a coordination issue and attaches every child as a native sub-issue
+where the tracker has them (GitHub). A child that is already a sub-issue of the
+epic is skipped; one that has another parent is never moved. That child, a child
+the tracker refuses to nest, and every child on a tracker without sub-issues are
+linked through `## Related` instead: the epic lists them, and each gets a backlink
+added to any related links it already has. Any other nesting error (network, rate
+limit, access) is reported and retried on the next run. The run says which
+children fell back. Children's labels are left as they are. A new epic
+gets the `Epic` issue type where the repo offers it. Pass `-labels` to give it the
+`specsync` label too, and `type:epic` when the repo has no `Epic` type; without
+either the epic is found by its body marker alone. Labels are set only when the epic is created: a
+later run, with or without `-labels`, leaves an existing epic's labels as they
+are. Idempotent — re-running with the same title finds the existing
 epic instead of duplicating. Children can be local change slugs (synced first if
 needed), issue refs (`#N`, `owner/repo#N`), or full URLs.
 
@@ -668,9 +706,8 @@ specsync epic "Feature X: cross-repo widgets" \
   --child frontend-widget-view
 ```
 
-Until `epic-and-subissue-projection` lands, children are wired as Related links
-in both directions. Once that lands, children are attached as native GitHub
-sub-issues and the epic body rolls up from `subIssuesSummary`.
+`topology`, `status` and `overview` find a child's epic through its native
+parent first, then through a `## Related` link.
 
 ### `idea` — capture an idea as a GitHub issue
 
@@ -705,6 +742,41 @@ quoted and bare scalars, and `#` comments. Anchors, aliases, tags, multi-line sc
 inline collections, duplicate keys and tab indentation are errors reported with their line number.
 Nested keys never act as top-level ones, so `board:` inside a section does not change the board.
 
+### Issue types
+
+specsync gives the issues it creates a kind: `epic`, `bug`, `task` or
+`followup`. On GitHub it looks up the repository's issue types once per run and
+sets the one type the kind maps to, on new issues only:
+
+| Kind | Type |
+|---|---|
+| `epic` | `Epic` |
+| `bug` | `Bug` |
+| `task`, `followup` | `Task` |
+
+The match is exact (case-insensitive, enabled types only); no other type is
+substituted, so a repository with `Task, Bug, Feature` gets no type on an epic.
+Without the type, the kind label (`type:epic`, `kind:bug`, `kind:task`,
+`kind:followup`) is added only with `-labels`. A repository without issue types
+(none set up, GitHub Enterprise without them) gets one notice and no types; a
+type that cannot be set is one notice, never a failed sync. Existing issues are
+never changed.
+
+Map a kind to your own type, rename the kind labels, or turn types off:
+
+```yaml
+# openspec/specsync.yml
+issue_types:        # or: issue_types: none
+  epic: Feature
+  bug: Defect
+  followup: none    # no type for this kind
+kind_labels:
+  bug: defect
+```
+
+An issue counts as an epic when its type is the epic's type, it has the
+`type:epic` label, or its body starts with specsync's epic marker.
+
 ### Your flow, gates and the next step
 
 ```yaml
@@ -716,22 +788,27 @@ worktrees:
   dir: "../worktrees"
   branch: "{type}/{issue}-{slug}"
   path: "{dir}/{repo}/{name}" # optional; default {dir}/{repo}-{slug}. {name} is <issue>-<slug>
-  hooks: ["make setup"]       # run in a new worktree, after trust
+  hooks: ["make setup"]       # run in a new worktree
   launcher: git               # git (default), orca, or auto: Orca when installed
 save: {forbid_trailers: [Co-Authored-By], forbid_files: ["*.sql"]}
-pr: {confirm: [tests-run, manual-test]}
+pr: {confirm: [tests-run, manual-test], forbid_body: ["^Generated with"]}
 cleanup: {remote_branch: keep, archive: true}
 sync: {strategy: rebase, after_review: merge, force: with-lease}
 ```
+
+A `worktrees:` section in `~/.config/specsync/config.yaml` (or `$XDG_CONFIG_HOME/specsync/config.yaml`)
+is the default for every repository; per key, a repository's own file wins. One machine file sets
+the layout everywhere. `start`, `pull -issue N -worktree` and `slice start` make every worktree the same
+way: the folder and branch from `worktrees:` (a slice adds `-slice-<n>` to `{slug}`), a branch without an
+upstream based on the remote default branch after a fetch unless `-base` is given, and the start hooks. A local `origin/HEAD` that names a branch the remote no longer has is not trusted; the remote's default
+branch is used, with a note. Hooks from both files run, the user's first.
 
 Steps are `new, start, build, gate, review, merge, cleanup`. `specsync next` reads the current
 work's state (the same facts as `status`) and prints the next step and its command; `specsync flow`
 marks where the work is. Both only report. A gate counts as run when the commit it passed for is
 written to `<git-dir>/specsync/gates-passed`. `specsync doctor config` validates the file, with
-line numbers. Commands defined in the file run only after `specsync trust` records its hash for
-you and this repository: `specsync trust` prints them and records nothing, `specsync trust -yes`
-records trust, and a changed file needs trust again. Until then `next` and `flow` point at
-`specsync trust` instead of the commands.
+line numbers. specsync runs the commands in the file as written, like `make` runs a Makefile: they
+are the repository's own, so treat a repository you do not trust as you would its Makefile.
 
 ### Start, check and open work the same way every time
 
@@ -742,21 +819,35 @@ change nothing then. See `docs/flow-verbs.md` for moving a personal script onto 
 - `specsync new <title>` creates a change from a short template after showing likely duplicate
   changes and open issues; the tracker issue is created only with `-yes`, and only once the template placeholders have been edited away.
 - `specsync start <slug|issue>` reuses the change's worktree or creates one from `worktrees:`
-  (`worktrees.path` sets the layout, and `pull -worktree` reads the same config; set `worktrees:`
-  once for all your repos, or per workspace folder, in `~/.config/specsync/config.yaml`, see
-  `docs/flow-verbs.md`),
-  runs the start hooks there (after trust) and refuses when the session provider reports a live session.
+  (`worktrees.path` sets the layout; `pull -worktree` and `slice start` make theirs the same way;
+  set `worktrees:` once for all your repos, or per workspace folder, in `~/.config/specsync/config.yaml`,
+  see `docs/flow-verbs.md`),
+  runs the start hooks there and refuses when the session provider reports a live session.
+  It refuses a closed issue (`pull -issue N` too) unless `-force`. Without `-type`, `start`, `pull -worktree` and
+  `slice start` name the branch `fix/…` for an issue of type Bug, labelled `bug` or titled "fix …", else `feat/…`,
+  and resume a branch the change already has under another type.
+  Slugs fold accented letters to their base letter (`Översikt` → `oversikt`); a change pulled with the
+  older slug is still found by `pull`, `spinoff` and `pull -worktree`.
   With `worktrees.launcher: orca` (or `-launcher orca`) Orca creates it, linked to the change's issue; see Working with Orca.
 - `specsync save -m <msg>` commits tracked changes (untracked files only with `-add`), refuses
   secret-looking files and forbidden trailers, pushes only with `-push` (by explicit refspec to the
   branch's own name), and not onto a branch with an open pull request without `-push-to-request`.
   `-sync` previews the tracker sync first and creates a new issue only with `-yes`.
   It scans only the lines a change adds (and the message), refuses a detached HEAD, and takes `-allow <file>` for a reviewed false positive. `specsync park -m <note>` saves, sets the stage and leaves a note.
-- `specsync gates` runs the configured gates after trust and stamps the commit when a full run passes on a clean tree. `-if-stale` runs nothing when the stamp already names HEAD, so a `pre-push` hook can call it on every push (see `docs/flow-verbs.md`).
+  In a repository without `openspec/`, `park` puts the note in the commit message only, `pr-body` says there is no
+  change, and the `workspace` hook exits 0. A scratch change (`specsync init`) stays in the main checkout; run inside a
+  worktree without its own `openspec/`, every verb reads the main checkout's. A branch matches its change by the link
+  `start` records, then by its type prefix (any conventional type, `feature/`, `bugfix/`, `hotfix/`), never a change
+  `start` linked to another branch.
+- `specsync gates` runs the configured gates and stamps the commit when a full run passes on a clean tree. `-if-stale` runs nothing when the stamp already names HEAD, so a `pre-push` hook can call it on every push (see `docs/flow-verbs.md`).
 - `specsync update` plans how to bring the branch current (the `sync:` strategy); `-apply` runs it,
   stops at a conflict, and `-push` publishes a rebase of a pushed branch only with `-force-with-lease`, leased on a freshly fetched sha; shared branches, and branches whose pull request state is open or unknown, are merged, never rewritten.
-- `specsync pr prep` checks tasks, freshness, the gate stamp and the size budget; `specsync pr open`
-  creates the pull request with the generated short body once prep passes and every `pr.confirm` entry is given with `-confirm`.
+- `specsync pr prep` checks the branch is not the default branch, a clean tree, tasks, `validate` of the change,
+  freshness, the gate stamp and the size budget, and reports an already-open pull request with its URL; `specsync pr open`
+  creates the pull request with the generated short body once prep passes, no request is open and every `pr.confirm` entry is given with `-confirm`.
+  It refuses a title or body line matching `pr.forbid_title` or `pr.forbid_body` (case-insensitive regular expressions,
+  each matched against one line at a time), or a body trailer `save.forbid_trailers` forbids. `-push` pushes the branch first with the guards of `save -push`; `-sync` sets
+  the change to `in-review` and syncs it once the request exists.
 
 ### Keep issue and PR text short
 
@@ -795,8 +886,8 @@ specsync ideas -json              # JSON for scripting
 ### Triage: pull → triage → act
 
 An idea graduates by being pulled into a change (`specsync pull -issue <n>`),
-which creates a local spec and flips the issue label from `stage:intake` to
-`stage:active` on the next sync. Closing with a reason is a legitimate
+which creates a local spec and removes the issue's `stage:intake` label (a sync
+with `-labels` then adds `stage:<stage>`). Closing with a reason is a legitimate
 disposition — a written "why not" closes the loop on an idea rather than
 losing it.
 
@@ -840,8 +931,8 @@ explicit mutation flag that moves shipped+complete changes into
 ### `archive` — close, label, and retire a completed change
 
 `specsync archive` runs the full close-out lifecycle for one change: final
-sync, close the issue, label it, then apply a retention policy to the local
-folder.
+sync, close the issue, then apply a retention policy to the local folder.
+With `-labels` it also adds the `spec:archived` label.
 
 ```bash
 specsync archive -change my-feature                    # move or prune, per policy
@@ -849,6 +940,7 @@ specsync archive -change my-feature -retain move        # force keep in git
 specsync archive -change my-feature -retain prune       # force delete the local folder
 specsync archive -change my-feature -force              # override unchecked-task refusal
 specsync archive -change my-feature -dry-run            # print the plan, mutate nothing
+specsync archive -change my-feature -labels             # also add spec:archived
 specsync archive -dry-run                               # inside the change's worktree
 ```
 
@@ -869,7 +961,7 @@ specsync note "retry needs a backoff cap"
 ```
 
 Steps: **(1)** final push so the issue reflects current scope and task state;
-**(2)** close the issue and add the `spec:archived` label; **(3)** apply
+**(2)** close the issue (and, with `-labels`, add the `spec:archived` label); **(3)** apply
 retention to `openspec/changes/<slug>/` — `move` relocates it to
 `openspec/changes/archive/<slug>/` (kept in git), `prune` deletes it (the
 closed issue is the record).
@@ -1010,9 +1102,22 @@ specsync install-skill --agents        # ~/.agents/skills/specsync
 ```
 
 `--agents` installs the generic Agent Skills copy used by Codex, OpenCode and
-other hosts; `--codex` and `--opencode` are aliases for it. `--drift` reports
-installed copies that differ from the bundled skill, and `--rollback`
-restores the bundled copy over local edits.
+other hosts; `--codex` and `--opencode` are aliases for it.
+
+Every install writes `.specsync-skill.sha256` beside `SKILL.md`: a
+`sha256sum`-format line for the file it wrote (`shasum -a 256 -c` checks it)
+and the specsync version that wrote it. After an upgrade, a file that still
+matches its record is specsync's own copy and is replaced; one that was edited
+since is kept everywhere. A file with no record (installed by an older release)
+is kept by `install-skill`; `specsync doctor`'s auto-update replaces it when
+its version marker is older than the binary, as before, and the npm install
+replaces it. The auto-update and the npm install never replace a copy a newer
+specsync recorded. A symlinked skill directory or `SKILL.md` is yours: only
+`--rollback` replaces it, and says so.
+
+`--drift` reports each installed copy as `none`, `outdated` (an unedited older
+copy; the next install replaces it) or `drifted` (edited). `--rollback`
+restores the bundled copy over local edits and writes the record.
 
 ### `version`
 
@@ -1047,7 +1152,8 @@ Both paths are first-class:
 
 OpenSpec natively gives active/archived lifecycle via folder location.
 Optionally add `<change>/.status` for richer workflow stages. `specsync` maps
-that value to a `stage:<name>` label on the projected issue.
+that value to a `stage:<name>` label on the projected issue when you sync with
+`-labels`.
 
 ### Check-in policy (intentional and contextual)
 
@@ -1127,16 +1233,25 @@ WorkItem                          ->  issue       (via a pluggable provider)
   new unchecked work reopens it. Write a richer stage name into
   `<change>/.status` to override the derived value; an explicit `complete`
   closes with the flag, while any other explicit stage remains open.
-- **Managed labels are opt-in, off by default** — `specsync` and
-  `stage:<stage>` are not added unless you pass `-labels`. Neither is read
-  back by specsync itself: issue identity is the body marker, and stage for
-  board users is the Projects Status field, so adding them unconditionally
-  was pure noise in a repo where every issue is already specsync's.
-  `priority:<n>` is unaffected — it's always added when a priority is set.
+- **Managed labels are opt-in, off by default** — without `-labels`, a sync
+  adds and removes no `specsync` or `stage:*` labels, and `archive` adds no
+  `spec:archived`. Neither is read back by specsync itself: issue identity is
+  the body marker, and stage for board users is the Projects Status field.
   Pass `-labels` for a mixed-source repo where native-label filtering
-  ("show me only the specsync issues") is actually useful. Turning it off
-  after having it on cleans up: the next sync removes `specsync`/`stage:*`
-  from issues that already carry them, not just stops adding more.
+  ("show me only the specsync issues") is actually useful. Labels an earlier
+  run added stay until you remove them. `priority:<n>` follows the change
+  with or without `-labels`: when the change sets a priority, the issue gets
+  `priority:<n>` in place of any other `priority:*`; when it sets none, a
+  `priority:*` on the issue (one set by hand, say) is left alone.
+  The intake flow keeps its own label: `idea` creates its issue with
+  `stage:intake`, and `pull` removes it.
+  The same opt-in covers epics (`type:epic`), slices (`type:slice`) and
+  spin-offs (`kind:*`): a new one gets no managed label without `-labels`, and
+  no kind label when the repo offers its issue type (see
+  [Issue types](#issue-types)). Epic and slice
+  labels are set only at creation; an existing epic's or slice's labels are
+  left as they are on every later run. `type:*` and `kind:*` labels are never
+  removed by any sync.
 - **Local cache** — projection ids live in a gitignored `<change>/.specsync/`
   directory, never in git.
 

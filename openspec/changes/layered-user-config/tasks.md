@@ -11,14 +11,14 @@
 - [x] 1.5 Expand `~/` and `$VAR` in `worktrees.dir` and `worktrees.path` from any layer
 - [x] 1.6 Tests: no user config, user only, workspace over user, repo over both, deepest root, symlinked root, list replaces, repo-only key refused, bad root
 
-## Slice 2: Trust and doctor
+## Slice 2: Doctor
 - after: 1
-- contract: Hooks only need trust when the repo file defines them; doctor shows sources.
+- contract: Doctor shows sources.
 - budget: files<=6, lines<=250
 
-- [x] 2.1 `start` and `cleanup` ask for trust only for hooks from the repo file
+- [x] 2.1 Config trust was removed from specsync (#287), so no hook asks for it
 - [x] 2.2 `specsync doctor config` shows the user config path, the matched workspace and the source of each set key
-- [x] 2.3 Tests: user hooks run untrusted; repo hooks still refused untrusted
+- [x] 2.3 Tests: user and repo hooks both run
 
 ## Slice 3: Docs
 - after: 2
@@ -29,13 +29,13 @@
 
 ## Slice 4: Protections never weaken
 - after: 2
-- contract: Refusal lists add up, safety choices take the stricter value, hooks from every layer run with only the repo's needing trust, a user config others can write is a problem.
+- contract: Refusal lists add up, safety choices take the stricter value, hooks from every layer run, a user config others can write is a problem.
 - budget: files<=6, lines<=300
 
 - [x] 4.1 Merge rules in `mergeLayers`: union for refusal lists, concatenation for hooks, stricter value for `remote_branch`, `archive`, `min_age_days`, `force`
-- [x] 4.2 `HooksNeedingTrust`: `start` and `cleanup` ask trust for the repo file's hooks only; untrusted means nothing runs
+- [x] 4.2 Hooks from every layer run, the user's first, each command once
 - [x] 4.3 Report a user config that group or others can write
-- [x] 4.4 Tests: table per rule, a workspace cannot weaken the user, hook order and refusal, cleanup trust, file mode
+- [x] 4.4 Tests: table per rule, a workspace cannot weaken the user, hook order, file mode
 
 ## Slice 5: Release
 - after: 4

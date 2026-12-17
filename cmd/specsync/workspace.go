@@ -40,7 +40,7 @@ func (*workspaceCmd) Spec() Spec {
 			{Name: "action", Description: "setup or archive", Required: true},
 		},
 		Safety: []string{
-			"Meant for orca.yaml scripts.setup / scripts.archive; exits 0 and writes nothing when the workspace names no change",
+			"Meant for orca.yaml scripts.setup / scripts.archive; exits 0 and writes nothing when the workspace names no change or the repository has no openspec/",
 			"setup pulls the linked issue into a new change only when no local change is linked to it",
 			"Never syncs the tracker unless -sync is passed; use -sync on archive, since the stage is kept per checkout and Orca removes the worktree",
 		},
@@ -78,6 +78,10 @@ func (cm *workspaceCmd) Run(_ context.Context, args []string) error {
 		return err
 	}
 	checkArgs(fs, args[1:], 0)
+	if r := resolveRootUnchecked(fs, cm.openspec, cm.storeFlag); noOpenspec(r) {
+		fmt.Printf("specsync: no openspec/ at %s, so there is no change to %s\n", r.Dir, action)
+		return nil
+	}
 	root := resolveRoot(fs, cm.openspec, cm.storeFlag).Dir
 
 	branch, def := specsync.CurrentBranches()
@@ -207,4 +211,22 @@ func parseOrcaLinkedIssue(out []byte) string {
 		return strconv.Itoa(*n)
 	}
 	return ""
+}
+
+// noOpenspec reports a repository without OpenSpec: the resolved root is a
+// local one that does not exist, and neither the working directory nor any
+// parent holds openspec/. From a subdirectory of a repository with specs it is
+// false, so the verb goes on and reports what is wrong instead of skipping.
+func noOpenspec(r specsync.ResolvedRoot) bool {
+	if r.IsStore() || isDir(r.Dir) {
+		return false
+	}
+	cwd, _ := os.Getwd()
+	return !specsync.OpenspecInRepo(cwd)
+}
+
+// isDir reports whether path is an existing directory.
+func isDir(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }

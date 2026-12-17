@@ -125,9 +125,9 @@ func (cm *linkCmd) run(args []string) {
 					others = append(others, other.Ref)
 				}
 			}
-			relatedBody := specsync.UpsertRelatedSection("(existing issue body)", others)
+			relatedBody := specsync.AddRelatedSection("(existing issue body)", others)
 			fmt.Printf("  %s would be edited:\n", lr.Ref.URL)
-			fmt.Printf("    ## Related section:\n")
+			fmt.Printf("    ## Related section (entries already there are kept; these are added unless listed):\n")
 			for _, line := range strings.Split(relatedBody, "\n") {
 				if strings.HasPrefix(line, "- ") || strings.HasPrefix(line, "## Related") {
 					fmt.Println("      " + line)

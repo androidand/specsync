@@ -35,7 +35,6 @@ func TestCleanupResetBranchIsNotProvenByItsOldCommits(t *testing.T) {
 }
 
 func TestApplyCleanupRecordsHowToRestoreTheBranchAndDropsItsConfig(t *testing.T) {
-	trustFile(t)
 	f := newCleanupFixture(t)
 	f.withRemote()
 	row := finishedRow(t, f)
@@ -68,12 +67,8 @@ func TestShellHookRunsInTheGivenDirectoryUnderATimeoutAndKillsTheProcessGroup(t 
 }
 
 func TestApplyCleanupRunsHooksInTheMainCheckout(t *testing.T) {
-	trustFile(t)
 	f := newCleanupFixture(t)
 	f.writeConfig("cleanup:\n  hooks:\n    - make stop\n")
-	if _, err := Trust(f.main); err != nil {
-		t.Fatal(err)
-	}
 	row := finishedRow(t, f)
 	items := PlanCleanup(context.Background(), []ChangeTopology{row}, CleanupOptions{})
 	var dir string
@@ -122,7 +117,6 @@ func TestCleanupSharedBranchIsDetectedWhenTheHeadIsAlreadyInTheBase(t *testing.T
 }
 
 func TestApplyCleanupKeepsTheRemoteBranchWhileAnOpenRequestTargetsIt(t *testing.T) {
-	trustFile(t)
 	f := newCleanupFixture(t)
 	bare := remoteFor(t, f)
 	row := finishedRow(t, f)
@@ -186,7 +180,6 @@ func objectCount(t *testing.T, dir string) string {
 }
 
 func TestCleanupDryRunWritesNothingNotEvenObjectsOrTheRequestCache(t *testing.T) {
-	trustFile(t)
 	root := t.TempDir()
 	f := &cleanupFixture{t: t, main: filepath.Join(root, "app"), wt: filepath.Join(root, "app-wt")}
 	gitRepo(t, f.main, "https://github.com/acme/app.git")

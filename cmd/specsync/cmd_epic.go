@@ -11,7 +11,7 @@ import (
 )
 
 // epicCmd implements `specsync epic <title> [--repo owner/name] [--child
-// <slug|owner/repo#N|url>]...`: mints (or converges onto) a `type:epic`
+// <slug|owner/repo#N|url>]...`: mints (or converges onto) an epic
 // coordination issue and wires every child — a local change slug or an
 // existing issue reference, possibly cross-repo — to it. See
 // openspec/changes/epic-scaffold-command for the full design.
@@ -21,6 +21,7 @@ type epicCmd struct {
 	repo      *string
 	children  stringSlice
 	dryRun    *bool
+	labels    *bool
 }
 
 func init() { Register(&epicCmd{}) }
@@ -35,6 +36,7 @@ func (*epicCmd) Spec() Spec {
 		Safety: []string{
 			"Use -dry-run to preview before creating or editing issues",
 			"Re-running with the same title converges onto the existing epic instead of duplicating it",
+			"Where the tracker has sub-issues, children become sub-issues of the epic; a child that already has another parent is never moved and is linked through ## Related instead; other nesting errors are reported and retried next run",
 		},
 		Examples: []string{
 			"specsync epic 'Q3 auth rework' --child my-change --child other-org/other-repo#42 --dry-run",
@@ -48,6 +50,7 @@ func (cm *epicCmd) Flags(fs *flag.FlagSet) {
 	cm.repo = fs.String("repo", "", "target repo for the epic issue, as owner/name (default: auto-detect from git remote)")
 	fs.Var(&cm.children, "child", "a child to attach: local change slug, owner/repo#N, bare #N (resolved against --repo), or issue URL (repeatable)")
 	cm.dryRun = fs.Bool("dry-run", false, "print what would happen without creating or editing any issue")
+	cm.labels = fs.Bool("labels", false, "add the specsync label when the epic is created, and type:epic when the repo has no Epic issue type (off by default); a later run never adds or removes an existing epic's labels")
 }
 
 func (cm *epicCmd) Run(_ context.Context, args []string) error {
@@ -105,10 +108,12 @@ func (cm *epicCmd) run(args []string) {
 		Repo:             targetRepo,
 		Children:         children,
 		DryRun:           *dryRun,
+		Labels:           *cm.labels,
+		Kinds:            kindConfig(),
 		EpicProvider:     epicProvider,
 		ChildProviderFor: childProviderFor,
 	})
-	if err != nil {
+	if res == nil {
 		fail(err)
 	}
 
@@ -122,12 +127,27 @@ func (cm *epicCmd) run(args []string) {
 		verb = "created"
 	}
 	fmt.Printf("epic     %-8s %s\n", verb, res.Ref.URL)
+	if res.Type != "" {
+		fmt.Printf("  type     %s\n", res.Type)
+	}
+	if len(res.Labels) > 0 {
+		fmt.Printf("  labels   %s\n", strings.Join(res.Labels, ", "))
+	}
 	for _, c := range res.Children {
 		note := ""
 		if c.Synced {
 			note = " (synced)"
 		}
+		switch {
+		case c.SubIssue != "":
+			note += " (sub-issue: " + c.SubIssue + ")"
+		case c.Fallback != "":
+			note += " (listed under Related instead: " + c.Fallback + ")"
+		}
 		fmt.Printf("  child  %s%s\n", c.Ref.URL, note)
+	}
+	if err != nil {
+		fail(err) // after the report, so what did get wired is shown
 	}
 	fmt.Printf("specsync epic: %d children wired\n", len(res.Children))
 }

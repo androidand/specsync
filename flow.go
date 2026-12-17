@@ -22,7 +22,6 @@ type FlowFacts struct {
 	Dirty       bool
 	Head        string
 	GatesPassed bool // a gate stamp exists for Head
-	Trusted     bool // the config's commands may run
 	PR          *ChangeRequest
 	// PRUnknown is true when pull request state could not be read (offline, or
 	// the lookup failed), so a missing PR does not mean there is none.
@@ -128,10 +127,9 @@ func (w Ways) evaluate(step string, f FlowFacts) StepState {
 		s.Reason = "no change for this work; pull an issue, or write openspec/changes/<slug>/ and run specsync -change <slug>"
 	case "start":
 		s.Done = f.HasChange && f.Branch != ""
-		if f.IssueID != "" {
+		s.Command = "specsync start " + slug
+		if !f.HasChange && f.IssueID != "" {
 			s.Command = "specsync pull -issue " + f.IssueID + " -worktree"
-		} else {
-			s.Command = "git worktree add ../worktrees/" + slug + " -b feat/" + slug
 		}
 		s.Reason = "the change has no branch or worktree yet"
 	case "build":
@@ -149,9 +147,6 @@ func (w Ways) evaluate(step string, f FlowFacts) StepState {
 		switch {
 		case len(w.Gates) == 0:
 			s.Reason += "; no gates configured: add gates: to openspec/specsync.yml"
-		case !f.Trusted:
-			s.Command = "specsync trust"
-			s.Reason += "; the commands in " + SpecSyncConfigPath + " have not been trusted: review the commands first (specsync trust prints them)"
 		default:
 			s.Command = "specsync gates"
 			if opt := w.optionalGateNames(); strict && len(opt) > 0 {
@@ -187,7 +182,7 @@ func (w Ways) reviewState(f FlowFacts, strict bool) (done bool, command, reason 
 	case pr == nil && f.PRUnknown:
 		return false, "", unknownPR
 	case pr == nil:
-		return false, "gh pr create", "no pull request yet; specsync pr-body -change " + slug + " prints a body"
+		return false, "specsync pr open", "no pull request yet; specsync pr prep checks it first, and pr open uses the body specsync pr-body -change " + slug + " prints"
 	case pr.State == "merged":
 		return true, "", ""
 	case pr.State == "closed":
@@ -198,6 +193,8 @@ func (w Ways) reviewState(f FlowFacts, strict bool) (done bool, command, reason 
 		return false, "", fmt.Sprintf("checks failing on #%d: %s", pr.Number, strings.Join(pr.Checks.Failing, ", "))
 	case pr.Checks.Pending > 0:
 		return false, "", fmt.Sprintf("checks still running on #%d", pr.Number)
+	case pr.Checks.Unknown:
+		return false, "", fmt.Sprintf("checks on #%d could not be read", pr.Number)
 	case pr.ReviewDecision == "changes_requested":
 		return false, "", fmt.Sprintf("changes requested on #%d", pr.Number)
 	case strict && (pr.UnresolvedThreads == nil || *pr.UnresolvedThreads > 0):

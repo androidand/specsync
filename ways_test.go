@@ -132,64 +132,7 @@ func repoWithConfig(t *testing.T, cfg string) string {
 	if err := os.WriteFile(filepath.Join(root, SpecSyncConfigPath), []byte(cfg), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("SPECSYNC_TRUST_FILE", filepath.Join(t.TempDir(), "trust.json"))
 	return root
-}
-
-func TestTrustFreshCloneRefusesAndPrintsCommands(t *testing.T) {
-	root := repoWithConfig(t, fullConfig)
-	err := RequireTrust(root, []string{"make lint", "make test"})
-	if err == nil {
-		t.Fatal("an untrusted config must not run commands")
-	}
-	for _, want := range []string{"make lint", "make test", "specsync trust -yes"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Fatalf("error %q lacks %q", err, want)
-		}
-	}
-}
-
-func TestTrustRecordsAndChangedConfigNeedsTrustAgain(t *testing.T) {
-	root := repoWithConfig(t, fullConfig)
-	if _, err := Trust(root); err != nil {
-		t.Fatal(err)
-	}
-	if err := RequireTrust(root, []string{"make lint"}); err != nil {
-		t.Fatalf("trusted config must pass: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(root, SpecSyncConfigPath), []byte(fullConfig+"# changed\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := RequireTrust(root, []string{"make lint"}); err == nil {
-		t.Fatal("a changed config must need trust again")
-	}
-	if err := Untrust(root); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestTrustIsPerRepository(t *testing.T) {
-	a := repoWithConfig(t, fullConfig)
-	b := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(b, "openspec"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(b, SpecSyncConfigPath), []byte(fullConfig), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Trust(a); err != nil {
-		t.Fatal(err)
-	}
-	if err := RequireTrust(b, []string{"make lint"}); err == nil {
-		t.Fatal("trusting one repo must not trust another with identical config")
-	}
-}
-
-func TestRequireTrustNeedsNothingWhenNoCommands(t *testing.T) {
-	root := repoWithConfig(t, "board: acme/1\n")
-	if err := RequireTrust(root, nil); err != nil {
-		t.Fatalf("no commands, nothing to trust: %v", err)
-	}
 }
 
 func TestParseWaysNoKeyIsReservedAnyMore(t *testing.T) {

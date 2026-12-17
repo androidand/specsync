@@ -67,6 +67,10 @@ func validateChange(dir, slug string, archived bool, result *ValidateResult) {
 		return // can't validate further without proposal.md
 	}
 
+	if _, err := ChangeKind(dir); err != nil {
+		result.Issues = append(result.Issues, ValidateIssue{Slug: slug, Field: ChangeConfigPath, Error: err.Error()})
+	}
+
 	// Check tasks.md exists.
 	tasksPath := filepath.Join(dir, "tasks.md")
 	_, err = os.Stat(tasksPath)

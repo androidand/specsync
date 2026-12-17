@@ -83,25 +83,16 @@ func orcaWorkspaceName(cfg WorktreeConfig, issue, slug string) string {
 	return filepath.Base(expandWorktreePath(cfg.Path, "/dir", "repo", issue, slug, "/dir"))
 }
 
-// PullWorktreePlan says where `pull -worktree` puts the worktree and which branch it uses, from the
-// same config `start` reads. flagDir and envDir (the -worktree-dir flag and $SPECSYNC_WORKTREE_DIR)
-// win over worktrees.dir. Without worktrees.path the layout stays <dir>/<repoName>-<issue>.
-func PullWorktreePlan(ways Ways, root, repoName, issue, change, flagDir, envDir string) (path, branch string) {
-	cfg := ways.Worktrees
-	switch {
-	case flagDir != "":
-		cfg.Dir = flagDir
-	case envDir != "":
-		cfg.Dir = envDir
-	}
-	branch = "feat/" + issue
-	if change != "" {
-		branch = BranchName(cfg.Branch, "feat", issue, change)
-	}
-	if p, ok := WorktreePath(cfg, root, issue, change); ok {
+// WorktreePlan is the folder and branch of the worktree for one change, from
+// worktrees.dir, worktrees.path and worktrees.branch: the one layout start, pull
+// -worktree and slice start share. Without worktrees.path the folder is
+// <dir>/<repo>-<slug>.
+func WorktreePlan(cfg WorktreeConfig, root, typ, issue, slug string) (path, branch string) {
+	branch = BranchName(cfg.Branch, typ, issue, slug)
+	if p, ok := WorktreePath(cfg, root, issue, slug); ok {
 		return p, branch
 	}
-	return filepath.Join(resolveWorktreeDir(cfg.Dir, root), repoName+"-"+issue), branch
+	return filepath.Join(resolveWorktreeDir(cfg.Dir, root), filepath.Base(root)+"-"+slug), branch
 }
 
 // MainCheckout is the root of the repository's main checkout, whichever of its worktrees dir is in.

@@ -2,6 +2,7 @@ package specsync
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -114,6 +115,9 @@ type ProviderResult struct {
 	Flips          []TaskFlip
 	Error          error
 	ClosedDeferred string // reason specsync left the item's closed state alone
+	// Skipped says why nothing was written for this change, when that is not a
+	// failure: an archived change whose duplicate issues are all closed.
+	Skipped string
 }
 
 // ItemResult records the outcome for one change.
@@ -140,6 +144,11 @@ type ItemResult struct {
 	// SliceFailures names each step that failed, to be retried by the next run.
 	Slices        []string
 	SliceFailures []string
+	// Dependencies lists the GitHub dependency edges the sync added, removed
+	// or found only on GitHub; DependencyFailures names each edge that could
+	// not be projected, to be retried by the next run.
+	Dependencies       []string
+	DependencyFailures []string
 }
 
 // Sync projects every change into the provider(s), idempotently. When
@@ -196,6 +205,7 @@ func Sync(ctx context.Context, opts Options) (Result, error) {
 		var boardPlan BoardPlan
 		providerResults := make([]ProviderResult, 0, len(providers))
 		var sliceActions, sliceFailed []string
+		var depActions, depFailed []string
 
 		for _, prov := range providers {
 			refs, err := LoadRefs(c.Dir)
@@ -274,6 +284,9 @@ func Sync(ctx context.Context, opts Options) (Result, error) {
 					}
 				}
 			}
+			if existingPtr == nil && c.KindErr != nil {
+				fmt.Fprintf(os.Stderr, "specsync: warning: %s: %v; the issue gets no type\n", c.Slug, c.KindErr)
+			}
 			// Before a create, look for open issues that may already cover this.
 			// Advisory: any failure leaves the sync untouched.
 			var priorArt []PriorArtMatch
@@ -285,6 +298,14 @@ func Sync(ctx context.Context, opts Options) (Result, error) {
 				}
 			}
 			ref, perr := prov.Push(ctx, item, existingPtr)
+			if note := archivedClosedDuplicatesNote(c, perr); note != "" {
+				providerResults = append(providerResults, ProviderResult{
+					ProviderName: prov.Name(),
+					Slug:         c.Slug,
+					Skipped:      note,
+				})
+				continue
+			}
 			if perr != nil {
 				providerResults = append(providerResults, ProviderResult{
 					ProviderName: prov.Name(),
@@ -374,23 +395,25 @@ func Sync(ctx context.Context, opts Options) (Result, error) {
 			}
 
 			if opts.Slices {
-				proj, _ := ProjectSlices(ctx, c, ref, prov, opts.DryRun)
+				proj, _ := ProjectSlices(ctx, c, ref, prov, opts.DryRun, opts.Labels)
 				sliceActions = append(sliceActions, proj.Actions...)
 				sliceFailed = append(sliceFailed, proj.Failed...)
 			}
 
 			// Reconcile dependency edges with GitHub.
 			if gp, ok := prov.(*GitHubProvider); ok && (len(c.BlockedBy) > 0 || len(c.Blocks) > 0) {
-				if _, err := DepSync(ctx, DepSyncOptions{
-					ChangeDir: c.Dir,
-					Provider:  gp,
-					Ref:       ref,
-					BlockedBy: c.BlockedBy,
-					Blocks:    c.Blocks,
-					DryRun:    opts.DryRun,
-				}); err != nil {
-					// Dependency sync errors are non-fatal — the issue was
-					// already pushed successfully. Log and continue.
+				if opts.DryRun {
+					depActions = append(depActions, dependencyPreview(c.BlockedBy, c.Blocks)...)
+				} else {
+					actions, failures := dependencyReport(DepSync(ctx, DepSyncOptions{
+						ChangeDir: c.Dir,
+						Provider:  gp,
+						Ref:       ref,
+						BlockedBy: c.BlockedBy,
+						Blocks:    c.Blocks,
+					}))
+					depActions = append(depActions, actions...)
+					depFailed = append(depFailed, failures...)
 				}
 			}
 		}
@@ -402,22 +425,63 @@ func Sync(ctx context.Context, opts Options) (Result, error) {
 		}
 
 		res.Items = append(res.Items, ItemResult{
-			Slug:            c.Slug,
-			URL:             firstRef.URL,
-			Created:         firstCreated,
-			PriorArt:        firstPriorArt,
-			Flips:           allFlips,
-			TitleSuggestion: suggestion,
-			BoardConfigured: opts.Project.Configured(),
-			Board:           boardPlan,
-			ClosedDeferred:  firstClosedDeferred,
-			Providers:       providerResults,
-			Slices:          sliceActions,
-			SliceFailures:   sliceFailed,
+			Slug:               c.Slug,
+			URL:                firstRef.URL,
+			Created:            firstCreated,
+			PriorArt:           firstPriorArt,
+			Flips:              allFlips,
+			TitleSuggestion:    suggestion,
+			BoardConfigured:    opts.Project.Configured(),
+			Board:              boardPlan,
+			ClosedDeferred:     firstClosedDeferred,
+			Providers:          providerResults,
+			Slices:             sliceActions,
+			SliceFailures:      sliceFailed,
+			Dependencies:       depActions,
+			DependencyFailures: depFailed,
 		})
 	}
 
 	return res, nil
+}
+
+// dependencyPreview lists the dependency edges a real sync makes sure exist,
+// without reading GitHub: a dry run's gh runner executes nothing.
+func dependencyPreview(blockedBy, blocks []Ref) []string {
+	var lines []string
+	for _, r := range blockedBy {
+		lines = append(lines, "dependency: ensure blocked by "+depKey(r))
+	}
+	for _, r := range blocks {
+		lines = append(lines, "dependency: ensure blocks "+depKey(r))
+	}
+	return lines
+}
+
+// dependencyReport turns a DepSync outcome into sync output lines: what was
+// projected, and each failure. A dependency failure never fails the issue
+// push itself; the caller reports it and exits non-zero.
+func dependencyReport(res *DepSyncResult, err error) (actions, failures []string) {
+	if err != nil {
+		return nil, []string{"dependencies: " + err.Error()}
+	}
+	for _, k := range res.Added {
+		if target, ok := strings.CutPrefix(k, "(blocks)"); ok {
+			actions = append(actions, "dependency: blocks "+target)
+		} else {
+			actions = append(actions, "dependency: blocked by "+k)
+		}
+	}
+	for _, k := range res.Removed {
+		actions = append(actions, "dependency removed: blocked by "+k)
+	}
+	for _, k := range res.PulledIn {
+		actions = append(actions, "dependency on GitHub only: blocked by "+k+" (add it to links.md to keep it)")
+	}
+	for _, e := range res.Errors {
+		failures = append(failures, "dependency: "+e.Error())
+	}
+	return actions, failures
 }
 
 // wrapSection renders a managed body section inside a native GitHub
@@ -519,6 +583,7 @@ func WorkItemFor(c Change, closeCompleted bool) WorkItem {
 		Priority:     priority,
 		Closed:       c.Archived || (closeCompleted && c.Stage == StageComplete),
 		ManageClosed: c.Archived || closeCompleted,
+		Kind:         c.Kind,
 	}
 }
 
@@ -567,4 +632,22 @@ func refLabel(ref Ref) string {
 		}
 	}
 	return ref.URL
+}
+
+// archivedClosedDuplicatesNote returns the skip note for an ambiguous marker
+// match that is only history: the change is archived and every issue carrying
+// its marker is closed, so there is nothing left to write to either of them.
+// Any other error, an active change, or an open (or unread) candidate returns
+// "", and the ambiguity stays a failure.
+func archivedClosedDuplicatesNote(c Change, err error) string {
+	var ambig *AmbiguousMarkerError
+	if !c.Archived || !errors.As(err, &ambig) || !ambig.AllClosed() {
+		return ""
+	}
+	urls := make([]string, len(ambig.Candidates))
+	for i, cand := range ambig.Candidates {
+		urls[i] = cand.URL
+	}
+	return fmt.Sprintf("archived, and all %d issues carrying its marker are closed (%s); nothing written",
+		len(ambig.Candidates), strings.Join(urls, ", "))
 }

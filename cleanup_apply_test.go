@@ -37,11 +37,6 @@ func (f *cleanupFixture) branchExists(dir, branch string) bool {
 	return cmd.Run() == nil
 }
 
-func trustFile(t *testing.T) {
-	t.Helper()
-	t.Setenv(TrustFileEnv, filepath.Join(t.TempDir(), "trust.json"))
-}
-
 func mergedCandidate(t *testing.T, f *cleanupFixture) []CleanupItem {
 	t.Helper()
 	f.squashIntoMain()
@@ -51,7 +46,6 @@ func mergedCandidate(t *testing.T, f *cleanupFixture) []CleanupItem {
 }
 
 func TestApplyCleanup_RemovesWorktreeThenBranchAndKeepsTheRemoteByDefault(t *testing.T) {
-	trustFile(t)
 	f := newCleanupFixture(t)
 	bare := f.withRemote()
 	items := mergedCandidate(t, f)
@@ -75,7 +69,6 @@ func TestApplyCleanup_RemovesWorktreeThenBranchAndKeepsTheRemoteByDefault(t *tes
 }
 
 func TestApplyCleanup_DeletesTheRemoteBranchWhenConfigured(t *testing.T) {
-	trustFile(t)
 	f := newCleanupFixture(t)
 	bare := f.withRemote()
 	f.writeConfig("cleanup:\n  remote_branch: delete\n")
@@ -95,35 +88,9 @@ func hookOpts(ran *[]string) CleanupOptions {
 	}}
 }
 
-func TestCleanupSkipsAnItemWhoseHookCannotRunBecauseTheConfigIsNotTrusted(t *testing.T) {
-	trustFile(t)
+func TestApplyCleanup_RunsTheHookBeforeTheOtherSteps(t *testing.T) {
 	f := newCleanupFixture(t)
 	f.writeConfig("cleanup:\n  hooks:\n    - make stop\n")
-	var ran []string
-	opts := hookOpts(&ran)
-	items := mergedCandidate(t, f)
-	it := only(t, items)
-	if it.Status != CleanupSkipped || !strings.Contains(it.Reason, "not trusted") || !strings.Contains(it.Reason, "make stop") {
-		t.Fatalf("an item whose hooks cannot run is skipped with the commands shown: %+v", it)
-	}
-	forged := it
-	forged.Status = CleanupCandidate
-	got := only(t, ApplyCleanup(context.Background(), []CleanupItem{forged}, opts))
-	if got.Error == "" || len(ran) != 0 {
-		t.Fatalf("apply must refuse too: %+v ran=%v", got, ran)
-	}
-	if _, err := os.Stat(f.wt); err != nil {
-		t.Fatal("the worktree must stay")
-	}
-}
-
-func TestApplyCleanup_RunsTheHookBeforeTheOtherStepsWhenTrusted(t *testing.T) {
-	trustFile(t)
-	f := newCleanupFixture(t)
-	f.writeConfig("cleanup:\n  hooks:\n    - make stop\n")
-	if _, err := Trust(f.main); err != nil {
-		t.Fatal(err)
-	}
 	var ran []string
 	opts := hookOpts(&ran)
 	items := mergedCandidate(t, f)
@@ -136,35 +103,7 @@ func TestApplyCleanup_RunsTheHookBeforeTheOtherStepsWhenTrusted(t *testing.T) {
 	}
 }
 
-func TestApplyCleanup_EachRepoDecidesTrustForItsOwnHooks(t *testing.T) {
-	trustFile(t)
-	a, b := newCleanupFixture(t), newCleanupFixture(t)
-	for _, f := range []*cleanupFixture{a, b} {
-		f.writeConfig("cleanup:\n  hooks:\n    - make stop\n")
-	}
-	if _, err := Trust(a.main); err != nil {
-		t.Fatal(err)
-	}
-	var ran []string
-	opts := hookOpts(&ran)
-	items := append(mergedCandidate(t, a), mergedCandidate(t, b)...)
-	rep := ApplyCleanup(context.Background(), items, opts)
-	if len(ran) != 1 || ran[0] != "make stop@app" {
-		t.Fatalf("only the trusted repo's hook runs: %v", ran)
-	}
-	skipped := 0
-	for _, it := range rep {
-		if it.Status == CleanupSkipped {
-			skipped++
-		}
-	}
-	if skipped != 1 {
-		t.Fatalf("the untrusted repo's item is skipped: %+v", rep)
-	}
-}
-
 func TestApplyCleanup_RechecksSafetyBeforeRemoving(t *testing.T) {
-	trustFile(t)
 	f := newCleanupFixture(t)
 	items := mergedCandidate(t, f)
 	if err := os.WriteFile(filepath.Join(f.wt, "late.txt"), []byte("x"), 0o644); err != nil {
@@ -188,7 +127,6 @@ func TestApplyCleanup_RechecksSafetyBeforeRemoving(t *testing.T) {
 }
 
 func TestApplyCleanup_NeverActsOnSkippedOrAttentionItems(t *testing.T) {
-	trustFile(t)
 	f := newCleanupFixture(t)
 	row := f.row(nil)
 	items := PlanCleanup(context.Background(), []ChangeTopology{row}, CleanupOptions{})
@@ -222,7 +160,6 @@ func TestParseWaysReadsTheCleanupSection(t *testing.T) {
 }
 
 func TestCleanupArchiveIsAFollowUpLineNeverARunAction(t *testing.T) {
-	trustFile(t)
 	for _, c := range []struct {
 		name, cfg, issue string
 		want             bool

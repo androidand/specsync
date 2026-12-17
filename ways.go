@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -36,8 +37,10 @@ type SaveConfig struct {
 	ForbidFiles    []string
 }
 
-// PRConfig is the `pr:` section: confirmations `specsync pr open` requires.
-type PRConfig struct{ Confirm []string }
+// PRConfig is the `pr:` section: confirmations `specsync pr open` requires,
+// and patterns (case-insensitive regular expressions) it refuses in a title
+// or a body line.
+type PRConfig struct{ Confirm, ForbidTitle, ForbidBody []string }
 type CleanupConfig struct {
 	RemoteBranch string
 	Archive      bool
@@ -58,6 +61,7 @@ type Ways struct {
 	Text      TextConfig
 	Cleanup   CleanupConfig
 	Sync      SyncConfig
+	Kinds     KindConfig // issue_types: and kind_labels:
 	// Reserved lists keys that are accepted but not used yet.
 	Reserved []ConfigIssue
 	// Sources maps each key that is set ("worktrees.hooks") to the layer it
@@ -68,26 +72,6 @@ type Ways struct {
 	UserConfig string `json:"userConfig,omitempty"`
 	// Workspace is the root of the matching workspace entry, "" when none matched.
 	Workspace string `json:"workspace,omitempty"`
-	// repoHooks holds the hooks the repository file itself declares, by key
-	// ("worktrees.hooks"); nil when the Ways did not come from LoadWays.
-	repoHooks map[string][]string
-}
-
-// HooksNeedingTrust is the part of the hooks under key ("worktrees.hooks" or
-// "cleanup.hooks") that the repository file declares: those run only once the
-// repository config is trusted. Hooks from the user config need no trust. For
-// a Ways not read by LoadWays every hook needs trust.
-func (w Ways) HooksNeedingTrust(key string) []string {
-	if w.repoHooks != nil {
-		return w.repoHooks[key]
-	}
-	switch key {
-	case "worktrees.hooks":
-		return w.Worktrees.Hooks
-	case "cleanup.hooks":
-		return w.Cleanup.Hooks
-	}
-	return nil
 }
 
 // ConfigIssue is one problem found in the config, with its line.
@@ -119,12 +103,12 @@ var presets = map[string][]string{
 
 func presetNames() string { return "minimal, pr-review, strict" }
 
-var topLevelKeys = []string{"board", "ideas_repo", "flow", "gates", "worktrees", "text", "cleanup", "sync", "save", "pr"}
+var topLevelKeys = []string{"board", "ideas_repo", "flow", "gates", "worktrees", "text", "cleanup", "sync", "save", "pr", "issue_types", "kind_labels"}
 
 var sectionKeys = map[string][]string{
 	"worktrees": {"dir", "branch", "path", "hooks", "launcher"},
 	"save":      {"forbid_trailers", "forbid_files"},
-	"pr":        {"confirm"},
+	"pr":        {"confirm", "forbid_title", "forbid_body"},
 	"text":      append([]string{"profile", "headers", "filler", "template"}, textIntKeys...),
 	"cleanup":   {"remote_branch", "archive", "min_age_days", "hooks", "protect"},
 	"sync":      {"strategy", "after_review", "force"},
@@ -146,10 +130,8 @@ func LoadWays(repoRoot string) (Ways, []ConfigIssue) {
 	if perr != nil || repoNode == nil || repoNode.Kind != YMap {
 		repoNode = nil
 	}
-	repoHooks := map[string][]string{"worktrees.hooks": repoWays.Worktrees.Hooks, "cleanup.hooks": repoWays.Cleanup.Hooks}
 	if len(user.layers) == 0 {
 		repoWays.Sources = layerSources(repoNode)
-		repoWays.repoHooks = repoHooks
 		return repoWays, issues
 	}
 	merged, sources := mergeLayers(user.layers, repoNode)
@@ -158,7 +140,6 @@ func LoadWays(repoRoot string) (Ways, []ConfigIssue) {
 	w.Sources = sources
 	w.UserConfig = user.file
 	w.Workspace = user.workspace
-	w.repoHooks = repoHooks
 	return w, issues
 }
 
@@ -207,6 +188,7 @@ func parseWaysNode(root *YNode) (Ways, []ConfigIssue) {
 	if n := root.Get("gates"); n != nil {
 		w.readGates(n, root.KeyLine["gates"], add)
 	}
+	w.readKinds(root, add)
 	for _, sec := range []string{"worktrees", "text", "cleanup", "sync", "save", "pr"} {
 		n := root.Get(sec)
 		if n == nil {
@@ -345,7 +327,14 @@ func (w *Ways) readSection(sec string, n *YNode, add addIssue) {
 	case "save":
 		w.Save = SaveConfig{ForbidTrailers: stringList("forbid_trailers"), ForbidFiles: stringList("forbid_files")}
 	case "pr":
-		w.PR = PRConfig{Confirm: stringList("confirm")}
+		w.PR = PRConfig{Confirm: stringList("confirm"), ForbidTitle: stringList("forbid_title"), ForbidBody: stringList("forbid_body")}
+		for key, pats := range map[string][]string{"forbid_title": w.PR.ForbidTitle, "forbid_body": w.PR.ForbidBody} {
+			for _, p := range pats {
+				if _, err := regexp.Compile("(?i)" + p); err != nil {
+					add(n.KeyLine[key], "pr."+key, "%s has a pattern that does not compile: %v", key, err)
+				}
+			}
+		}
 	case "text":
 		w.Text.read(n, add)
 	case "cleanup":
@@ -399,13 +388,6 @@ func (w *Ways) readSection(sec string, n *YNode, add addIssue) {
 			w.Sync.Force = v
 		}
 	}
-}
-
-// TrustedCommands is every command the config can make specsync run: the
-// gates, including optional ones, then the cleanup hooks. Trusting a config
-// trusts all of them.
-func (w Ways) TrustedCommands() []string {
-	return append(append(w.GateCommands(true, nil), w.Worktrees.Hooks...), w.Cleanup.Hooks...)
 }
 
 // GateCommands returns the commands to run, in order. Optional gates are
@@ -480,7 +462,7 @@ func (w Ways) optionalGateNames() []string {
 }
 
 // RunnableCommands is every command the config can make specsync run: all
-// gates (optional included) and the worktree start hooks.
+// gates (optional included), the worktree start hooks and the cleanup hooks.
 func (w Ways) RunnableCommands() []string {
-	return w.TrustedCommands()
+	return append(append(w.GateCommands(true, nil), w.Worktrees.Hooks...), w.Cleanup.Hooks...)
 }

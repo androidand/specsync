@@ -238,6 +238,7 @@ func TestPullPreservesCloseStateBase(t *testing.T) {
 		Provider:    prov,
 		IssueID:     "7",
 		Slug:        "pulled-change",
+		Force:       true, // the issue is closed; pulling it takes -force
 	}); err != nil {
 		t.Fatalf("Pull: %v", err)
 	}

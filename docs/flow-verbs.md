@@ -11,21 +11,23 @@ judgement in it and call these verbs for the mechanics. Local conventions move t
 | commit, refuse secrets and trailers, push | `specsync save -m ... [-push]` | `save.forbid_trailers`, `save.forbid_files` |
 | lint, types, tests, then remember it passed | `specsync gates` | `gates:` |
 | rebase or merge the base | `specsync update [-apply]` | `sync:` |
-| check readiness, open the pull request | `specsync pr prep`, `specsync pr open` | `pr.confirm` |
+| check readiness, open the pull request | `specsync pr prep`, `specsync pr open [-push] [-sync]` | `pr.confirm`, `pr.forbid_title`, `pr.forbid_body` |
 | stop for the day | `specsync park -m ...` | |
 
 Things to know:
 
-- Commands in the config run only after `specsync trust -yes`; read what `specsync trust` prints first.
 - `save` never stages untracked files unless named with `-add`, and never pushes without `-push`.
-- `pr open` never pushes and refuses unless `pr prep` passes. Only a failed size check can be waived,
-  with `-confirm oversized`.
+- `pr open` refuses unless `pr prep` passes and no pull request is open. Only a failed size check can be waived,
+  with `-confirm oversized`. It pushes only with `-push` (the guards of `save -push`), and `-sync` marks the change
+  `in-review` and syncs it after the request is created. `pr.forbid_title` and `pr.forbid_body` patterns are
+  case-insensitive regular expressions matched against each line on its own.
 - Every verb has a dry run, and `specsync next` still names the step you are on.
 
 ## Where worktrees go
 
-By default `start` makes `<dir>/<repo>-<slug>` and `pull -worktree` makes `<dir>/<repo>-<issue>`.
-Set `worktrees.path` to choose one layout for both:
+`start`, `pull -worktree` and `slice start` make every worktree the same way. By default the folder is
+`<dir>/<repo>-<slug>` (a slice adds `-slice-<n>`) and the branch follows `worktrees.branch`
+(`{type}/{issue}-{slug}`). Set `worktrees.path` to choose another layout:
 
 ```yaml
 worktrees:
@@ -72,10 +74,9 @@ A repo cannot weaken a protection you set:
 - For a safety choice the stricter value wins, whichever layer sets it: `cleanup.remote_branch: keep`,
   `cleanup.archive: false`, the larger `cleanup.min_age_days`, `sync.force: never`.
 
-Hooks from every layer run, yours first, each command once. Yours run without `specsync trust`,
-because you wrote them; a repo's still need it, and while they are untrusted none run, yours
-included. Since your hooks run untrusted, specsync reports a user config that other users can write
-(`chmod go-w` fixes it), and commands that run hooks, push or delete refuse until it is fixed.
+Hooks from every layer run, yours first, each command once. Since yours run in every repo, specsync
+reports a user config that other users can write (`chmod go-w` fixes it), and commands that run
+hooks, push or delete refuse until it is fixed.
 
 `specsync doctor config` names the user config, the workspace that matched and where each setting
 came from; a combined setting names every layer, such as `user+repo`.

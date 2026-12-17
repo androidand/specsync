@@ -229,50 +229,16 @@ func TestDefaultStoreStillReadsTheUserConfig(t *testing.T) {
 	}
 }
 
-// User hooks run without trust; repo hooks are still refused. Without the
-// source check in StartWork, the first case is refused too.
-func TestStartTrustFollowsTheHookSource(t *testing.T) {
-	t.Run("user hook runs", func(t *testing.T) {
-		marker := filepath.Join(t.TempDir(), "ran")
-		writeUserConfig(t, "worktrees:\n  hooks: [\"touch "+marker+"\"]\n")
-		clone := startRepo(t, "worktrees:\n  dir: ../wt\n")
-		res, err := startIn(t, clone, StartOptions{})
-		if err != nil {
-			t.Fatalf("start: %v", err)
-		}
-		if res.Hooks != 1 {
-			t.Fatalf("hooks run: %d", res.Hooks)
-		}
-		if _, err := os.Stat(marker); err != nil {
-			t.Fatalf("hook did not run: %v", err)
-		}
-	})
-	t.Run("repo hook refused", func(t *testing.T) {
-		writeUserConfig(t, "worktrees:\n  launcher: git\n")
-		clone := startRepo(t, "worktrees:\n  hooks: [\"true\"]\n")
-		if _, err := startIn(t, clone, StartOptions{}); err == nil || !strings.Contains(err.Error(), "specsync trust") {
-			t.Fatalf("want a trust refusal, got %v", err)
-		}
-	})
-	t.Run("user and repo hooks both run, user first, once each", func(t *testing.T) {
-		log := filepath.Join(t.TempDir(), "log")
-		writeUserConfig(t, "worktrees:\n  hooks: [\"echo user >> "+log+"\", \"echo both >> "+log+"\"]\n")
-		clone := startRepo(t, "worktrees:\n  hooks: [\"echo both >> "+log+"\", \"echo repo >> "+log+"\"]\n")
-		if _, err := startIn(t, clone, StartOptions{}); err == nil || !strings.Contains(err.Error(), "echo repo") {
-			t.Fatalf("an untrusted repo must refuse the whole start and name its commands, got %v", err)
-		}
-		if _, err := os.Stat(log); err == nil {
-			t.Fatal("no hook may run while the repository's hooks are untrusted")
-		}
-		if _, err := Trust(clone); err != nil {
-			t.Fatal(err)
-		}
-		res, err := startIn(t, clone, StartOptions{})
-		if err != nil || res.Hooks != 3 {
-			t.Fatalf("%v hooks %d", err, res.Hooks)
-		}
-		if got, _ := os.ReadFile(log); string(got) != "user\nboth\nrepo\n" {
-			t.Fatalf("order %q", got)
-		}
-	})
+// Hooks from both layers run, the user's first, each command once.
+func TestStartRunsUserAndRepoHooks(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "log")
+	writeUserConfig(t, "worktrees:\n  hooks: [\"echo user >> "+log+"\", \"echo both >> "+log+"\"]\n")
+	clone := startRepo(t, "worktrees:\n  hooks: [\"echo both >> "+log+"\", \"echo repo >> "+log+"\"]\n")
+	res, err := startIn(t, clone, StartOptions{})
+	if err != nil || res.Hooks != 3 {
+		t.Fatalf("%v hooks %d", err, res.Hooks)
+	}
+	if got, _ := os.ReadFile(log); string(got) != "user\nboth\nrepo\n" {
+		t.Fatalf("order %q", got)
+	}
 }

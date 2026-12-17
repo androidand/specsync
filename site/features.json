@@ -9,7 +9,7 @@
     "group": "plan",
     "icon": "flow",
     "title": "Works in repos with no openspec/",
-    "body": "<code>specsync init</code> (or <code>pull -init</code>) makes a scratch <code>openspec/</code> that git never sees, so an agent can pull an issue and sync in any repo. Nothing is created unless you ask; a user-level default store is also supported."
+    "body": "<code>specsync init</code> (or <code>pull -init</code>) makes a scratch <code>openspec/</code> that git never sees, so an agent can pull an issue and sync in any repo. Verbs run in a worktree find the scratch change in the main checkout, and <code>park</code>, <code>pr-body</code> and the <code>workspace</code> hook work without one. Nothing is created unless you ask; a user-level default store is also supported."
   },
   {
     "group": "plan",
@@ -25,6 +25,12 @@
   },
   {
     "group": "plan",
+    "icon": "scan",
+    "title": "Resolve any identifier",
+    "body": "<code>specsync resolve</code> takes a PR or issue number or URL, a branch, a review branch, a worktree path, a change slug or title words, and returns the issue, pull requests, change and worktrees that belong together. <code>-json</code> for tools."
+  },
+  {
+    "group": "plan",
     "icon": "flow",
     "title": "Where your work stands",
     "body": "<code>specsync status</code> shows where your work stands: pull request, checks, review, unpushed and uncommitted work, how far the base has moved and whether a merge would conflict — with the commands to catch up. Under an epic or with blockers it also lists every related item across your repos, and how to pick each piece up again, including its agent session through an optional provider. Read-only, and <code>-json</code> gives agents the same facts."
@@ -32,8 +38,14 @@
   {
     "group": "plan",
     "icon": "flow",
+    "title": "Status as a table",
+    "body": "<code>specsync status -table</code> prints the work, its related issues and their pull requests as one table: state, checks, requested reviewers, review verdicts and size, with clickable links to each issue and pull request. <code>overview -table</code> does the same across repositories."
+  },
+  {
+    "group": "plan",
+    "icon": "flow",
     "title": "All your work, across repos",
-    "body": "<code>specsync overview</code> lists every change, worktree and open request in the clones under your workspace, grouped by epic, then work under no epic, then branches with no change. Scope it with <code>-repo</code>, <code>-epic</code>, <code>-mine</code>, <code>-attention</code>, <code>-stage</code> or <code>-unattached</code>. Read-only; <code>-json</code> for agents."
+    "body": "<code>specsync overview</code> lists every change, worktree and open request in the clones under your workspace, grouped by epic, then work under no epic, then branches with no change. <code>-epic owner/repo#N</code> lists every sub-issue and checklist child of the epic from the tracker, with or without a local change, and scans only the clones that hold them. Scope it with <code>-repo</code>, <code>-epic</code>, <code>-mine</code>, <code>-attention</code>, <code>-stage</code> or <code>-unattached</code>. Read-only; <code>-json</code> for agents."
   },
   {
     "group": "plan",
@@ -51,7 +63,7 @@
     "group": "plan",
     "icon": "flow",
     "title": "Define your flow once, get the next step",
-    "body": "Declare gates and steps in <code>openspec/specsync.yml</code>; <code>specsync next</code> reads the work's state and prints the next step and its command, <code>specsync flow</code> marks where you are. Commands from the repo run only after <code>specsync trust</code>."
+    "body": "Declare gates and steps in <code>openspec/specsync.yml</code>; <code>specsync next</code> reads the work's state and prints the next step and its command, <code>specsync flow</code> marks where you are."
   },
   {
     "group": "plan",
@@ -91,7 +103,7 @@
   {
     "group": "collaborate",
     "title": "Choose where worktrees go",
-    "body": "Set <code>worktrees.path</code> to a template such as <code>{dir}/{repo}/{name}</code>. <code>start</code> and <code>pull -worktree</code> then read the same config, so one change gets one worktree whichever command made it, and Orca's workspace name follows the template."
+    "body": "Set <code>worktrees.path</code> to a template such as <code>{dir}/{repo}/{name}</code>. <code>start</code>, <code>pull -worktree</code> and <code>slice start</code> then use the same layout, branch type, base and start hooks, so one change gets one worktree whichever command made it, and Orca's workspace name follows the template. A <code>worktrees:</code> section in <code>~/.config/specsync/config.yaml</code> sets the same layout for every repository; a repository's own file still wins key by key."
   },
   {
     "group": "collaborate",
@@ -114,7 +126,13 @@
     "group": "collaborate",
     "icon": "idempotent",
     "title": "Cross-repo epic scaffolding",
-    "body": "<code>specsync epic \"Feature X\" --repo org/planning --child org/backend#12 --child frontend-slug</code> mints a coordination issue and wires every child — local change or existing issue, any repo — to it, idempotently."
+    "body": "<code>specsync epic \"Feature X\" --repo org/planning --child org/backend#12 --child frontend-slug</code> mints a coordination issue and wires every child — local change or existing issue, any repo — to it, idempotently: as native sub-issues on GitHub, never moving a child that already has a parent, and as <code>## Related</code> links where the tracker has no sub-issues. A new epic gets the <code>Epic</code> issue type where the repo offers it; labels stay opt-in: <code>type:epic</code> only with <code>-labels</code> and no Epic type, and an existing epic's or child's labels are left as they are."
+  },
+  {
+    "group": "collaborate",
+    "icon": "idempotent",
+    "title": "GitHub issue types",
+    "body": "New epics get the <code>Epic</code> issue type and <code>spinoff -kind bug|task|followup</code> issues get <code>Bug</code> or <code>Task</code>, when the repo offers exactly that type. No guessing: a repo without the type gets no type, the kind label only with <code>-labels</code>, and <code>issue_types:</code> in <code>openspec/specsync.yml</code> maps kinds to your own types or turns them off. Existing issues are never changed."
   },
   {
     "group": "collaborate",
@@ -150,7 +168,7 @@
     "group": "collaborate",
     "icon": "flow",
     "title": "The same steps every time",
-    "body": "<code>new</code>, <code>start</code>, <code>save</code>, <code>gates</code>, <code>update</code> and <code>pr prep</code>/<code>open</code> do the mechanical parts of starting, checking and opening work, each with a dry run. They refuse secrets, forbidden trailers, unsafe pushes and unconfirmed PRs; the conventions come from <code>openspec/specsync.yml</code>."
+    "body": "<code>new</code>, <code>start</code>, <code>save</code>, <code>gates</code>, <code>update</code> and <code>pr prep</code>/<code>open</code> do the mechanical parts of starting, checking and opening work, each with a dry run. They refuse secrets, forbidden trailers, unsafe pushes, a PR from the default branch, a second PR, forbidden PR title or body lines, unconfirmed PRs and work on closed issues; a bug gets a <code>fix/</code> branch, <code>pr open -push -sync</code> pushes first and marks the change in review, and the conventions come from <code>openspec/specsync.yml</code>."
   },
   {
     "group": "review",
@@ -195,6 +213,6 @@
   {
     "group": "ship",
     "title": "Clean up finished work safely",
-    "body": "<code>specsync cleanup</code> lists worktrees whose work is provably merged and, with <code>-apply</code>, removes them and their branches. It never touches dirty trees, ignored files, protected or shared branches, unpushed commits, open requests or live sessions, and re-checks each one just before removal; hooks run only after <code>specsync trust</code>."
+    "body": "<code>specsync cleanup</code> lists worktrees whose work is provably merged and, with <code>-apply</code>, removes them and their branches. It never touches dirty trees, ignored files, protected or shared branches, unpushed commits, open requests or live sessions, and re-checks each one just before removal."
   }
 ]

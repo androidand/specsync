@@ -342,14 +342,17 @@ func SliceStatuses(plan SlicePlan, bindings map[int]SliceBinding, branchExists f
 
 // StartSliceOptions configures StartSlice.
 type StartSliceOptions struct {
-	RepoDir     string
-	ChangeDir   string
-	Slug        string
-	IssueID     string // optional; names the branch feat/<issue>-<slug>-slice-<n>
-	N           int
-	WorktreeDir string // folder that holds the worktrees; default ../worktrees next to RepoDir
-	Base        string // base for a slice with no `after`; default origin/HEAD
-	DryRun      bool
+	RepoDir   string
+	ChangeDir string
+	Slug      string
+	IssueID   string // optional; the {issue} of the branch and folder names
+	Type      string // branch type; default feat
+	N         int
+	// Ways is the worktrees: config, as for StartWork; the slice suffix goes into {slug}.
+	Ways   Ways
+	Base   string // base for a slice with no `after`; default origin/HEAD after a fetch
+	DryRun bool
+	Orca   string // the Orca CLI to create the worktree with, as for StartWork; "" uses git
 }
 
 // StartSliceResult says what StartSlice did, or on a dry run would do.
@@ -377,7 +380,9 @@ func BranchRef(ctx context.Context, repoDir, branch string) string {
 // slice with `after` is based on the branch of the last slice it names (the
 // local branch, else its remote), so slices form a stack; when that branch no
 // longer exists, because the slice merged and its branch was deleted, or when
-// the slice has no `after`, it is based on Base (default origin/HEAD). It never
+// the slice has no `after`, it is based on Base (default origin/HEAD after a
+// fetch). The branch and folder come from the worktrees: config with the slice
+// suffix in {slug}, through StartWork, which also runs the start hooks. It never
 // creates a change request, and starting an already started slice changes
 // nothing.
 func StartSlice(ctx context.Context, opts StartSliceOptions) (*StartSliceResult, error) {
@@ -395,18 +400,7 @@ func StartSlice(ctx context.Context, opts StartSliceOptions) (*StartSliceResult,
 		return nil, err
 	}
 
-	root := mainCheckout(opts.RepoDir)
-	name := opts.Slug
-	if opts.IssueID != "" {
-		name = opts.IssueID + "-" + opts.Slug
-	}
-	res := &StartSliceResult{Branch: fmt.Sprintf("feat/%s-slice-%d", name, s.N)}
-	wtDir := opts.WorktreeDir
-	if wtDir == "" {
-		wtDir = filepath.Join(filepath.Dir(root), "worktrees")
-	}
-	res.Worktree = filepath.Join(wtDir, fmt.Sprintf("%s-%s-slice-%d", filepath.Base(root), name, s.N))
-
+	res := &StartSliceResult{}
 	if b, ok := bindings[s.N]; ok && b.Branch != "" && BranchRef(ctx, opts.RepoDir, b.Branch) != "" {
 		if _, err := os.Stat(b.Worktree); err == nil {
 			return &StartSliceResult{Branch: b.Branch, Worktree: b.Worktree, Base: b.Base, Stacked: len(s.After) > 0}, nil
@@ -423,29 +417,27 @@ func StartSlice(ctx context.Context, opts StartSliceOptions) (*StartSliceResult,
 			res.Base, res.Stacked = ref, true
 		}
 	}
+	work := StartOptions{RepoDir: opts.RepoDir, Ways: opts.Ways, Slug: opts.Slug,
+		Suffix: fmt.Sprintf("-slice-%d", s.N), Issue: opts.IssueID, Type: opts.Type, DryRun: opts.DryRun, Orca: opts.Orca}
 	if res.Base == "" {
 		res.Base = opts.Base
 		if res.Base == "" {
+			root := mainCheckout(opts.RepoDir)
+			path, branch := WorktreePlan(opts.Ways.Worktrees, root, opts.Type, opts.IssueID, work.Slug+work.Suffix)
+			if _, found, _ := findWorktree(ctx, root, work, path, ResumeBranch(ctx, root, branch, opts.Type)); !found && !opts.DryRun {
+				fetchOrigin(ctx, opts.RepoDir)
+			}
 			if res.Base, err = DefaultBase(ctx, opts.RepoDir); err != nil {
 				return nil, fmt.Errorf("no base for slice %d: %w; pass -base", s.N, err)
 			}
 		}
 	}
-	if opts.DryRun {
-		return res, nil
+	work.Base = res.Base
+	w, err := StartWork(ctx, work)
+	res.Branch, res.Worktree, res.Created = w.Branch, w.Path, w.Created
+	if err != nil || opts.DryRun {
+		return res, err
 	}
-
-	if err := os.MkdirAll(wtDir, 0o755); err != nil {
-		return nil, fmt.Errorf("create worktree folder: %w", err)
-	}
-	args := []string{"worktree", "add", "-b", res.Branch, res.Worktree, res.Base}
-	if _, err := gitIn(ctx, opts.RepoDir, "rev-parse", "--verify", "--quiet", "refs/heads/"+res.Branch); err == nil {
-		args = []string{"worktree", "add", res.Worktree, res.Branch}
-	}
-	if _, err := gitIn(ctx, opts.RepoDir, args...); err != nil {
-		return nil, err
-	}
-	res.Created = true
 	if err := SaveSliceBinding(opts.ChangeDir, s.N, SliceBinding{Branch: res.Branch, Worktree: res.Worktree, Base: res.Base}); err != nil {
 		return nil, err
 	}

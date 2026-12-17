@@ -722,7 +722,10 @@ func (p *MCPProvider) Push(ctx context.Context, item WorkItem, existing *Ref) (R
 	// The identity marker goes in every body specsync writes, not just on
 	// EnsureMarker's explicit upsert path — this is what makes Find work at
 	// all, mirroring GitHubProvider.renderBody.
-	body := marker(item.Slug) + "\n\n" + item.Body
+	body := item.Body
+	if item.Slug != "" {
+		body = marker(item.Slug) + "\n\n" + item.Body
+	}
 
 	payload := map[string]any{
 		"title": item.Title,
@@ -735,7 +738,7 @@ func (p *MCPProvider) Push(ctx context.Context, item WorkItem, existing *Ref) (R
 	if item.Priority != 0 {
 		payload["priority"] = item.Priority
 	}
-	if len(item.Labels) > 0 {
+	if len(item.Labels) > 0 && (existing == nil || !item.KeepLabels) {
 		payload["labels"] = item.Labels
 	}
 	if item.ManageClosed {
@@ -763,7 +766,7 @@ func (p *MCPProvider) Push(ctx context.Context, item WorkItem, existing *Ref) (R
 // MCPConfig.FindQuery: real search tools vary between literal/substring
 // matching (the default, the marker text itself) and a tracker-specific
 // query syntax that has to be configured (e.g. GitHub's search_issues wants
-// "specsync:change=<slug> in:body", not the raw marker comment).
+// `"specsync:change=<slug>" in:body`, not the raw marker comment).
 func (p *MCPProvider) findQuery(slug string) string {
 	tmpl := p.cfg.FindQuery
 	if tmpl == "" {

@@ -2,19 +2,44 @@ package specsync
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 )
+
+// SubIssueNester is an optional provider capability: nest one issue under
+// another as a native sub-issue and read a child's parent back, so a run can
+// skip what is already nested and never re-parent. Slices and epic children
+// use it; a provider without it lists them in an issue body instead.
+type SubIssueNester interface {
+	LinkSubIssue(ctx context.Context, parent, child Ref) error
+	IsSubIssue(ctx context.Context, parent, child Ref) (bool, error)
+	// ParentIssue returns the URL of child's parent issue, or "" when it has none.
+	ParentIssue(ctx context.Context, child Ref) (string, error)
+}
+
+// ErrNestRefused wraps a LinkSubIssue error where the tracker answered and
+// refused to nest the child: a sub-issue limit, a cross-repository or
+// cross-organization rule, an existing parent. Any other error (network, rate
+// limit, access) is transient and does not wrap it.
+var ErrNestRefused = errors.New("tracker refused to nest it")
 
 // SliceProjector is an optional provider capability: nest one issue under
 // another as a sub-issue, record that one issue is blocked by another, and read
 // both back so a run can skip what already exists. A provider without it gets
 // the slices listed in the change's issue body.
 type SliceProjector interface {
-	LinkSubIssue(ctx context.Context, parent, child Ref) error
-	IsSubIssue(ctx context.Context, parent, child Ref) (bool, error)
+	SubIssueNester
 	AddBlockedByRef(ctx context.Context, issue, blocker Ref) error
 	BlockedByRefs(ctx context.Context, issue Ref) ([]Ref, error)
+}
+
+// SliceFinder is an optional provider capability: find a slice child by its
+// slug marker under the parent the caller already holds (the change's issue),
+// so a child the search index does not show yet is still found. A provider
+// without it is asked to Find the slug.
+type SliceFinder interface {
+	FindSlice(ctx context.Context, parent Ref, slug string) (*Ref, error)
 }
 
 // SliceProjection reports what projecting a change's slices did, or on a dry
@@ -69,8 +94,9 @@ func JoinSliceNumbers(ns []int) string {
 // alone, so a failed step is retried next time and a second run changes
 // nothing. Every failure is collected and returned together. A change without
 // slices projects nothing. specsync never adds a slice the author did not
-// declare.
-func ProjectSlices(ctx context.Context, c Change, parent Ref, prov WorkProvider, dryRun bool) (SliceProjection, error) {
+// declare. labels is the -labels opt-in: only with it does a child get the
+// specsync and type:slice labels.
+func ProjectSlices(ctx context.Context, c Change, parent Ref, prov WorkProvider, dryRun, labels bool) (SliceProjection, error) {
 	res := SliceProjection{Children: map[int]Ref{}}
 	plan := ParseSlices(c.TasksMarkdown)
 	if len(plan.Slices) == 0 {
@@ -84,7 +110,11 @@ func ProjectSlices(ctx context.Context, c Change, parent Ref, prov WorkProvider,
 
 	if dryRun {
 		for _, s := range plan.Slices {
-			res.Actions = append(res.Actions, fmt.Sprintf("slice %d: create or update child issue %q, sub-issue of %s", s.N, sliceChildTitle(c, s), parent.URL))
+			action := fmt.Sprintf("slice %d: create or update child issue %q, sub-issue of %s", s.N, sliceChildTitle(c, s), parent.URL)
+			if labels {
+				action += " (a new child gets labels specsync, type:slice)"
+			}
+			res.Actions = append(res.Actions, action)
 		}
 		for _, s := range plan.Slices {
 			for _, a := range s.After {
@@ -98,16 +128,30 @@ func ProjectSlices(ctx context.Context, c Change, parent Ref, prov WorkProvider,
 		res.Failed = append(res.Failed, fmt.Sprintf(format, args...))
 	}
 	for _, s := range plan.Slices {
-		existing, err := prov.Find(ctx, sliceChildSlug(c.Slug, s.N))
+		slug := sliceChildSlug(c.Slug, s.N)
+		var existing *Ref
+		var err error
+		if finder, ok := prov.(SliceFinder); ok {
+			existing, err = finder.FindSlice(ctx, parent, slug)
+		} else {
+			existing, err = prov.Find(ctx, slug)
+		}
 		if err != nil {
 			fail("slice %d: find child issue: %v", s.N, err)
 			continue
 		}
+		// A new child gets labels only with the -labels opt-in; an existing
+		// child's labels are left as they are.
+		childLabels := []string{}
+		if labels {
+			childLabels = []string{"specsync", "type:slice"}
+		}
 		ref, err := prov.Push(ctx, WorkItem{
-			Slug:   sliceChildSlug(c.Slug, s.N),
-			Title:  sliceChildTitle(c, s),
-			Body:   sliceChildBody(c, s, parent),
-			Labels: []string{"specsync", "type:slice"},
+			Slug:       slug,
+			Title:      sliceChildTitle(c, s),
+			Body:       sliceChildBody(c, s, parent),
+			Labels:     childLabels,
+			KeepLabels: true,
 		}, existing)
 		if err != nil {
 			fail("slice %d: push child issue: %v", s.N, err)

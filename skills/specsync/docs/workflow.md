@@ -3,21 +3,18 @@
 ## One Issue, One Branch, One Worktree
 
 Before starting *any* change below — spec-first or issue-first — put it on
-its own branch, named after the issue once one exists (`feat/<n>-<slug>`; use
-a working name and rename once `sync`/`pull` mints the issue if starting
-spec-first). Don't commit two unrelated changes to the same branch, and don't
-work directly on the main branch. A dedicated worktree avoids collisions when
-more than one change is in flight at once:
+its own branch and worktree. Don't commit two unrelated changes to the same
+branch, and don't work directly on the main branch:
 
 ```bash
-git worktree add ../worktrees/my-change -b feat/42-my-change
+specsync start my-change   # branch and worktree from the worktrees: config
 # ... implement here ...
-git worktree remove ../worktrees/my-change   # once merged
+specsync pr open           # once specsync pr prep passes
+specsync cleanup           # once merged
 ```
 
-On the issue-first path, `specsync pull -issue 42 -worktree` sets both up for
-you in one step (see `pull` in [reference.md](reference.md)). There's no
-equivalent flag for spec-first yet — branch/worktree by hand as above.
+On the issue-first path, `specsync pull -issue 42 -worktree` pulls the issue
+into a worktree made the same way (see `pull` in [reference.md](reference.md)).
 
 ## Spec-First (Plan → Issue)
 
@@ -140,7 +137,7 @@ For phased changes across multiple PRs:
 
 3. Use in PR body:
    ```bash
-   gh pr create --title "Phase 0: initial schema" --body "$(specsync pr-body -change my-change)\n\nImplements..."
+   specsync pr open   # the body carries the same reference
    ```
 
 4. When final PR completes all tasks:
@@ -171,7 +168,8 @@ When all work is done:
    ```bash
    openspec archive my-change -y
    ```
-   Moves to `changes/archive/` and issues get `stage:archived` label.
+   Moves to `changes/archive/` and closes the issue. With `-labels` (`archive -labels`), the issue also gets `spec:archived`;
+   without it, specsync adds and removes no labels on the issue except `priority:<n>`.
 
 ## Cross-Linking Changes
 
@@ -200,7 +198,7 @@ specsync epic "Feature X: cross-repo widgets" --repo owner/planning \
   --child frontend-widget-view   # a local change slug in this repo's openspec tree
 ```
 
-This creates one `type:epic` issue in `owner/planning`, attaches `owner/backend#12` and the frontend change's issue to it (syncing the frontend change first if it has no issue yet), and edits each child's body with a `## Related` backlink to the epic. Re-running with the same title and children converges instead of duplicating — safe to run again after adding another `--child`.
+This creates one epic issue (with the `Epic` issue type where the repo offers it; `type:epic` label only with `-labels` and no Epic type) in `owner/planning`, attaches `owner/backend#12` and the frontend change's issue to it (syncing the frontend change first if it has no issue yet), and edits each child's body with a `## Related` backlink to the epic. Re-running with the same title and children converges instead of duplicating — safe to run again after adding another `--child`.
 
 Once `epic-and-subissue-projection` lands, the same command attaches children as native GitHub sub-issues instead of the `## Related` fallback — no change to how you call it. Once `issue-dependency-sync` lands, add `--blocked-by owner/backend#12` on a child to record real dependency direction between children of the same epic.
 

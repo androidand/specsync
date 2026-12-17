@@ -34,7 +34,10 @@ func newFakeEpicProvider(repo string) *fakeEpicProvider {
 func (f *fakeEpicProvider) Name() string { return "github:" + f.repo }
 
 func (f *fakeEpicProvider) Push(_ context.Context, item WorkItem, existing *Ref) (Ref, error) {
-	body := marker(item.Slug) + "\n\n" + item.Body
+	body := item.Body
+	if item.Slug != "" { // mirrors GitHubProvider.renderBody
+		body = marker(item.Slug) + "\n\n" + item.Body
+	}
 	if existing == nil {
 		if found, _ := f.Find(context.Background(), item.Slug); found != nil {
 			existing = found
@@ -124,6 +127,7 @@ func TestEpic_CreatesEpicAndWiresIssueRefChildren(t *testing.T) {
 		Title:            "Feature X: cross-repo widgets",
 		Repo:             "org/planning",
 		Children:         []string{"org/backend#12"},
+		Labels:           true,
 		EpicProvider:     planning,
 		ChildProviderFor: providerFor,
 	})
@@ -145,7 +149,7 @@ func TestEpic_CreatesEpicAndWiresIssueRefChildren(t *testing.T) {
 	if !strings.Contains(epicIssue.body, "## Related") || !strings.Contains(epicIssue.body, "org/backend#12") {
 		t.Errorf("epic body missing Related child:\n%s", epicIssue.body)
 	}
-	// Epic issue must carry the type:epic + specsync labels.
+	// With -labels, the epic issue carries the type:epic + specsync labels.
 	if !containsStr2(epicIssue.labels, "type:epic") || !containsStr2(epicIssue.labels, "specsync") {
 		t.Errorf("epic labels = %v, want type:epic and specsync", epicIssue.labels)
 	}
@@ -213,10 +217,39 @@ func TestEpic_IdempotentRerun(t *testing.T) {
 		t.Errorf("re-run changed the epic body content:\nfirst:  %q\nsecond: %q", firstBody, secondBody)
 	}
 
-	// The child issue's marker must not have duplicated across re-runs.
+	// The child is a bare issue no change owns: re-runs add no marker to it.
 	childBody := backend.issues["12"].body
-	if n := strings.Count(childBody, "<!-- specsync:change="); n != 1 {
-		t.Errorf("want exactly 1 identity marker in child body after 2 runs, got %d:\n%s", n, childBody)
+	if n := strings.Count(childBody, "<!-- specsync:change="); n != 0 {
+		t.Errorf("want no identity marker in a bare child's body after 2 runs, got %d:\n%s", n, childBody)
+	}
+}
+
+// An epic made before diacritics were folded carries the old slug in its
+// marker; re-running with the same title converges onto it and keeps the marker.
+func TestEpic_FindsEpicMadeWithTheUnfoldedSlug(t *testing.T) {
+	planning := newFakeEpicProvider("org/planning")
+	title := "Översikt"
+	oldSlug := "epic:" + unfoldedSlug(title)
+	if oldSlug == "epic:"+slugify(title) {
+		t.Fatalf("test needs a title whose slugs differ, both are %q", oldSlug)
+	}
+	planning.seed("7", title, marker(oldSlug)+"\n\nold epic", nil)
+
+	res, err := Epic(context.Background(), EpicOptions{
+		OpenSpecDir:      filepath.Join(t.TempDir(), "openspec"),
+		Title:            title,
+		Repo:             "org/planning",
+		EpicProvider:     planning,
+		ChildProviderFor: func(string) WorkProvider { return planning },
+	})
+	if err != nil {
+		t.Fatalf("Epic: %v", err)
+	}
+	if res.Created || res.Ref.ID != "7" || planning.creates != 0 {
+		t.Fatalf("want the old epic #7 reused, got created=%v id=%s creates=%d", res.Created, res.Ref.ID, planning.creates)
+	}
+	if body := planning.issues["7"].body; !strings.Contains(body, marker(oldSlug)) {
+		t.Errorf("old marker rewritten:\n%s", body)
 	}
 }
 
@@ -433,6 +466,36 @@ func TestPushRelatedEdit_NoDoubleMarkerAcrossRuns(t *testing.T) {
 	}
 	if !strings.Contains(body, "owner/other#9") {
 		t.Errorf("missing related link:\n%s", body)
+	}
+}
+
+// A bare issue reference (no local change) may be another checkout's change:
+// the edit keeps its marker, adds none to an issue without one, and drops an empty one.
+func TestPushRelatedEdit_BareReferenceKeepsTheIssuesMarker(t *testing.T) {
+	other := Ref{Provider: "github:owner/other", ID: "9", URL: "https://github.com/owner/other/issues/9"}
+	for _, tc := range []struct{ name, body, want string }{
+		{"own marker", marker("elsewhere") + "\n\ncontent", marker("elsewhere")},
+		{"no marker", "content", ""},
+		{"empty marker", marker("") + "\n\ncontent", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			prov := newFakeEpicProvider("owner/repo")
+			prov.seed("1", "Issue", tc.body, nil)
+			ref := Ref{Provider: prov.Name(), ID: "1", URL: prov.urlFor("1")}
+			if _, err := PushRelatedEdit(context.Background(), prov, ref, "", []Ref{other}); err != nil {
+				t.Fatal(err)
+			}
+			body := prov.issues["1"].body
+			if tc.want != "" && !strings.HasPrefix(body, tc.want) {
+				t.Errorf("marker %q lost:\n%s", tc.want, body)
+			}
+			if tc.want == "" && strings.Contains(body, "specsync:change=") {
+				t.Errorf("want no marker:\n%s", body)
+			}
+			if !strings.Contains(body, "content") || !strings.Contains(body, "owner/other#9") {
+				t.Errorf("content or link missing:\n%s", body)
+			}
+		})
 	}
 }
 

@@ -82,19 +82,13 @@ unknown keys, wrong types and missing gate commands with the line.
 - **WHEN** the config has `gate:` instead of `gates:`
 - **THEN** `doctor` reports the unknown key and suggests the right one
 
-### Requirement: Run repository commands only when trusted
-specsync SHALL run gates, hooks and any other command defined in `openspec/specsync.yml` only when the
-current content of that file has been trusted by the user through `specsync trust`, SHALL record trust
-per user and per repository as a hash of the config, and SHALL refuse and print the commands when
-trust is missing or the config has changed.
+### Requirement: Run repository commands as written
+specsync SHALL run gates, hooks and any other command defined in `openspec/specsync.yml` as written,
+without a separate approval step, the way `make` runs a Makefile.
 
 #### Scenario: Freshly cloned repo
-- **WHEN** a user runs `specsync gates` in a repo whose config was never trusted
-- **THEN** nothing runs and the commands that would run are printed with how to trust them
-
-#### Scenario: Config changed
-- **WHEN** the config changes after it was trusted
-- **THEN** trust is required again before any command runs
+- **WHEN** a user runs `specsync gates` in a repo with configured gates
+- **THEN** the gates run in order
 
 ### Requirement: Read the sync strategy from config
 specsync SHALL read `sync.strategy` (rebase or merge), `sync.after_review` and `sync.force` from the

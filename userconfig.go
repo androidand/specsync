@@ -89,9 +89,9 @@ func loadUserLayers(repoRoot string) (userLayers, []ConfigIssue) {
 	add := func(line int, key, format string, a ...any) {
 		issues = append(issues, ConfigIssue{Line: line, Key: key, Msg: fmt.Sprintf(format, a...), File: file})
 	}
-	// The user config's commands run without trust, so it must be yours alone.
+	// The user config's hooks run in every repository, so it must be yours alone.
 	if fi, err := os.Stat(file); err == nil && runtime.GOOS != "windows" && fi.Mode().Perm()&0o022 != 0 {
-		add(1, "", "other users can change the user config (mode %o), and its commands run without trust: chmod go-w %s", fi.Mode().Perm(), file)
+		add(1, "", "other users can change the user config (mode %o), and its hooks run in every repository: chmod go-w %s", fi.Mode().Perm(), file)
 	}
 	root, err := ParseConfigYAML(data)
 	if err != nil {
@@ -140,12 +140,22 @@ func sectionsOf(n *YNode, where string, add addIssue) *YNode {
 			add(n.KeyLine[sec], where+sec, "%s must be a map", sec)
 			continue
 		}
+		bad := false
+		add := func(line int, key, format string, a ...any) {
+			bad = true
+			add(line, key, format, a...)
+		}
 		for _, k := range c.Keys {
 			if !slices.Contains(sectionKeys[sec], k) {
 				add(c.KeyLine[k], where+sec+"."+k, "unknown key %q in %s%s", k, sec, didYouMean(k, sectionKeys[sec]))
 			}
 		}
 		scratch.readSection(sec, c, add)
+		// A worktree layout with a mistake in it is reported and not applied. The
+		// other sections hold protections, so what they do say still counts.
+		if bad && sec == "worktrees" {
+			continue
+		}
 		out.Keys = append(out.Keys, sec)
 		out.Map[sec] = c
 		out.KeyLine[sec] = n.KeyLine[sec]

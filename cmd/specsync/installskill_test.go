@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -362,47 +363,347 @@ func TestCheckDriftMissing(t *testing.T) {
 	}
 }
 
-// TestHasLocalOverride returns false for identical content and true for modified content.
-func TestHasLocalOverride(t *testing.T) {
+// placeSkill writes content as SKILL.md in a target's directory under home,
+// with an install record of recordOf when recordOf is non-nil.
+func placeSkill(t *testing.T, home string, tg target, content, recordOf []byte) string {
+	t.Helper()
+	dir := filepath.Join(append([]string{home}, tg.relPath...)...)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(dir, "SKILL.md")
+	if err := os.WriteFile(dest, content, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if recordOf != nil {
+		rec := skillHash(recordOf) + "  SKILL.md\n"
+		if err := os.WriteFile(filepath.Join(dir, skillRecordName), []byte(rec), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dest
+}
+
+// runInstallSkillIn runs install-skill with args against a temporary HOME.
+func runInstallSkillIn(t *testing.T, home string, args ...string) string {
+	t.Helper()
+	t.Setenv("HOME", home)
+	cm := &installSkillCmd{}
+	fs := flagSetFor(cm)
+	if err := fs.Parse(args); err != nil {
+		t.Fatal(err)
+	}
+	return captureStdout(t, cm.run)
+}
+
+func olderSkill() []byte {
+	return []byte("---\nname: specsync\n---\n<!-- specsync-skill-version: 0.0.1 -->\nprevious release\n")
+}
+
+func editedSkill() []byte {
+	return append(append([]byte{}, skillContent...), []byte("\n<!-- my local note -->\n")...)
+}
+
+func assertSkill(t *testing.T, path string, want []byte, what string) {
+	t.Helper()
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Errorf("%s: SKILL.md content not as expected (len %d, want len %d)", what, len(got), len(want))
+	}
+}
+
+func assertRecorded(t *testing.T, skillFile string) {
+	t.Helper()
+	if got := readSkillRecord(skillFile); got != skillHash(skillContent) {
+		t.Errorf("record beside %s = %q, want hash of the embedded skill", skillFile, got)
+	}
+}
+
+// TestInstallSkillReplacesOwnOlderCopy: a file that still matches its record
+// is specsync's own copy from a previous release, so install replaces it.
+func TestInstallSkillReplacesOwnOlderCopy(t *testing.T) {
+	home := t.TempDir()
+	old := olderSkill()
+	dest := placeSkill(t, home, skillTargets[0], old, old)
+
+	out := runInstallSkillIn(t, home, "-claude-code")
+
+	assertSkill(t, dest, skillContent, "own older copy")
+	assertRecorded(t, dest)
+	if !strings.Contains(out, "wrote") {
+		t.Errorf("output should report the write, got:\n%s", out)
+	}
+}
+
+// TestInstallSkillKeepsEditedCopy: a file that differs from its record was
+// edited after install and is kept.
+func TestInstallSkillKeepsEditedCopy(t *testing.T) {
+	home := t.TempDir()
+	edited := editedSkill()
+	dest := placeSkill(t, home, skillTargets[0], edited, olderSkill())
+
+	out := runInstallSkillIn(t, home, "-claude-code")
+
+	assertSkill(t, dest, edited, "edited copy")
+	if !strings.Contains(out, "edited since install") {
+		t.Errorf("output should say the file was edited, got:\n%s", out)
+	}
+}
+
+// TestInstallSkillKeepsUnrecordedCopy: a differing file without a record
+// keeps the old behaviour (kept), and -rollback replaces it and records it.
+func TestInstallSkillKeepsUnrecordedCopy(t *testing.T) {
+	home := t.TempDir()
+	old := olderSkill()
+	dest := placeSkill(t, home, skillTargets[1], old, nil)
+
+	out := runInstallSkillIn(t, home, "-agents")
+	assertSkill(t, dest, old, "unrecorded copy")
+	if !strings.Contains(out, "local override preserved") {
+		t.Errorf("output should say the override is kept, got:\n%s", out)
+	}
+
+	runInstallSkillIn(t, home, "-agents", "-rollback")
+	assertSkill(t, dest, skillContent, "after rollback")
+	assertRecorded(t, dest)
+
+	// Now recorded, so the next install treats it as specsync's own copy.
+	if got := checkSingleDrift(dest); got != driftNone {
+		t.Errorf("drift after rollback = %q, want %q", got, driftNone)
+	}
+}
+
+// TestInstallSkillFreshWritesRecord: a first install writes the record.
+func TestInstallSkillFreshWritesRecord(t *testing.T) {
+	home := t.TempDir()
+	runInstallSkillIn(t, home, "-all")
+	for _, tg := range skillTargets {
+		dest := filepath.Join(append(append([]string{home}, tg.relPath...), "SKILL.md")...)
+		assertSkill(t, dest, skillContent, tg.flag)
+		assertRecorded(t, dest)
+	}
+}
+
+// TestCheckDriftUsesRecord: an unedited older copy is "outdated" even when the
+// version marker did not change; an edited one is "drifted".
+func TestCheckDriftUsesRecord(t *testing.T) {
 	t.Parallel()
+	home := t.TempDir()
+	// Same version marker as the embedded skill, different text.
+	sameVersion := append(append([]byte{}, skillContent...), []byte("\nprevious wording\n")...)
 
-	// Test with non-existent file
-	if hasLocalOverride("/nonexistent/path/to/SKILL.md") {
-		t.Error("hasLocalOverride() should return false for non-existent file")
+	own := placeSkill(t, home, skillTargets[0], sameVersion, sameVersion)
+	if got := checkSingleDrift(own); got != driftOutdated {
+		t.Errorf("own older copy: drift = %q, want %q", got, driftOutdated)
 	}
 
-	// Test with identical content
-	tmp, err := os.CreateTemp("", "specsync-override-*")
-	if err != nil {
+	edited := placeSkill(t, home, skillTargets[1], editedSkill(), sameVersion)
+	if got := checkSingleDrift(edited); got != driftDrifted {
+		t.Errorf("edited copy: drift = %q, want %q", got, driftDrifted)
+	}
+
+	statuses := checkDrift(home)
+	if statuses["claude-code"] != string(driftOutdated) || statuses["agents"] != string(driftDrifted) {
+		t.Errorf("checkDrift = %v, want claude-code outdated, agents drifted", statuses)
+	}
+}
+
+// TestAutoUpdateSkillsUsesSameRule: the doctor auto-update replaces only
+// specsync's own older copies and never creates or overwrites anything else.
+func TestAutoUpdateSkillsUsesSameRule(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	old := olderSkill()
+	own := placeSkill(t, home, skillTargets[0], old, old)
+	edited := editedSkill()
+	kept := placeSkill(t, home, skillTargets[1], edited, old)
+
+	if !updateSkillsIfNeeded("9.9.9") {
+		t.Fatal("updateSkillsIfNeeded should report an update")
+	}
+	assertSkill(t, own, skillContent, "own copy after auto-update")
+	assertRecorded(t, own)
+	assertSkill(t, kept, edited, "edited copy after auto-update")
+
+	if updateSkillsIfNeeded("9.9.9") {
+		t.Error("an edited recorded copy must not be auto-updated")
+	}
+	assertSkill(t, kept, edited, "edited copy after second auto-update")
+
+	empty := t.TempDir()
+	t.Setenv("HOME", empty)
+	if updateSkillsIfNeeded("9.9.9") {
+		t.Error("auto-update must not install where nothing is installed")
+	}
+	if _, err := os.Stat(filepath.Join(empty, ".claude")); !os.IsNotExist(err) {
+		t.Errorf("auto-update created %s", filepath.Join(empty, ".claude"))
+	}
+}
+
+// TestAutoUpdateSkillsUnrecordedKeepsPreviousBehaviour: an install from before
+// records existed is still replaced when the binary is newer than its version
+// marker, as the auto-update always did, and gains a record. One that is not
+// older is left alone.
+func TestAutoUpdateSkillsUnrecordedKeepsPreviousBehaviour(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	older := placeSkill(t, home, skillTargets[0], olderSkill(), nil) // marker 0.0.1
+	newer := []byte("<!-- specsync-skill-version: 99.0.0 -->\nnewer, unrecorded\n")
+	same := placeSkill(t, home, skillTargets[1], newer, nil)
+
+	if !updateSkillsIfNeeded("9.9.9") {
+		t.Fatal("updateSkillsIfNeeded should replace the unrecorded older copy")
+	}
+	assertSkill(t, older, skillContent, "unrecorded older copy after auto-update")
+	assertRecorded(t, older)
+	assertSkill(t, same, newer, "unrecorded copy that is not older")
+	if readSkillRecord(same) != "" {
+		t.Error("a file that was not replaced must not gain a record")
+	}
+}
+
+// TestAutoUpdateSkillsNeverDowngrades: an older binary leaves a recorded copy
+// that a newer specsync wrote, and replaces one an older specsync wrote.
+func TestAutoUpdateSkillsNeverDowngrades(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	old := olderSkill()
+	newerRec := placeSkill(t, home, skillTargets[0], old, old)
+	writeRecordVersion(t, newerRec, old, "10.0.0")
+	olderRec := placeSkill(t, home, skillTargets[1], old, old)
+	writeRecordVersion(t, olderRec, old, "9.0.0")
+
+	updateSkillsIfNeeded("9.9.9")
+
+	assertSkill(t, newerRec, old, "copy recorded by a newer specsync")
+	assertSkill(t, olderRec, skillContent, "copy recorded by an older specsync")
+	if _, ver := readSkillRecordFull(olderRec); ver != version {
+		t.Errorf("record version = %q, want %q", ver, version)
+	}
+}
+
+func writeRecordVersion(t *testing.T, skillFile string, content []byte, ver string) {
+	t.Helper()
+	rec := skillHash(content) + "  SKILL.md\n# specsync " + ver + "\n"
+	if err := os.WriteFile(skillRecordPath(skillFile), []byte(rec), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	defer os.Remove(tmp.Name())
+}
 
-	if _, err := tmp.Write(skillContent); err != nil {
+// TestWriteSkillRecordFailure: when the record cannot be written, SKILL.md is
+// new, no stale record remains (so the file is not read as edited), and the
+// output says the file was written but not recorded.
+func TestWriteSkillRecordFailure(t *testing.T) {
+	home := t.TempDir()
+	old := olderSkill()
+	dest := placeSkill(t, home, skillTargets[0], old, old)
+	orig := writeRecordFile
+	writeRecordFile = func(string, []byte) error { return errors.New("disk full") }
+	t.Cleanup(func() { writeRecordFile = orig })
+
+	out := runInstallSkillIn(t, home, "-claude-code")
+
+	assertSkill(t, dest, skillContent, "SKILL.md after failed record")
+	if readSkillRecord(dest) != "" {
+		t.Error("the old record must be gone after a failed record write")
+	}
+	if !strings.Contains(out, "wrote") || !strings.Contains(out, "could not record") || strings.Contains(out, "skipped") {
+		t.Errorf("output should report the write and the record failure, got:\n%s", out)
+	}
+	entries, _ := os.ReadDir(filepath.Dir(dest))
+	for _, e := range entries {
+		if strings.Contains(e.Name(), ".tmp-") {
+			t.Errorf("temp file left behind: %s", e.Name())
+		}
+	}
+}
+
+// TestInstallSkillLeavesSymlinks: a symlinked SKILL.md or skill directory is
+// user-managed. Install and auto-update leave it and write nothing through
+// it; -rollback replaces a symlinked SKILL.md with a regular file and says so.
+func TestInstallSkillLeavesSymlinks(t *testing.T) {
+	home := t.TempDir()
+	elsewhere := t.TempDir()
+	old := olderSkill()
+
+	// SKILL.md is a symlink to a file in another repo.
+	linkTarget := filepath.Join(elsewhere, "my-skill.md")
+	if err := os.WriteFile(linkTarget, old, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	tmp.Close()
-
-	if hasLocalOverride(tmp.Name()) {
-		t.Error("hasLocalOverride() should return false for identical content")
-	}
-
-	// Test with modified content
-	modifiedContent := append(skillContent, []byte("\n\n<!-- local override -->\n")...)
-	tmp2, err := os.CreateTemp("", "specsync-override-*")
-	if err != nil {
+	fileDir := filepath.Join(append([]string{home}, skillTargets[0].relPath...)...)
+	if err := os.MkdirAll(fileDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	defer os.Remove(tmp2.Name())
-
-	if _, err := tmp2.Write(modifiedContent); err != nil {
+	fileLink := filepath.Join(fileDir, "SKILL.md")
+	if err := os.Symlink(linkTarget, fileLink); err != nil {
 		t.Fatal(err)
 	}
-	tmp2.Close()
+	// Record it as if it were specsync's own copy: the link still wins.
+	writeRecordVersion(t, fileLink, old, "0.0.1")
 
-	if !hasLocalOverride(tmp2.Name()) {
-		t.Error("hasLocalOverride() should return true for modified content")
+	// The agents skill directory is a symlink to a directory elsewhere.
+	linkedDir := filepath.Join(elsewhere, "skilldir")
+	if err := os.MkdirAll(linkedDir, 0o755); err != nil {
+		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(linkedDir, "SKILL.md"), old, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	agentsDir := filepath.Join(append([]string{home}, skillTargets[1].relPath...)...)
+	if err := os.MkdirAll(filepath.Dir(agentsDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(linkedDir, agentsDir); err != nil {
+		t.Fatal(err)
+	}
+
+	out := runInstallSkillIn(t, home, "-all")
+	if strings.Count(out, "symlink") != 2 {
+		t.Errorf("both targets should be kept as symlinks, got:\n%s", out)
+	}
+	if updateSkillsIfNeeded("9.9.9") {
+		t.Error("auto-update must not write through a symlink")
+	}
+	assertSkill(t, linkTarget, old, "symlinked SKILL.md target")
+	assertSkill(t, filepath.Join(linkedDir, "SKILL.md"), old, "file in symlinked dir")
+	if _, err := os.Stat(filepath.Join(linkedDir, skillRecordName)); !os.IsNotExist(err) {
+		t.Error("no record may be written into a symlinked directory")
+	}
+	if got := checkSingleDrift(fileLink); got != driftDrifted {
+		t.Errorf("drift of a differing symlink = %q, want %q", got, driftDrifted)
+	}
+
+	out = runInstallSkillIn(t, home, "-claude-code", "-rollback")
+	if !strings.Contains(out, "replaced the symlink") {
+		t.Errorf("rollback should say it replaced the symlink, got:\n%s", out)
+	}
+	if isSymlink(fileLink) {
+		t.Error("rollback should leave a regular SKILL.md")
+	}
+	assertSkill(t, fileLink, skillContent, "SKILL.md after rollback")
+	assertSkill(t, linkTarget, old, "symlink target after rollback")
+}
+
+// TestInstallSkillTempWritesRecord: -temp writes SKILL.md and its record.
+func TestInstallSkillTempWritesRecord(t *testing.T) {
+	home := t.TempDir()
+	out := runInstallSkillIn(t, home, "-claude-code", "-temp")
+	var path string
+	for _, line := range strings.Split(out, "\n") {
+		if f := strings.Fields(line); len(f) > 0 && f[0] == "wrote" {
+			path = f[len(f)-1]
+		}
+	}
+	if path == "" || filepath.Base(path) != "SKILL.md" {
+		t.Fatalf("no SKILL.md path in output:\n%s", out)
+	}
+	t.Cleanup(func() { os.RemoveAll(tempRootOf(filepath.Dir(path), skillTargets[0])) })
+	assertSkill(t, path, skillContent, "temp install")
+	assertRecorded(t, path)
 }
 
 // TestTempDirFor verifies tempDirFor creates a valid temp directory.

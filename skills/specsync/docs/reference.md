@@ -22,7 +22,7 @@ specsync [-dry-run] [-change <slug>] [-reconcile] [-close-completed] [-repo owne
 Pull an issue into a local OpenSpec change.
 
 ```
-specsync pull -issue <N> [-change <slug>] [-dry-run] [-repo owner/name] [-worktree] [-worktree-dir <dir>]
+specsync pull -issue <N> [-change <slug>] [-dry-run] [-repo owner/name] [-force] [-worktree [-type <type>] [-base <ref>] [-worktree-dir <dir>]]
 ```
 
 **Flags:**
@@ -30,8 +30,11 @@ specsync pull -issue <N> [-change <slug>] [-dry-run] [-repo owner/name] [-worktr
 - `-change <slug>` — Override auto-derived change name
 - `-dry-run` — Preview without writing files
 - `-repo owner/name` — Override auto-detected repo
-- `-worktree` — Create (or reuse) a dedicated git worktree and branch (`feat/<N>-<slug>`) for this issue, and run the pull inside it, instead of pulling into whatever's currently checked out — one issue, one branch, one worktree
-- `-worktree-dir <dir>` — Base directory for `-worktree` (default: `$SPECSYNC_WORKTREE_DIR` or `../worktrees`)
+- `-worktree` — Create (or reuse) the change's worktree the way `specsync start` does — the folder and branch from `worktrees:` in `openspec/specsync.yml` (default `<dir>/<repo>-<slug>` on `{type}/{issue}-{slug}`), a branch without upstream from the remote default branch after a fetch, `worktrees.launcher`, and the start hooks — then run the pull inside it
+- `-type <type>` — With `-worktree`, the branch type (default: `fix` for an issue of type Bug, labelled bug or titled "fix …", else `feat`)
+- `-base <ref>` — With `-worktree`, the start point of a new branch (default: the remote default branch after a fetch)
+- `-worktree-dir <dir>` — With `-worktree`, the folder for worktrees (default: `$SPECSYNC_WORKTREE_DIR`, else `worktrees.dir`, else `../worktrees`)
+- `-force` — Pull a closed issue instead of refusing it
 
 ## adopt
 
@@ -73,7 +76,7 @@ specsync epic <title> [--repo owner/name] [--child <slug|owner/repo#N|url>]... [
 - `--child <slug|owner/repo#N|url>` — A child to attach; repeatable, may span different repos. A local change slug with no synced issue yet is synced automatically before being attached.
 - `--dry-run` — Preview without creating or editing any issue.
 
-Creates one issue labeled `type:epic` and `specsync`, keyed by an identity marker derived from the normalized title — re-running with the same title converges onto the same issue instead of duplicating it. Each child is wired to the epic (and the epic to each child) via a managed `## Related` section, upserted idempotently, until native GitHub sub-issue attachment (`epic-and-subissue-projection`) lands. Combine with `--blocked-by`/`--blocks` (once `issue-dependency-sync` lands) to record real dependency direction between children.
+Creates one epic issue (with the `Epic` issue type where the repo offers it; labeled `specsync`, and `type:epic` when there is no Epic type, at creation and only with `-labels`; an existing epic's labels and type are left as they are), keyed by an identity marker derived from the normalized title — re-running with the same title converges onto the same issue instead of duplicating it. Each child is wired to the epic (and the epic to each child) via a managed `## Related` section, upserted idempotently, until native GitHub sub-issue attachment (`epic-and-subissue-projection`) lands. Combine with `--blocked-by`/`--blocks` (once `issue-dependency-sync` lands) to record real dependency direction between children.
 
 The epic's body is fully regenerated on every run — it is not a spec, so there is no `proposal.md` to preserve, and a manual edit to the issue body is overwritten on the next `specsync epic` call.
 
@@ -129,6 +132,20 @@ Generate release notes from changes and commits.
 specsync changelog [-resolve-refs] [-since <ref>] [-until <ref>]
 ```
 
+## pr
+
+Check a branch is ready for a pull request, then open one.
+
+```
+specsync pr prep [-json]
+specsync pr open [-confirm <name>] [-push] [-sync] [-dry-run]
+```
+
+`prep` fails on the default branch, a dirty tree, open tasks, an invalid change, a stale branch, unstamped gates
+or an oversized diff, and reports an already-open request. `open` refuses a second request and title or body
+lines matching `pr.forbid_title` / `pr.forbid_body` (case-insensitive patterns, matched per line); `-push` pushes first through the `save -push` guards, and
+`-sync` sets the change to `in-review` and syncs it after the request exists.
+
 ## pr-body
 
 Generate correct PR body fragment for a change.
@@ -154,9 +171,23 @@ Scans open PRs and warns if missing issue references.
 Spin off emergent work from a discovery.
 
 ```
-specsync spinoff -from <slug> -task <N> [-kind bug|followup|task] [-change <slug>]
+specsync spinoff -from <slug> -task <N> [-change <slug>] [-kind bug|task|followup]
 specsync spinoff -from <slug> -text "<discovery>" [same flags]
 ```
+
+`-kind` is recorded in the child's `specsync.yml`; the sync that creates its issue
+sets the `Bug` or `Task` issue type when the repo offers it (`kind:<kind>` label
+instead only with `-labels`).
+
+## Issue types
+
+New epics and kinded spin-offs get the exactly mapped GitHub issue type
+(epic → `Epic`, bug → `Bug`, task/followup → `Task`) when the repo offers it;
+no other type is substituted, existing issues are never changed. The kind label
+(`type:epic`, `kind:*`) is added only with `-labels` and only without the type.
+Override per repo in `openspec/specsync.yml` with `issue_types:` (kind: type
+name, `none` per kind or for the whole section) and `kind_labels:`. An issue is
+an epic by type, `type:epic` label, or its leading epic marker.
 
 ## validate
 

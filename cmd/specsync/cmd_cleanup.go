@@ -33,7 +33,7 @@ func (*cleanupCmd) Spec() Spec {
 			"A worktree is a candidate only when its work is provably in the base (its request merged with this head, or the head is in the base) and its tree is clean; a request closed without merging is never a candidate",
 			"Never removes a dirty tree, a worktree with ignored files other than common build output (unless -include-ignored), unpushed commits, an open request, a protected branch (main, master, develop, trunk, staging, production, prod, gh-pages, release/*, hotfix/*, cleanup.protect globs, the base or default branch, or the one checked out in the main checkout) or a branch with commits from several authors, the current worktree or the main checkout",
 			"Live sessions protect a worktree only when a session provider is configured and answers; otherwise the dry run warns and -apply refuses unless -assume-no-sessions is given",
-			"Each candidate is checked again from fresh facts just before it is touched, in this order: hooks (in the main checkout with SPECSYNC_WORKTREE set, 60 s limit; an item whose hooks cannot run because the config is not trusted is skipped), remove the worktree, delete the local branch only if its tip is still the verified head (the result says how to restore it), delete the remote branch; a failed hook leaves the worktree and branch in place",
+			"Each candidate is checked again from fresh facts just before it is touched, in this order: hooks (in the main checkout with SPECSYNC_WORKTREE set, 60 s limit), remove the worktree, delete the local branch only if its tip is still the verified head (the result says how to restore it), delete the remote branch; a failed hook leaves the worktree and branch in place",
 			"The remote branch is deleted only when its upstream is the same remote and branch name, its tip, read now, is the head being removed, and no open request targets it",
 			"A dry run writes nothing: no git objects (no merge prediction) and no request cache; a config with problems makes the items skip, never fall back to defaults",
 			"Never archives a change or touches the tracker: when cleanup.archive is true and the issue is closed it prints the specsync archive command as a follow-up",
@@ -50,7 +50,7 @@ func (*cleanupCmd) Spec() Spec {
 func (cm *cleanupCmd) Flags(fs *flag.FlagSet) {
 	cm.root = fs.String("root", "", "folders to look in, separated by the path list separator (default: $SPECSYNC_ROOTS, else the folder holding the current clone)")
 	cm.state = fs.String("state", "", "on (default), fresh to bypass the request cache, or off for local facts only (then only work whose head is in the base is recognised)")
-	cm.ignored = fs.Bool("include-ignored", false, "also remove worktrees whose only extra files are ignored ones (build output such as node_modules, dist, build, target, .next, vendor and __pycache__ never blocks)")
+	cm.ignored = fs.Bool("include-ignored", false, "also remove worktrees whose only extra files are ignored ones (build output such as node_modules, dist, build, target, .next, vendor, __pycache__ and *.tsbuildinfo never blocks)")
 	cm.assume = fs.Bool("assume-no-sessions", false, "with -apply, proceed although live sessions could not be verified (no session provider, -state off, or it failed)")
 	cm.apply = fs.Bool("apply", false, "remove the candidates; without it nothing changes")
 	cm.asJSON = fs.Bool("json", false, "output as JSON")
@@ -80,6 +80,7 @@ func (cm *cleanupCmd) Run(_ context.Context, args []string) error {
 		Overview: specsync.OverviewOptions{
 			Workspace: specsync.WorkspaceOptions{Roots: roots},
 			Topology: specsync.TopologyOptions{
+				Kinds:           kindConfig(),
 				LocalOnly:       *cm.state == "off",
 				Cache:           requestCache(),
 				RefreshRequests: *cm.state == "fresh",

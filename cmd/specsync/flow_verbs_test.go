@@ -23,7 +23,7 @@ func TestGatesDryRunListsAndRunsNothing(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "ran")
 	repo, env := waysRepo(t, "gates:\n  - {name: t, run: \"touch "+marker+"\"}\n")
 	out, err := runIn(t, bin, repo, env, "gates", "-dry-run")
-	if err != nil || !strings.Contains(out, "t: touch") || !strings.Contains(out, "not trusted") {
+	if err != nil || !strings.Contains(out, "t: touch") {
 		t.Fatalf("err=%v\n%s", err, out)
 	}
 	if _, statErr := os.Stat(marker); statErr == nil {
@@ -31,22 +31,12 @@ func TestGatesDryRunListsAndRunsNothing(t *testing.T) {
 	}
 }
 
-func TestGatesRefuseUntrustedThenRunAndStampAfterTrust(t *testing.T) {
+func TestGatesRunAndStamp(t *testing.T) {
 	bin := buildSpecsyncBinary(t)
 	marker := filepath.Join(t.TempDir(), "ran")
 	repo, env := waysRepo(t, "gates:\n  - {name: t, run: \"touch "+marker+"\"}\n")
 	commitAll(t, repo, "config")
 	out, err := runIn(t, bin, repo, env, "gates")
-	if err == nil || !strings.Contains(out, "specsync trust") {
-		t.Fatalf("untrusted must refuse: err=%v\n%s", err, out)
-	}
-	if _, statErr := os.Stat(marker); statErr == nil {
-		t.Fatal("nothing may run before trust")
-	}
-	if out, err := runIn(t, bin, repo, env, "trust", "-yes"); err != nil {
-		t.Fatalf("trust: %v\n%s", err, out)
-	}
-	out, err = runIn(t, bin, repo, env, "gates")
 	if err != nil || !strings.Contains(out, "stamped") {
 		t.Fatalf("err=%v\n%s", err, out)
 	}
@@ -59,18 +49,8 @@ func TestGatesFailureExitsNonZero(t *testing.T) {
 	bin := buildSpecsyncBinary(t)
 	repo, env := waysRepo(t, "gates:\n  - {name: bad, run: \"exit 2\"}\n")
 	commitAll(t, repo, "config")
-	runIn(t, bin, repo, env, "trust", "-yes")
 	out, err := runIn(t, bin, repo, env, "gates")
 	if err == nil || !strings.Contains(out, "gates failed") {
-		t.Fatalf("err=%v\n%s", err, out)
-	}
-}
-
-func TestTrustListsWorktreeHooksWithTheGates(t *testing.T) {
-	bin := buildSpecsyncBinary(t)
-	repo, env := waysRepo(t, "gates:\n  - {name: t, run: make test}\nworktrees:\n  hooks: [make setup]\n")
-	out, err := runIn(t, bin, repo, env, "trust")
-	if err != nil || !strings.Contains(out, "$ make test") || !strings.Contains(out, "$ make setup") {
 		t.Fatalf("err=%v\n%s", err, out)
 	}
 }
@@ -230,7 +210,7 @@ func TestUpdatePlansWithoutApplyAndAppliesWithIt(t *testing.T) {
 	}
 }
 
-// prRepo is a feature branch with a spec, pushed, with gates trusted and
+// prRepo is a feature branch with a spec, pushed, with gates and
 // stamped, and a gh that records `pr create` calls.
 func prRepo(t *testing.T, cfg string) (repo string, env []string, ghLog string) {
 	t.Helper()
@@ -241,7 +221,6 @@ func prRepo(t *testing.T, cfg string) (repo string, env []string, ghLog string) 
 	gitIn(t, root, "clone", "-q", origin, repo)
 	_, env = firstUseEnv(t)
 	env = withIdentity(env)
-	env = append(env, "SPECSYNC_TRUST_FILE="+filepath.Join(t.TempDir(), "trust.json"))
 	gitIn(t, repo, "checkout", "-q", "-b", "main")
 	os.MkdirAll(filepath.Join(repo, "openspec", "changes", "add-x"), 0o755)
 	os.WriteFile(filepath.Join(repo, "openspec", "specsync.yml"), []byte(cfg), 0o644)
@@ -270,7 +249,6 @@ func TestPrPrepFailsNamingTheGatesStep(t *testing.T) {
 	if err == nil || !strings.Contains(out, "gates") || !strings.Contains(out, "specsync gates") {
 		t.Fatalf("err=%v\n%s", err, out)
 	}
-	runIn(t, bin, repo, env, "trust", "-yes")
 	if out, err := runIn(t, bin, repo, env, "gates"); err != nil {
 		t.Fatalf("gates: %v\n%s", err, out)
 	}
@@ -353,7 +331,6 @@ func startRepoCLI(t *testing.T, cfg string) (repo string, env []string) {
 	gitIn(t, root, "clone", "-q", origin, repo)
 	_, env = firstUseEnv(t)
 	env = withIdentity(env)
-	env = append(env, "SPECSYNC_TRUST_FILE="+filepath.Join(t.TempDir(), "trust.json"))
 	gitIn(t, repo, "checkout", "-q", "-b", "main")
 	os.MkdirAll(filepath.Join(repo, "openspec", "changes", "add-x"), 0o755)
 	os.WriteFile(filepath.Join(repo, "openspec", "specsync.yml"), []byte(cfg), 0o644)
@@ -644,7 +621,6 @@ func TestSaveParkAndGatesFromASubdirectoryUseTheRepoConfig(t *testing.T) {
 	env = withIdentity(env)
 	os.MkdirAll(filepath.Join(repo, "sub"), 0o755)
 	commitAll(t, repo, "config")
-	runIn(t, bin, repo, env, "trust", "-yes")
 	sub := filepath.Join(repo, "sub")
 	os.WriteFile(filepath.Join(repo, "openspec", "specsync.yml"), []byte(readFile(t, filepath.Join(repo, "openspec", "specsync.yml"))+"# edit\n"), 0o644)
 	out, err := runIn(t, bin, sub, env, "save", "-m", "x\n\nCo-Authored-By: A <a@example.com>")
@@ -776,21 +752,25 @@ func TestSaveAllowOverridesAReviewedFalsePositiveAndSaysSo(t *testing.T) {
 
 func TestOpenRequestLookupFallsBackToADirectQueryWhenTheListingIsTruncated(t *testing.T) {
 	set := specsync.ChangeRequestSet{Truncated: true}
-	direct := func(context.Context, string) (int, error) { return 7, nil }
-	if n, err := openRequestFrom(context.Background(), set, "feat/x", direct); err != nil || n != 7 {
-		t.Fatalf("a truncated listing without a match asks directly: %d %v", n, err)
+	direct := func(context.Context, string) (specsync.ChangeRequest, error) {
+		return specsync.ChangeRequest{Number: 7}, nil
 	}
-	failing := func(context.Context, string) (int, error) { return 0, errors.New("gh down") }
+	if r, err := openRequestFrom(context.Background(), set, "feat/x", direct); err != nil || r.Number != 7 {
+		t.Fatalf("a truncated listing without a match asks directly: %d %v", r.Number, err)
+	}
+	failing := func(context.Context, string) (specsync.ChangeRequest, error) {
+		return specsync.ChangeRequest{}, errors.New("gh down")
+	}
 	if _, err := openRequestFrom(context.Background(), set, "feat/x", failing); err == nil {
 		t.Fatal("when the direct query fails too the state is unknown, not zero")
 	}
 	set.Truncated = false
-	if n, err := openRequestFrom(context.Background(), set, "feat/x", failing); err != nil || n != 0 {
-		t.Fatalf("a complete listing with no match is a real zero: %d %v", n, err)
+	if r, err := openRequestFrom(context.Background(), set, "feat/x", failing); err != nil || r.Number != 0 {
+		t.Fatalf("a complete listing with no match is a real zero: %d %v", r.Number, err)
 	}
-	set = specsync.ChangeRequestSet{Truncated: true, Requests: []specsync.ChangeRequest{{Number: 3, State: "open", Branch: "feat/x"}}}
-	if n, err := openRequestFrom(context.Background(), set, "feat/x", failing); err != nil || n != 3 {
-		t.Fatalf("a match needs no second query: %d %v", n, err)
+	set = specsync.ChangeRequestSet{Truncated: true, Requests: []specsync.ChangeRequest{{Number: 3, State: "open", Branch: "feat/x", URL: "u"}}}
+	if r, err := openRequestFrom(context.Background(), set, "feat/x", failing); err != nil || r.Number != 3 || r.URL != "u" {
+		t.Fatalf("a match needs no second query: %+v %v", r, err)
 	}
 }
 
@@ -950,5 +930,354 @@ func TestParkRejectsSyncAndYesInsteadOfIgnoringThem(t *testing.T) {
 	}
 	if _, statErr := os.Stat(filepath.Join(change, "discoveries.md")); statErr == nil {
 		t.Fatal("nothing may be written on a bad flag")
+	}
+}
+
+// ghIssueStub puts a gh first on PATH whose `issue view` returns one issue.
+func ghIssueStub(t *testing.T, env []string, issueJSON string) []string {
+	t.Helper()
+	bin := t.TempDir()
+	stub := "#!/bin/sh\ncase \"$1 $2\" in\n  \"issue view\") echo '" + issueJSON + "' ;;\n  *) echo '[]' ;;\nesac\n"
+	os.WriteFile(filepath.Join(bin, "gh"), []byte(stub), 0o755)
+	return append(env, "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func linkAddX(t *testing.T, repo string) {
+	t.Helper()
+	linked := filepath.Join(repo, "openspec", "changes", "add-x", ".specsync")
+	os.MkdirAll(linked, 0o755)
+	os.WriteFile(filepath.Join(linked, "refs.json"), []byte(`{"github":{"provider":"github","id":"2","url":"https://github.com/acme/app/issues/2"}}`), 0o644)
+}
+
+func TestStartRefusesAClosedIssueAndCreatesNothing(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	repo, env := startRepoCLI(t, "worktrees:\n  dir: ../wt\n")
+	linkAddX(t, repo)
+	env = ghIssueStub(t, env, `{"number":2,"url":"https://github.com/acme/app/issues/2","title":"Add x","body":"","state":"CLOSED","labels":[]}`)
+	for _, ref := range []string{"2", "add-x"} {
+		out, err := runIn(t, bin, repo, env, "start", ref)
+		if err == nil || !strings.Contains(out, "closed") {
+			t.Fatalf("start %s: want a refusal, err=%v\n%s", ref, err, out)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(repo), "wt")); err == nil {
+		t.Fatal("a refused start must create no worktree")
+	}
+	if b, _ := exec.Command("git", "-C", repo, "branch", "--list", "*add-x*").Output(); len(b) > 0 {
+		t.Fatalf("a refused start must create no branch: %s", b)
+	}
+	if out, err := runIn(t, bin, repo, env, "start", "2", "-force", "-dry-run"); err != nil {
+		t.Fatalf("-force starts it: %v\n%s", err, out)
+	}
+}
+
+func TestStartBranchTypeFollowsTheIssueUnlessTypeIsGiven(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	repo, env := startRepoCLI(t, "worktrees:\n  dir: ../wt\n")
+	linkAddX(t, repo)
+	env = ghIssueStub(t, env, `{"number":2,"url":"https://github.com/acme/app/issues/2","title":"Add x","body":"","state":"OPEN","labels":[{"name":"bug"}]}`)
+	out, err := runIn(t, bin, repo, env, "start", "2", "-dry-run")
+	if err != nil || !strings.Contains(out, "fix/2-add-x") {
+		t.Fatalf("a bug issue starts a fix branch: err=%v\n%s", err, out)
+	}
+	out, err = runIn(t, bin, repo, env, "start", "2", "-type", "feat", "-dry-run")
+	if err != nil || !strings.Contains(out, "feat/2-add-x") {
+		t.Fatalf("an explicit -type feat wins: err=%v\n%s", err, out)
+	}
+}
+
+func TestPullWorktreeRefusesAClosedIssueAndInfersTheType(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	repo, env := startRepoCLI(t, "worktrees:\n  dir: ../wt\n")
+	closed := ghIssueStub(t, env, `{"number":9,"url":"https://github.com/acme/app/issues/9","title":"Fix the header","body":"","state":"CLOSED","labels":[]}`)
+	if out, err := runIn(t, bin, repo, closed, "pull", "-issue", "9", "-worktree", "-repo", "acme/app"); err == nil || !strings.Contains(out, "closed") {
+		t.Fatalf("want a refusal, err=%v\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(repo), "wt")); err == nil {
+		t.Fatal("a refused pull -worktree must create no worktree")
+	}
+	open := ghIssueStub(t, env, `{"number":9,"url":"https://github.com/acme/app/issues/9","title":"Fix the header","body":"","state":"OPEN","labels":[]}`)
+	out, err := runIn(t, bin, repo, open, "pull", "-issue", "9", "-worktree", "-repo", "acme/app", "-dry-run")
+	if err != nil || !strings.Contains(out, "branch: fix/9") {
+		t.Fatalf("a fix title makes a fix branch: err=%v\n%s", err, out)
+	}
+}
+
+func TestStartWarnsAndGoesOnWhenTheIssueCannotBeRead(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	repo, env := startRepoCLI(t, "worktrees:\n  dir: ../wt\n")
+	linkAddX(t, repo)
+	pathEnv, _ := fakeGHOnPath(t)
+	env = append(env, "PATH="+pathEnv)
+	out, err := runIn(t, bin, repo, env, "start", "2", "-dry-run")
+	if err != nil || !strings.Contains(out, "could not read issue 2") || !strings.Contains(out, "feat/2-add-x") {
+		t.Fatalf("an unreadable issue is warned about, and the default type kept: err=%v\n%s", err, out)
+	}
+}
+
+func TestPullWorktreeKeepsTheOldLinkedFolderName(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	repo, env := startRepoCLI(t, "worktrees:\n  dir: ../wt\n  path: \"{dir}/{name}\"\n")
+	old := filepath.Join(repo, "openspec", "changes", "versikt", ".specsync")
+	os.MkdirAll(old, 0o755)
+	os.WriteFile(filepath.Join(old, "refs.json"), []byte(`{"github":{"provider":"github","id":"5","url":"https://github.com/acme/app/issues/5"}}`), 0o644)
+	env = ghIssueStub(t, env, `{"number":5,"url":"https://github.com/acme/app/issues/5","title":"Översikt","body":"","state":"OPEN","labels":[]}`)
+	out, err := runIn(t, bin, repo, env, "pull", "-issue", "5", "-worktree", "-repo", "acme/app", "-dry-run")
+	if err != nil || !strings.Contains(out, "5-versikt") || !strings.Contains(out, "change versikt") {
+		t.Fatalf("the worktree and the pull use the old linked name: err=%v\n%s", err, out)
+	}
+}
+
+func TestPullWorktreeKeepsADerivedNameFromOverwritingAChange(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	repo, env := startRepoCLI(t, "worktrees:\n  dir: ../wt\n  path: \"{dir}/{name}\"\n")
+	env = ghIssueStub(t, env, `{"number":7,"url":"https://github.com/acme/app/issues/7","title":"Add x","body":"","state":"OPEN","labels":[]}`)
+	out, err := runIn(t, bin, repo, env, "pull", "-issue", "7", "-worktree", "-repo", "acme/app")
+	if err != nil {
+		t.Fatalf("a taken derived name gets a free one, not an error: %v\n%s", err, out)
+	}
+	wt := filepath.Join(filepath.Dir(repo), "wt", "7-add-x")
+	if b, _ := os.ReadFile(filepath.Join(wt, "openspec", "changes", "add-x", "proposal.md")); string(b) != "# Add x\n" {
+		t.Fatalf("the hand-written add-x must be left alone: %q\n%s", b, out)
+	}
+	if _, err := os.Stat(filepath.Join(wt, "openspec", "changes", "add-x-2", "proposal.md")); err != nil {
+		t.Fatalf("the issue is pulled into add-x-2: %v\n%s", err, out)
+	}
+	if link := gitConfigOut(t, repo, "branch.feat/7-add-x.specsyncChange"); link != "add-x-2" {
+		t.Fatalf("the branch is linked to the change the pull made, got %q", link)
+	}
+}
+
+func TestPullWorktreeMakesTheWorktreeLikeStart(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	marker := filepath.Join(t.TempDir(), "hook-ran")
+	repo, env := startRepoCLI(t, "worktrees:\n  dir: ../wt\n  hooks:\n    - touch "+marker+"\n")
+	env = ghIssueStub(t, env, `{"number":9,"url":"https://github.com/acme/app/issues/9","title":"Add the header","body":"","state":"OPEN","labels":[]}`)
+	out, err := runIn(t, bin, repo, env, "pull", "-issue", "9", "-worktree", "-repo", "acme/app", "-type", "fix", "-dry-run")
+	if err != nil || !strings.Contains(out, "branch: fix/9-add-the-header") || !strings.Contains(out, "clone-add-the-header") {
+		t.Fatalf("-type fix names the branch, the folder follows start: err=%v\n%s", err, out)
+	}
+	out, err = runIn(t, bin, repo, env, "pull", "-issue", "9", "-worktree", "-repo", "acme/app")
+	if err != nil {
+		t.Fatalf("pull -worktree: %v\n%s", err, out)
+	}
+	wt := filepath.Join(filepath.Dir(repo), "wt", "clone-add-the-header")
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("the start hook must run in the new worktree:\n%s", out)
+	}
+	if b, err := exec.Command("git", "-C", wt, "rev-parse", "--abbrev-ref", "@{u}").CombinedOutput(); err == nil {
+		t.Fatalf("the branch must have no upstream, got %s", b)
+	}
+	if _, err := os.Stat(filepath.Join(wt, "openspec", "changes", "add-the-header", "proposal.md")); err != nil {
+		t.Fatalf("the pull runs inside the worktree:\n%s", out)
+	}
+}
+
+func TestStartPullAndSliceStartAgreeOnTheLayout(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	repo, env := startRepoCLI(t, "worktrees:\n  dir: ../wt\n")
+	os.WriteFile(filepath.Join(repo, "openspec", "changes", "add-x", "tasks.md"), []byte("## Slice 1: A\ncontract: a\n- [ ] 1.1 a\n"), 0o644)
+	commitAll(t, repo, "slices")
+	linked := filepath.Join(repo, "openspec", "changes", "add-x", ".specsync")
+	os.MkdirAll(linked, 0o755)
+	os.WriteFile(filepath.Join(linked, "refs.json"), []byte(`{"github":{"provider":"github","id":"7","url":"https://github.com/acme/app/issues/7"}}`), 0o644)
+	for _, labels := range []string{`[]`, `[{"name":"bug"}]`} {
+		env := ghIssueStub(t, env, `{"number":7,"url":"https://github.com/acme/app/issues/7","title":"Add x","body":"<!-- specsync:change=add-x -->","state":"OPEN","labels":`+labels+`}`)
+		typ := "feat"
+		if labels != `[]` {
+			typ = "fix"
+		}
+		path := filepath.Join("wt", "clone-add-x")
+		branch := typ + "/7-add-x"
+		out, err := runIn(t, bin, repo, env, "start", "add-x", "-dry-run")
+		if err != nil || !strings.Contains(out, path+" on branch "+branch) {
+			t.Fatalf("start: want %s on %s: err=%v\n%s", path, branch, err, out)
+		}
+		out, err = runIn(t, bin, repo, env, "pull", "-issue", "7", "-worktree", "-repo", "acme/app", "-dry-run")
+		if err != nil || !strings.Contains(out, path+"\n") || !strings.Contains(out, "branch: "+branch) {
+			t.Fatalf("pull -worktree: want %s on %s: err=%v\n%s", path, branch, err, out)
+		}
+		out, err = runIn(t, bin, repo, env, "slice", "start", "-change", "add-x", "-dry-run", "1")
+		if err != nil || !strings.Contains(out, branch+"-slice-1") || !strings.Contains(out, path+"-slice-1") {
+			t.Fatalf("slice start: want %s-slice-1 on %s-slice-1: err=%v\n%s", path, branch, err, out)
+		}
+	}
+}
+
+func gitConfigOut(t *testing.T, repo, key string) string {
+	t.Helper()
+	out, _ := exec.Command("git", "-C", repo, "config", key).Output()
+	return strings.TrimSpace(string(out))
+}
+
+func TestPullWorktreeRerunFindsTheWorktreeAnOlderVersionMade(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	repo, env := startRepoCLI(t, "worktrees:\n  dir: ../wt\n")
+	legacy := filepath.Join(filepath.Dir(repo), "wt", "acme", "app-9")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat/9", legacy, "main")
+	env = ghIssueStub(t, env, `{"number":9,"url":"https://github.com/acme/app/issues/9","title":"Add the header","body":"","state":"OPEN","labels":[]}`)
+	out, err := runIn(t, bin, repo, env, "pull", "-issue", "9", "-worktree", "-repo", "acme/app", "-dry-run")
+	if err != nil || !strings.Contains(out, filepath.Join("acme", "app-9")+"\n") || !strings.Contains(out, "branch: feat/9\n") {
+		t.Fatalf("a re-run uses the existing worktree: err=%v\n%s", err, out)
+	}
+}
+
+// plainRepoCLI is a clone with an origin and no openspec/ and no specsync.yml.
+func plainRepoCLI(t *testing.T) (repo string, env []string) {
+	t.Helper()
+	root := t.TempDir()
+	origin := filepath.Join(root, "origin.git")
+	gitIn(t, root, "init", "-q", "--bare", "-b", "main", origin)
+	repo = filepath.Join(root, "clone")
+	gitIn(t, root, "clone", "-q", origin, repo)
+	_, env = firstUseEnv(t)
+	env = withIdentity(env)
+	gitIn(t, repo, "checkout", "-q", "-b", "main")
+	os.WriteFile(filepath.Join(repo, "README.md"), []byte("x\n"), 0o644)
+	commitAll(t, repo, "base")
+	gitIn(t, repo, "push", "-q", "-u", "origin", "main")
+	gitIn(t, repo, "remote", "set-head", "origin", "main")
+	return repo, env
+}
+
+func TestFlowVerbsWithoutOpenspecExitZero(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	repo, env := plainRepoCLI(t)
+	// An unrelated openspec/ in a folder above the repository does not count.
+	os.MkdirAll(filepath.Join(filepath.Dir(repo), "openspec"), 0o755)
+	out, err := runIn(t, bin, repo, env, "workspace", "setup")
+	if err != nil || !strings.Contains(out, "no change to setup") {
+		t.Fatalf("workspace setup: err=%v\n%s", err, out)
+	}
+	out, err = runIn(t, bin, repo, env, "pr-body")
+	if err != nil || !strings.Contains(out, "no change for this branch") {
+		t.Fatalf("pr-body: err=%v\n%s", err, out)
+	}
+	gitIn(t, repo, "checkout", "-q", "-b", "docs/readme")
+	os.WriteFile(filepath.Join(repo, "README.md"), []byte("y\n"), 0o644)
+	out, err = runIn(t, bin, repo, env, "park", "-m", "halfway through the readme")
+	if err != nil || !strings.Contains(out, "commit message only") {
+		t.Fatalf("park: err=%v\n%s", err, out)
+	}
+	if msg, _ := exec.Command("git", "-C", repo, "log", "-1", "--format=%s").Output(); !strings.Contains(string(msg), "park: halfway through the readme") {
+		t.Fatalf("the note must be in the commit: %s", msg)
+	}
+}
+
+func TestAScratchChangeIsFoundFromTheWorktreeStartMade(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	repo, env := plainRepoCLI(t)
+	if out, err := runIn(t, bin, repo, env, "init"); err != nil {
+		t.Fatalf("init: %v\n%s", err, out)
+	}
+	change := filepath.Join(repo, "openspec", "changes", "add-x")
+	os.MkdirAll(change, 0o755)
+	os.WriteFile(filepath.Join(change, "proposal.md"), []byte("# Add x\n"), 0o644)
+	os.WriteFile(filepath.Join(change, "tasks.md"), []byte("- [ ] 1.1 a\n"), 0o644)
+	out, err := runIn(t, bin, repo, env, "start", "add-x")
+	if err != nil || !strings.Contains(out, "created") {
+		t.Fatalf("start: err=%v\n%s", err, out)
+	}
+	wt := filepath.Join(filepath.Dir(repo), "worktrees", "clone-add-x")
+	if _, err := os.Stat(filepath.Join(change, "proposal.md")); err != nil {
+		t.Fatalf("the change stays in the main checkout: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(wt, "openspec")); !os.IsNotExist(err) {
+		t.Fatalf("nothing is copied or moved into the worktree: %v", err)
+	}
+	if out, err := runIn(t, bin, wt, env, "next", "-state=off"); err != nil || !strings.Contains(out, "Next: build") {
+		t.Fatalf("next inside the worktree finds the change: err=%v\n%s", err, out)
+	}
+	out, err = runIn(t, bin, wt, env, "park", "-m", "x")
+	if err != nil || !strings.Contains(out, "add-x set to backlog") {
+		t.Fatalf("park inside the worktree finds the change: err=%v\n%s", err, out)
+	}
+	if notes, _ := os.ReadFile(filepath.Join(change, "discoveries.md")); !strings.Contains(string(notes), "parked: x") {
+		t.Fatalf("park writes to the change in the main checkout: %q", notes)
+	}
+	os.MkdirAll(filepath.Join(change, ".specsync"), 0o755)
+	os.WriteFile(filepath.Join(change, ".specsync", "refs.json"), []byte(`{"github":{"provider":"github","id":"2","url":"https://github.com/acme/app/issues/2"}}`), 0o644)
+	if out, err := runIn(t, bin, wt, env, "pr-body"); err != nil || !strings.Contains(out, "Part of #2") {
+		t.Fatalf("pr-body inside the worktree uses the branch's change: err=%v\n%s", err, out)
+	}
+	out, err = runIn(t, bin, repo, env, "start", "add-x")
+	if err != nil || !strings.Contains(out, "already has a worktree") || !strings.Contains(out, "clone-add-x") {
+		t.Fatalf("a second start reuses the worktree: err=%v\n%s", err, out)
+	}
+}
+
+func TestNoOpenspecIsJudgedFromTheRepositoryNotTheSubdirectory(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	repo, env, _ := parkRepo(t)
+	sub := filepath.Join(repo, "docs")
+	os.MkdirAll(sub, 0o755)
+	gitIn(t, repo, "checkout", "-q", "-b", "wip-something")
+	if out, err := runIn(t, bin, sub, env, "park", "-m", "x"); err == nil || strings.Contains(out, "commit message only") {
+		t.Fatalf("park in a subdirectory of a repo with specs must not take the no-OpenSpec path: err=%v\n%s", err, out)
+	}
+	if out, err := runIn(t, bin, sub, env, "workspace", "setup"); strings.Contains(out, "no change to setup") {
+		t.Fatalf("workspace in a subdirectory of a repo with specs must not skip: err=%v\n%s", err, out)
+	}
+}
+
+func TestPrBodyWithANamedChangeAndNoOpenspecFails(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	repo, env := plainRepoCLI(t)
+	out, err := runIn(t, bin, repo, env, "pr-body", "-change", "add-x")
+	if err == nil || !strings.Contains(out, `change "add-x" not found`) {
+		t.Fatalf("err=%v\n%s", err, out)
+	}
+}
+
+func TestParkPrefersTheBranchLinkStartRecorded(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	repo, env, _ := parkRepo(t)
+	gitIn(t, repo, "checkout", "-q", "-b", "wip-something")
+	gitIn(t, repo, "config", "branch.wip-something.specsyncChange", "add-x")
+	out, err := runIn(t, bin, repo, env, "park", "-m", "pausing")
+	if err != nil || !strings.Contains(out, "add-x set to backlog") {
+		t.Fatalf("err=%v\n%s", err, out)
+	}
+}
+
+func TestParkDoesNotTakeAChangeLinkedToAnotherBranch(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	repo, env, _ := parkRepo(t)
+	gitIn(t, repo, "config", "branch.feat/1-add-x.specsyncChange", "add-x")
+	gitIn(t, repo, "checkout", "-q", "-b", "docs/add-x")
+	out, err := runIn(t, bin, repo, env, "park", "-m", "pausing")
+	if err == nil || !strings.Contains(out, "could not tell which change") {
+		t.Fatalf("docs/add-x must not match add-x, which feat/1-add-x was started for: err=%v\n%s", err, out)
+	}
+}
+
+func TestChildCommandsInAWorktreeUseTheMainCheckoutsScratchSpec(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	repo, env := plainRepoCLI(t)
+	if out, err := runIn(t, bin, repo, env, "init"); err != nil {
+		t.Fatalf("init: %v\n%s", err, out)
+	}
+	change := filepath.Join(repo, "openspec", "changes", "add-x")
+	os.MkdirAll(filepath.Join(change, ".specsync"), 0o755)
+	os.WriteFile(filepath.Join(change, "proposal.md"), []byte("# Add x\n\n## Why\n\nBecause.\n"), 0o644)
+	os.WriteFile(filepath.Join(change, "tasks.md"), []byte("- [x] 1.1 a\n"), 0o644)
+	if out, err := runIn(t, bin, repo, env, "start", "add-x"); err != nil {
+		t.Fatalf("start: %v\n%s", err, out)
+	}
+	os.WriteFile(filepath.Join(change, ".specsync", "refs.json"), []byte(`{"github":{"provider":"github","id":"2","url":"https://github.com/acme/app/issues/2"}}`), 0o644)
+	wt := filepath.Join(filepath.Dir(repo), "worktrees", "clone-add-x")
+	source := string(filepath.Separator) + filepath.Join(filepath.Base(repo), "openspec") + " (1 changes)"
+	os.WriteFile(filepath.Join(wt, "x.txt"), []byte("x\n"), 0o644)
+	gitIn(t, wt, "add", "x.txt")
+	if out, err := runIn(t, bin, wt, env, "save", "-m", "x", "-sync"); err != nil || !strings.Contains(out, source) {
+		t.Fatalf("save -sync syncs the main checkout's change: err=%v\n%s", err, out)
+	}
+	if out, err := runIn(t, bin, wt, env, "new", "Add x", "-yes", "-anyway"); err != nil || !strings.Contains(out, source) {
+		t.Fatalf("new -yes syncs the main checkout's change: err=%v\n%s", err, out)
+	}
+	gitIn(t, wt, "push", "-q", "-u", "origin", "feat/add-x")
+	out, err := runIn(t, bin, wt, env, "pr", "open", "-dry-run")
+	if err != nil || !strings.Contains(out, "## Closes") || strings.Contains(out, "no closing reference") {
+		t.Fatalf("pr open's body names the change's issue: err=%v\n%s", err, out)
 	}
 }

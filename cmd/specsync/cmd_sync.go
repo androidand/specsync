@@ -46,6 +46,7 @@ func (*syncCmd) Spec() Spec {
 			"Always use -dry-run first to preview changes",
 			"Pass -change for one change or -all for every change; without either a writing sync is refused (-dry-run previews all)",
 			"Confirm git remote points to the right repo",
+			"Several issues carrying one change's marker (ambiguous marker) fail that change; resolve with `specsync adopt`. An archived change whose candidates are all closed is skipped with a note instead",
 		},
 		Confusions: map[string]string{
 			"push": "specsync's sync also reconciles tracker state back into tasks.md, so it isn't a one-way push",
@@ -70,7 +71,7 @@ func (cm *syncCmd) Flags(fs *flag.FlagSet) {
 	cm.slices = fs.Bool("slices", false, "project each declared slice as a child issue of the change's issue, blocked by the slices it comes after; list them in the issue body when the provider cannot nest issues")
 	cm.reconcile = fs.Bool("reconcile", true, "merge external task state back into tasks.md before pushing")
 	cm.closeCompleted = fs.Bool("close-completed", false, "close the tracker item once every task in a change is checked")
-	cm.labels = fs.Bool("labels", false, "add specsync/stage:<stage> labels to synced issues (off by default: neither is read back by specsync; a sync without this flag also removes them from issues that already carry them)")
+	cm.labels = fs.Bool("labels", false, "add and reconcile specsync/stage:<stage> labels on synced issues (off by default: neither is read back by specsync; without this flag a sync adds and removes neither, and only priority:<n> follows the change)")
 	cm.force = fs.Bool("force", false, "write to a closed issue instead of refusing (a closed issue is the strongest signal a cached ref is stale; an ambiguous marker match is never overridden here — use `specsync adopt` to disambiguate)")
 	cm.project = fs.String("project", "", "target GitHub Projects board as owner/number (default: openspec/specsync.yml board; unset = no board)")
 	cm.assignee = fs.String("assignee", "", "board assignee login (default: the acting viewer, \"me\")")
@@ -275,14 +276,20 @@ func (cm *syncCmd) run(args []string) {
 		fmt.Println("(reconcile applies on a real sync — it merges task state from the issue)")
 	}
 	fmt.Println()
-	sliceFailed := false
+	sliceFailed, depFailed := false, false
 	var failed []string // "slug: reason", listed after the per-change output
+	skipped := 0
 	for _, it := range res.Items {
 		if len(it.Providers) > 0 {
 			for _, pr := range it.Providers {
 				if pr.Error != nil {
 					fmt.Printf("  %-8s %s  (%s) — ERROR: %v\n", "failed", pr.ProviderName, pr.Slug, pr.Error)
 					failed = append(failed, fmt.Sprintf("%s [%s]: %v", pr.Slug, pr.ProviderName, pr.Error))
+					continue
+				}
+				if pr.Skipped != "" {
+					fmt.Printf("  %-8s %s  (%s) — %s\n", "skipped", pr.ProviderName, pr.Slug, pr.Skipped)
+					skipped++
 					continue
 				}
 				if pr.Created && *dryRun {
@@ -339,6 +346,13 @@ func (cm *syncCmd) run(args []string) {
 			fmt.Printf("           ✗ %s\n", line)
 			sliceFailed = true
 		}
+		for _, line := range it.Dependencies {
+			fmt.Printf("           ↳ %s\n", line)
+		}
+		for _, line := range it.DependencyFailures {
+			fmt.Printf("           ✗ %s\n", line)
+			depFailed = true
+		}
 		if it.BoardConfigured {
 			printBoardPlan(it.Board, *dryRun)
 		}
@@ -349,6 +363,9 @@ func (cm *syncCmd) run(args []string) {
 	summary := fmt.Sprintf("specsync: %d created, %d updated", res.Created, res.Updated)
 	if *dryRun {
 		summary = fmt.Sprintf("specsync: %d would be created as new issues, %d updated", res.Created, res.Updated)
+	}
+	if skipped > 0 {
+		summary += fmt.Sprintf(", %d skipped", skipped)
 	}
 	if len(failed) > 0 {
 		summary += fmt.Sprintf(", %d failed", len(failed))
@@ -363,6 +380,11 @@ func (cm *syncCmd) run(args []string) {
 	}
 	if sliceFailed {
 		fmt.Fprintln(os.Stderr, "specsync: some slice steps failed; run again to retry them")
+	}
+	if depFailed {
+		fmt.Fprintln(os.Stderr, "specsync: some dependency edges did not sync; run again to retry them")
+	}
+	if sliceFailed || depFailed {
 		os.Exit(1)
 	}
 }

@@ -4,14 +4,17 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"flag"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/androidand/specsync"
 )
@@ -343,41 +346,66 @@ func (s *stringSlice) Set(v string) error {
 	return nil
 }
 
-// runPullWithWorktree creates or reuses a git worktree, checks out a feature
-// branch, and runs the pull operation inside it.
-func runPullWithWorktree(issue, change, repo string, dryRun bool, project specsync.BoardTarget, worktreeDir string) {
+// runPullWithWorktree creates or reuses the change's worktree the way `start`
+// does (StartWork: the worktrees: layout, a branch without upstream based on the
+// default branch after a fetch, the launcher and the start hooks), then runs the
+// pull inside it.
+func runPullWithWorktree(fs *flag.FlagSet, issue, change, repo, typ, base string, dryRun, force bool, project specsync.BoardTarget, worktreeDir string) {
 	ctx := context.Background()
-
-	repoName, err := getRepoName(ctx, repo)
-	if err != nil {
-		fail(fmt.Errorf("worktree: %w", err))
+	if issue == "" {
+		fail(fmt.Errorf("-worktree needs -issue"))
 	}
-
-	// The same config `start` reads: worktrees.dir, worktrees.path and worktrees.branch. The
-	// -worktree-dir flag and $SPECSYNC_WORKTREE_DIR still win over worktrees.dir.
 	cwd0, err := os.Getwd()
 	if err != nil {
 		fail(err)
 	}
-	ways, issues := specsync.LoadWays(specsync.RepoConfigRoot(ctx, cwd0))
-	if len(issues) > 0 {
-		fail(fmt.Errorf("fix the config first (specsync doctor config): %s", issues[0]))
+	ways, _ := worktreeWays(ctx, fs, cwd0, worktreeDir)
+	orca, err := startLauncher("", ways.Worktrees.Launcher, os.Getenv, exec.LookPath, runtime.GOOS)
+	if err != nil {
+		fail(err)
 	}
-	worktreePath, branchName := specsync.PullWorktreePlan(ways, specsync.MainCheckout(cwd0), repoName, issue, change, worktreeDir, os.Getenv("SPECSYNC_WORKTREE_DIR"))
+	// Read the issue before making anything: a closed issue is refused, the branch type
+	// follows it, and the folder is named after the change; the pull inside uses the same name.
+	item, err := specsync.ReadIssue(ctx, makeProvider(repo, false, "github", ""), issue)
+	if err != nil {
+		fail(fmt.Errorf("worktree: read issue %s: %w", issue, err))
+	}
+	if err := specsync.CheckIssueOpen(item, force); err != nil {
+		fail(err)
+	}
+	name := change
+	if name == "" {
+		// The main checkout's spec dir, so a change pulled there under an older slug keeps it.
+		if name, err = specsync.IssueSlug(item, filepath.Join(specsync.MainCheckout(cwd0), "openspec")); err != nil {
+			fail(fmt.Errorf("worktree: %w", err))
+		}
+	}
+	w, err := specsync.StartWork(ctx, specsync.StartOptions{RepoDir: cwd0, Ways: ways, Slug: name, Issue: item.ID,
+		Type: branchTypeFor(fs, typ, &item), Base: base, DryRun: dryRun, Orca: orca})
+	if err != nil {
+		fail(fmt.Errorf("worktree: %w", err))
+	}
+	worktreePath := w.Path
 
 	if dryRun {
 		fmt.Printf("DRY RUN — worktree setup:\n")
 		fmt.Printf("  worktree dir: %s\n", worktreePath)
-		fmt.Printf("  branch: %s\n", branchName)
-		fmt.Printf("  would run: specsync pull -issue %s -change %s\n", issue, change)
+		fmt.Printf("  branch: %s\n", w.Branch)
+		if !w.Existing {
+			fmt.Printf("  would run %d start hook(s) there\n", len(ways.Worktrees.Hooks))
+		}
+		if change != "" {
+			fmt.Printf("  would run: specsync pull -issue %s -change %s\n", issue, change)
+		} else {
+			fmt.Printf("  would run: specsync pull -issue %s (change %s, or a free name if that one is taken)\n", issue, name)
+		}
 		return
 	}
-
-	if err := ensureWorktree(ctx, worktreePath, branchName); err != nil {
-		fail(fmt.Errorf("worktree: %w", err))
+	if w.Created {
+		fmt.Printf("specsync: created worktree %s (branch %s, %d start hook(s) run)\n", worktreePath, w.Branch, w.Hooks)
+	} else {
+		fmt.Printf("specsync: using worktree %s (branch %s)\n", worktreePath, w.Branch)
 	}
-
-	fmt.Printf("specsync: using worktree %s (branch %s)\n", worktreePath, branchName)
 
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -399,14 +427,23 @@ func runPullWithWorktree(issue, change, repo string, dryRun bool, project specsy
 		OpenSpecDir: abs,
 		Provider:    makeProvider(repo, false, "github", ""),
 		IssueID:     issue,
-		Slug:        change,
-		DryRun:      dryRun,
-		Project:     project,
+		// Only an explicit -change is passed: a derived name keeps pull's own collision rules
+		// (a free -2 suffix), so a hand-written change of the same name is never overwritten.
+		Slug:    change,
+		DryRun:  dryRun,
+		Project: project,
+		Force:   force,
 	})
 	if err != nil {
 		fail(err)
 	}
 
+	if res.Slug != name {
+		// The derived name was taken, so the change has another one: the branch belongs to that.
+		if err := exec.CommandContext(ctx, "git", "config", "branch."+w.Branch+".specsyncChange", res.Slug).Run(); err != nil {
+			fail(fmt.Errorf("worktree: record the branch's change: %w", err))
+		}
+	}
 	dest := filepath.Join("openspec", "changes", res.Slug)
 	fmt.Printf("specsync: pulled issue %s -> %s\n", issue, dest)
 	fmt.Println("  + proposal.md")
@@ -419,54 +456,6 @@ func runPullWithWorktree(issue, change, repo string, dryRun bool, project specsy
 	if res.BoardConfigured {
 		printBoardPlan(res.Board, false)
 	}
-}
-
-// getRepoName returns the repo name as "owner/name". If repo is provided,
-// it's used directly. Otherwise, it's auto-detected from the git remote.
-func getRepoName(ctx context.Context, repo string) (string, error) {
-	if repo != "" {
-		return repo, nil
-	}
-	out, err := exec.CommandContext(ctx, "git", "remote", "get-url", "origin").CombinedOutput()
-	if err != nil {
-		return "", fmt.Errorf("could not detect repo from git remote: %w\n%s", err, out)
-	}
-	url := strings.TrimSpace(string(out))
-	url = strings.TrimPrefix(url, "git@")
-	url = strings.TrimSuffix(url, ".git")
-	if strings.HasPrefix(url, "github.com:") {
-		url = strings.TrimPrefix(url, "github.com:")
-	} else if strings.HasPrefix(url, "https://github.com/") {
-		url = strings.TrimPrefix(url, "https://github.com/")
-	} else if strings.HasPrefix(url, "ssh://git@github.com/") {
-		url = strings.TrimPrefix(url, "ssh://git@github.com/")
-	}
-	return url, nil
-}
-
-// ensureWorktree creates a worktree if it doesn't exist, or reuses an existing one.
-func ensureWorktree(ctx context.Context, worktreePath, branchName string) error {
-	if _, err := os.Stat(worktreePath); err == nil {
-		out, err := exec.CommandContext(ctx, "git", "worktree", "list", "--porcelain").CombinedOutput()
-		if err != nil {
-			return fmt.Errorf("list worktrees: %w\n%s", err, out)
-		}
-		if strings.Contains(string(out), worktreePath) {
-			return nil
-		}
-	}
-
-	if _, err := os.Stat(worktreePath); os.IsNotExist(err) {
-		if err := os.MkdirAll(worktreePath, 0755); err != nil {
-			return fmt.Errorf("create worktree dir: %w", err)
-		}
-	}
-
-	out, err := exec.CommandContext(ctx, "git", "worktree", "add", "-b", branchName, worktreePath).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("create worktree: %w\n%s", err, out)
-	}
-	return nil
 }
 
 // detectProvider returns ("beads", reason) when Beads should be auto-selected,
@@ -537,17 +526,50 @@ func makeProvider(repo string, dryRun bool, provider string, mcpConfigPath strin
 		}
 		return specsync.NewMCPProvider(cfg)
 	case "", "github":
-		if dryRun {
-			return specsync.NewGitHubProviderFuncWithRepo(repo, dryRunner)
+		var p *specsync.GitHubProvider
+		switch {
+		case dryRun:
+			p = specsync.NewGitHubProviderFuncWithRepo(repo, dryRunner)
+		case repo != "":
+			p = specsync.NewGitHubProviderWithRepo(repo)
+		default:
+			p = specsync.NewGitHubProvider()
 		}
-		if repo != "" {
-			return specsync.NewGitHubProviderWithRepo(repo)
-		}
-		return specsync.NewGitHubProvider()
+		p.Kinds = kindConfig()
+		return p
 	default:
 		fail(fmt.Errorf("unknown provider %q: use github, beads, or mcp", provider))
 		return nil // unreachable: fail exits
 	}
+}
+
+// specRootDir is the openspec/ directory this run resolved (resolveRoot
+// records it); "" before that, when the current directory's repo applies.
+var specRootDir string
+
+var kindConfigs sync.Map // config root → specsync.KindConfig
+
+// kindConfig is the issue_types: and kind_labels: config of the repository
+// that owns this run's openspec/ directory (an explicit -openspec in another
+// repo included), else of the current directory's repository. A problem in
+// the file leaves the defaults; doctor config reports it.
+func kindConfig() specsync.KindConfig {
+	dir := ""
+	if specRootDir != "" {
+		dir = filepath.Dir(specRootDir)
+	} else if cwd, err := os.Getwd(); err == nil {
+		dir = cwd
+	}
+	if dir == "" {
+		return specsync.KindConfig{}
+	}
+	root := specsync.RepoConfigRoot(context.Background(), dir)
+	if k, ok := kindConfigs.Load(root); ok {
+		return k.(specsync.KindConfig)
+	}
+	ways, _ := specsync.LoadWays(root)
+	kindConfigs.Store(root, ways.Kinds)
+	return ways.Kinds
 }
 
 // makeSpecSource returns a SpecSource for the given name.
@@ -678,6 +700,18 @@ func printPreview(name, content string) {
 	fmt.Println("    └───────────────────────────")
 }
 
+// isParentRead reports whether a gh api graphql call is the read-only query
+// for an issue's parent (a query, not a mutation).
+func isParentRead(args []string) bool {
+	for _, a := range args {
+		if q, ok := strings.CutPrefix(a, "query="); ok {
+			q = strings.TrimSpace(q)
+			return strings.HasPrefix(q, "query") && strings.Contains(q, "parent {") && !strings.Contains(q, "mutation")
+		}
+	}
+	return false
+}
+
 // dryRunner prints what would run instead of calling gh, returning canned output
 // so the orchestration proceeds through the create path.
 func dryRunner(ctx context.Context, args ...string) (string, error) {
@@ -691,6 +725,28 @@ func dryRunner(ctx context.Context, args ...string) (string, error) {
 			return "", nil
 		}
 		return strings.TrimSpace(string(out)), nil
+	}
+
+	// The issue-type lookup is read-only too, so a dry run previews the type
+	// a real run would set. A failure means no types, same as a real run.
+	if len(args) >= 2 && args[0] == "api" && args[1] == "graphql" && strings.Contains(strings.Join(args, " "), "issueTypes") {
+		out, err := exec.CommandContext(ctx, "gh", args...).Output()
+		if err != nil {
+			return "", err
+		}
+		return strings.TrimSpace(string(out)), nil
+	}
+
+	// Reading an issue's parent is read-only too, so a dry-run epic can say
+	// which children are already attached or have another parent.
+	if len(args) >= 2 && args[0] == "api" && args[1] == "graphql" && isParentRead(args) {
+		var stdout, stderr bytes.Buffer
+		cmd := exec.CommandContext(ctx, "gh", args...)
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		if err := cmd.Run(); err != nil {
+			return "", &specsync.GHError{Args: args, Err: err, Stdout: stdout.String(), Output: stdout.String() + stderr.String()}
+		}
+		return strings.TrimSpace(stdout.String()), nil
 	}
 
 	var inline []string

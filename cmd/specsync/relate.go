@@ -271,12 +271,9 @@ func resolveIssueToSlug(repoRoot, issueRef string) (string, error) {
 // extractSlugFromBranch extracts a change slug from a branch name.
 // Branch names follow the pattern "feat/<issue>-<slug>" or "fix/<issue>-<slug>".
 func extractSlugFromBranch(branch string) string {
-	// Remove prefix like "feat/", "fix/", "bugfix/".
-	for _, prefix := range []string{"feat/", "fix/", "bugfix/", "feature/", "hotfix/"} {
-		if strings.HasPrefix(branch, prefix) {
-			branch = strings.TrimPrefix(branch, prefix)
-			break
-		}
+	// Remove a type prefix like "feat/", "docs/", "bugfix/".
+	if typ, rest, ok := strings.Cut(branch, "/"); ok && specsync.IsBranchPrefix(typ) {
+		branch = rest
 	}
 	// Strip leading issue number and hyphen (only if the first segment is numeric).
 	if idx := strings.Index(branch, "-"); idx > 0 {

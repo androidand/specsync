@@ -144,7 +144,7 @@ func renderAgentHelpOverview(asJSON bool) {
 				"Use `specsync agent-help <command> -json` for machine-readable output",
 				"All output formats support -json for automation",
 				"Always use -dry-run before making changes",
-				"One issue, one branch, one worktree: before starting work on a change, create a branch named after its issue (e.g. feat/<n>-<slug>) — a dedicated worktree (`git worktree add ../worktrees/<slug> -b feat/<n>-<slug>`) keeps concurrent changes from colliding in the same working directory. `specsync pull -issue <n> -worktree` does this for you on the issue-first path.",
+				"One issue, one branch, one worktree: `specsync start <slug|issue>` creates the change's branch and worktree from the worktrees: config (`specsync pull -issue <n> -worktree` on the issue-first path), so concurrent changes do not collide in one working directory. Open the pull request with `specsync pr open`.",
 			},
 		}
 		data, _ := json.MarshalIndent(overview, "", "  ")
@@ -178,16 +178,15 @@ Available commands:`)
 
 ## Branch & worktree per issue
 
-Before starting work on a change, create a branch named after its issue
-(e.g. feat/42-my-change) — do not commit directly to the main branch or mix
-two issues' work in one branch. A dedicated worktree keeps concurrent
-changes from colliding in the same working directory:
+Before starting work on a change, give it its own branch and worktree — do
+not commit directly to the main branch or mix two issues' work in one branch:
 
-  git worktree add ../worktrees/my-change -b feat/42-my-change
+  specsync start my-change
 
-On the issue-first path, 'specsync pull -issue 42 -worktree' does this for
-you (see 'specsync agent-help pull'). Clean up when merged:
-'git worktree remove ../worktrees/my-change'.
+It follows the worktrees: config in openspec/specsync.yml. On the
+issue-first path, 'specsync pull -issue 42 -worktree' does the same (see
+'specsync agent-help pull'). Open the pull request with 'specsync pr open';
+clean up when merged with 'specsync cleanup'.
 `)
 	}
 }

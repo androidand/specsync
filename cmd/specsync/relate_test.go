@@ -221,3 +221,11 @@ func TestExtractSlugFromBranch_NumberWithHyphen(t *testing.T) {
 		t.Errorf("expected my-slug; got %s", got)
 	}
 }
+
+func TestExtractSlugFromBranch_EveryType(t *testing.T) {
+	for _, b := range []string{"docs/7-my-change", "perf/7-my-change", "ci/my-change"} {
+		if got := extractSlugFromBranch(b); got != "my-change" {
+			t.Errorf("%s: expected my-change; got %s", b, got)
+		}
+	}
+}

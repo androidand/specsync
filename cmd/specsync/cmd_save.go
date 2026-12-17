@@ -54,21 +54,21 @@ func configRoot(ctx context.Context, fs *flag.FlagSet, cwd string) string {
 // openRequestFrom reads the open request for branch out of a listing. A
 // truncated listing with no match may simply be missing it, so the direct
 // query decides; if that fails too the state is unknown.
-func openRequestFrom(ctx context.Context, set specsync.ChangeRequestSet, branch string, direct func(context.Context, string) (int, error)) (int, error) {
+func openRequestFrom(ctx context.Context, set specsync.ChangeRequestSet, branch string, direct func(context.Context, string) (specsync.ChangeRequest, error)) (specsync.ChangeRequest, error) {
 	for _, r := range set.Requests {
 		if r.Branch == branch && r.State == "open" && !r.Fork {
-			return r.Number, nil
+			return r, nil
 		}
 	}
 	if set.Truncated {
 		return direct(ctx, branch)
 	}
-	return 0, nil
+	return specsync.ChangeRequest{}, nil
 }
 
-func directOpenRequest(repo string) func(context.Context, string) (int, error) {
-	return func(ctx context.Context, branch string) (int, error) {
-		args := []string{"pr", "list", "--head", branch, "--state", "open", "--json", "number", "--limit", "5"}
+func directOpenRequest(repo string) func(context.Context, string) (specsync.ChangeRequest, error) {
+	return func(ctx context.Context, branch string) (specsync.ChangeRequest, error) {
+		args := []string{"pr", "list", "--head", branch, "--state", "open", "--json", "number,url", "--limit", "5"}
 		if repo != "" {
 			args = append(args, "--repo", repo)
 		}
@@ -76,32 +76,44 @@ func directOpenRequest(repo string) func(context.Context, string) (int, error) {
 		cmd := exec.CommandContext(ctx, "gh", args...)
 		cmd.Stdout, cmd.Stderr = &out, &errb
 		if err := cmd.Run(); err != nil {
-			return 0, fmt.Errorf("gh pr list: %s", strings.TrimSpace(errb.String()))
+			return specsync.ChangeRequest{}, fmt.Errorf("gh pr list: %s", strings.TrimSpace(errb.String()))
 		}
 		var rows []struct {
-			Number int `json:"number"`
+			Number int    `json:"number"`
+			URL    string `json:"url"`
 		}
 		if err := json.Unmarshal(out.Bytes(), &rows); err != nil {
-			return 0, err
+			return specsync.ChangeRequest{}, err
 		}
 		if len(rows) > 0 {
-			return rows[0].Number, nil
+			return specsync.ChangeRequest{Number: rows[0].Number, URL: rows[0].URL, Branch: branch, State: "open"}, nil
 		}
-		return 0, nil
+		return specsync.ChangeRequest{}, nil
 	}
 }
 
-func openRequestFor(repo string) func(ctx context.Context, branch string) (int, error) {
-	return func(ctx context.Context, branch string) (int, error) {
+// openRequestLookup finds the open request for a branch: Number 0 when none.
+func openRequestLookup(repo string) func(ctx context.Context, branch string) (specsync.ChangeRequest, error) {
+	return func(ctx context.Context, branch string) (specsync.ChangeRequest, error) {
 		src, ok := makeProvider(repo, false, "github", "").(specsync.ChangeRequestSource)
 		if !ok {
-			return 0, fmt.Errorf("the provider cannot list pull requests")
+			return specsync.ChangeRequest{}, fmt.Errorf("the provider cannot list pull requests")
 		}
 		set, err := src.ChangeRequests(ctx)
 		if err != nil {
-			return 0, err
+			return specsync.ChangeRequest{}, err
 		}
 		return openRequestFrom(ctx, set, branch, directOpenRequest(repo))
+	}
+}
+
+// openRequestFor is openRequestLookup reduced to the number, as PushGuards
+// takes it.
+func openRequestFor(repo string) func(ctx context.Context, branch string) (int, error) {
+	lookup := openRequestLookup(repo)
+	return func(ctx context.Context, branch string) (int, error) {
+		r, err := lookup(ctx, branch)
+		return r.Number, err
 	}
 }
 
@@ -222,10 +234,7 @@ func (cm *saveCmd) Run(ctx context.Context, args []string) error {
 	if exeErr != nil {
 		return exeErr
 	}
-	syncArgs := []string{"-change", slug, "-openspec", *cm.openspec}
-	if *cm.storeFlag != "" {
-		syncArgs = append(syncArgs, "-store", *cm.storeFlag)
-	}
+	syncArgs := append([]string{"-change", slug}, childRootArgs(fs, cm.openspec, cm.storeFlag)...)
 	preview := exec.CommandContext(ctx, exe, append(syncArgs, "-dry-run")...)
 	preview.Stdout, preview.Stderr = os.Stdout, os.Stderr
 	if err := preview.Run(); err != nil {
@@ -274,6 +283,7 @@ func (*parkCmd) Spec() Spec {
 		Safety: []string{
 			"Runs the same guards as save before anything is written; nothing is discarded, reset or deleted",
 			"Sets the change's stage (default backlog) and appends a `parked:` line to its discoveries.md, then commits",
+			"In a repository without openspec/ the note goes into the commit message only",
 			"Pushes only with -push, with the same rules as save",
 		},
 		Examples: []string{
@@ -310,6 +320,9 @@ func (cm *parkCmd) Run(ctx context.Context, args []string) error {
 		change = mutableChange(resolveRoot(fs, cm.openspec, cm.storeFlag).Dir, *cm.change, false)
 	} else {
 		change = matchedChange(ctx, fs, cm.openspec, cm.storeFlag, cwd, "HEAD")
+	}
+	if change == nil && noOpenspec(resolveRootUnchecked(fs, cm.openspec, cm.storeFlag)) {
+		return parkWithoutChange(ctx, cm, cwd, ways)
 	}
 	if change == nil {
 		return fmt.Errorf("park could not tell which change this branch belongs to; pass -change <slug>")
@@ -377,6 +390,31 @@ func (cm *parkCmd) Run(ctx context.Context, args []string) error {
 	if res.Committed {
 		printSave(res, false, false, *cm.push)
 	}
+	return err
+}
+
+// parkWithoutChange parks work in a repository without OpenSpec: the note goes
+// into the commit message only, and no stage is set.
+func parkWithoutChange(ctx context.Context, cm *parkCmd, cwd string, ways specsync.Ways) error {
+	if specsync.ScanSecrets(*cm.message) {
+		return fmt.Errorf("the message contains what looks like a key or token; nothing was written")
+	}
+	opts := specsync.SaveOptions{Dir: cwd, Message: "park: " + *cm.message, Ways: ways, Push: *cm.push,
+		PushToRequest: *cm.pushToRequest, OpenRequest: openRequestFor(""), DryRun: *cm.dryRun, Add: cm.add, Allow: cm.allow}
+	res, err := specsync.Save(ctx, opts)
+	if err != nil && !res.Committed && strings.Contains(err.Error(), "nothing to commit") {
+		fmt.Println("specsync: no openspec/ here, and nothing to commit, so the note was not recorded")
+		return nil
+	}
+	if err != nil && !res.Committed {
+		return err
+	}
+	if *cm.dryRun {
+		fmt.Printf("DRY RUN — no openspec/ here: would save with the note in the commit message only\n")
+		return nil
+	}
+	fmt.Println("specsync: no openspec/ here: the note is in the commit message only, no stage was set")
+	printSave(res, false, false, *cm.push)
 	return err
 }
 

@@ -30,8 +30,8 @@ func (*prBodyCmd) Spec() Spec {
 		Group:    GroupReview,
 		Summary:  "Generate the correct PR body fragment for a change.",
 		Workflow: AgentCommandWorkflow{Position: "implementation", RelatedBefore: []string{"changes"}},
-		Required: []string{"change"},
 		Safety: []string{
+			"Without -change it uses the change the branch belongs to; with none, or no openspec/, it says so and exits 0. A -change that is not found fails",
 			"Always include the output in your PR body",
 			"Part of or Closes depends on task completion",
 		},
@@ -44,7 +44,7 @@ func (*prBodyCmd) Spec() Spec {
 
 func (cm *prBodyCmd) Flags(fs *flag.FlagSet) {
 	cm.openspec, cm.storeFlag = addRootFlags(fs)
-	cm.change = fs.String("change", "", "change slug (required)")
+	cm.change = fs.String("change", "", "change slug (default: the change the current branch belongs to)")
 	cm.bodyFile = fs.String("body-file", "", "file whose contents are merged after the reference line")
 	cm.repo = fs.String("repo", "", "target repo as owner/name (default: auto-detect from git remote)")
 	cm.template = fs.Bool("template", false, "render a short body (Summary, Changes, Review focus, Size, Verification, Closes) from the change and the repo's pull request template")
@@ -61,13 +61,29 @@ func (cm *prBodyCmd) run(args []string) {
 	_ = fs.Parse(args)
 	checkArgs(fs, args, 0)
 
-	if *change == "" {
-		fail(fmt.Errorf("pr-body: -change <slug> is required"))
-	}
 	if *cm.template && *bodyFile != "" {
 		fail(fmt.Errorf("pr-body: -template renders the whole body; it cannot be combined with -body-file"))
 	}
 
+	if *change == "" {
+		cwd, _ := os.Getwd()
+		if m := matchedChange(context.Background(), fs, openspec, storeFlag, cwd, "HEAD"); m != nil {
+			*change = m.Slug
+		} else {
+			fmt.Fprintln(os.Stderr, "pr-body: there is no change for this branch, so there is no reference line")
+			if *bodyFile != "" {
+				b, err := os.ReadFile(*bodyFile)
+				if err != nil {
+					fail(err)
+				}
+				fmt.Println(strings.TrimSpace(string(b)))
+			}
+			return
+		}
+	}
+	if noOpenspec(resolveRootUnchecked(fs, openspec, storeFlag)) {
+		fail(fmt.Errorf("pr-body: change %q not found: there is no openspec/ here", *change))
+	}
 	resolved := resolveRoot(fs, openspec, storeFlag)
 	abs := resolved.Dir
 

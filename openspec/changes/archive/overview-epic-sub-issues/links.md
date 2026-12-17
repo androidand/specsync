@@ -1,0 +1,2 @@
+- androidand/specsync#2
+- androidand/specsync#187
