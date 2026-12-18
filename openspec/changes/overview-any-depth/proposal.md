@@ -2,12 +2,14 @@
 
 ## Why
 
-- `overview` finds clones only two levels below its root, so a folder holding several workspaces misses clones.
+- `overview` finds clones only two levels below a root, so a folder holding several workspaces misses clones.
 - `overview -json` drops the relations it already computes, so a tool ordering the work must rebuild them.
 
 ## What Changes
 
-- Discovery walks every level below each root. It skips hidden folders and `node_modules`.
+- Discovery walks every level below a root given by `-root` or `SPECSYNC_ROOTS`; the default root (which may be the
+  home folder) stays two levels deep. It skips hidden folders, `node_modules`, `vendor` and `Library` unless that
+  folder is itself a clone.
 - It stops at any `.git` entry: a clone is listed, a linked worktree is found through its clone.
 - `overview -json` carries `edges`: the relations of the listed rows, each `{from, to, kind, source}`.
 
@@ -19,4 +21,4 @@
 
 ## Release Notes
 
-`overview` and `cleanup` find clones at any depth, and `overview -json` lists the edges between its rows.
+`overview` and `cleanup` find clones at any depth below a named root, and `overview -json` lists the edges between its rows.
