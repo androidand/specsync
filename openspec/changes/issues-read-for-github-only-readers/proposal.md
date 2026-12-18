@@ -27,3 +27,8 @@ written for specsync users:
 ## Non-goals
 
 - Two-way merging of free text. A changed body is surfaced and pulled, not merged automatically.
+
+## Release note
+
+Synced issues now open with the proposal, link the changes they name, and are never overwritten
+over text a teammate edited on GitHub: sync stops and `specsync pull -issue N` reads the edit in.

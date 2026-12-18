@@ -1218,14 +1218,23 @@ WorkItem                          ->  issue       (via a pluggable provider)
   comment up to date on every re-sync; if design.md later shrinks back under
   the limit, sync moves it back into the body and marks the old comment
   stale rather than deleting it.
-- **Collapsed by default** — a synced issue shows title and task checklist
-  first: the Proposal, Original ask, Design notes, and Discoveries sections
-  render inside native `<details>` blocks, collapsed in GitHub's UI. Nothing
-  is removed — each is one click away — and pull recovers their content via
-  an HTML-comment marker inside the block, independent of the visible
-  label, so re-labeling a section doesn't break round-tripping. A design
-  notes section that has overflowed to a linked comment (above) has no
-  marker of its own — its content lives in the comment, not the body.
+- **Proposal first, history folded** — a synced issue opens with the proposal as
+  plain text, then the task list. Original ask, Design notes and Discoveries
+  render inside native `<details>` blocks, collapsed in GitHub's UI; nothing is
+  removed. Pull recovers each through an HTML-comment marker, and still reads
+  the folded proposal older versions wrote. A design notes section that has
+  overflowed to a linked comment (above) has no marker of its own: its content
+  lives in the comment, not the body.
+- **Links that work for people without specsync** — a backticked change slug
+  that has an issue becomes a link to it, and `owner/repo #N` is written
+  `owner/repo#N`. Pull turns the slug links back into bare slugs.
+  `specsync lint -change <slug>` flags a slug whose change has no issue yet and
+  a cross-repository `#N` that would not link.
+- **GitHub edits are not overwritten** — each sync records a fingerprint of the
+  body it wrote (checkbox state, line endings and the identity marker do not
+  count). If the issue text changed since, sync skips that change and says so;
+  `specsync pull -issue N` reads the edit into the change, then sync proceeds.
+  `-force` overwrites it anyway.
 - **Stage** — derived automatically: `active` while any task is unchecked,
   `complete` once every task is checked (before archiving), and `archived`
   once the change moves under `changes/archive/`. Add `-close-completed` to
