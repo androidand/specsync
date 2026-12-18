@@ -760,6 +760,9 @@ func dryRunner(ctx context.Context, args ...string) (string, error) {
 		}
 		inline = append(inline, args[i])
 	}
+	if len(args) >= 4 && args[0] == "api" && args[1] == "-X" && args[2] == "PATCH" && strings.HasSuffix(args[3], "/issues/0") {
+		return "", nil // the placeholder a dry run's new issue has: nothing to preview
+	}
 	fmt.Println("  $ gh " + shellJoin(inline))
 	if body != "" {
 		fmt.Println("    ┌─ issue body ──────────────")

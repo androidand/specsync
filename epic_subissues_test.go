@@ -545,3 +545,35 @@ func TestAddRelatedSectionEndsOnlyAtHeadings(t *testing.T) {
 		t.Errorf("got %q\nwant %q", got, want)
 	}
 }
+
+func TestEpic_DryRunReportsChildItCannotCheck(t *testing.T) {
+	p := newNestingEpicProvider("org/app")
+	p.seed("12", "Child", "child body", nil)
+	p.seed("14", "Other", "other body", nil)
+	p.readErr = fmt.Errorf("could not resolve to an Issue")
+	opts := epicSubIssueOpts(t, p, "org/app#12", "org/app#14")
+	opts.DryRun = true
+
+	res, err := Epic(context.Background(), opts)
+	if err == nil || !strings.Contains(err.Error(), "2 child(ren) could not be checked") {
+		t.Fatalf("a dry run that could not check children must fail, got %v", err)
+	}
+	for _, c := range res.Children {
+		if c.SubIssue != "" || !strings.Contains(c.CannotCheck, "could not resolve") {
+			t.Errorf("child = %+v, want cannot-check and no would-attach", c)
+		}
+	}
+	if got := res.Summary(); got != "0 attachable, 0 already attached, 0 related, 2 cannot check" {
+		t.Errorf("summary = %q", got)
+	}
+}
+
+func TestEpicResult_SummaryCountsWhatWasChecked(t *testing.T) {
+	res := &EpicResult{Children: []EpicChildResult{
+		{SubIssue: "would attach"}, {SubIssue: "would attach"}, {SubIssue: "already attached"},
+		{Fallback: "already a sub-issue of x"}, {CannotCheck: "boom"},
+	}}
+	if got := res.Summary(); got != "2 attachable, 1 already attached, 1 related, 1 cannot check" {
+		t.Errorf("summary = %q", got)
+	}
+}

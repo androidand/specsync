@@ -66,6 +66,9 @@ type EpicChildResult struct {
 	// has sub-issues: the tracker refused to nest it, or it already has
 	// another parent, which specsync never changes.
 	Fallback string
+	// CannotCheck is why a dry run could not read the child's parent: the
+	// reason a real run would fail on it. It is never "would attach".
+	CannotCheck string
 }
 
 // EpicResult reports what an epic run did.
@@ -81,6 +84,24 @@ type EpicResult struct {
 	// Type is the issue type a new epic was (or, on a dry run, would be)
 	// given; "" when the repo does not offer the mapped type or refused it.
 	Type string
+}
+
+// Summary counts what a run checked, for the dry-run report.
+func (r *EpicResult) Summary() string {
+	var attachable, attached, related, cannot int
+	for _, c := range r.Children {
+		switch {
+		case c.CannotCheck != "":
+			cannot++
+		case c.SubIssue == "already attached":
+			attached++
+		case c.SubIssue != "":
+			attachable++
+		case c.Fallback != "":
+			related++
+		}
+	}
+	return fmt.Sprintf("%d attachable, %d already attached, %d related, %d cannot check", attachable, attached, related, cannot)
 }
 
 // Epic creates or converges an epic coordination issue and wires every
@@ -187,6 +208,7 @@ func Epic(ctx context.Context, opts EpicOptions) (*EpicResult, error) {
 
 	result := &EpicResult{Created: epicRef == nil, Children: children}
 	var failed []string
+	unchecked := 0
 	// nest attaches each child to epic as a sub-issue and returns the
 	// children that fall back to a "## Related" link: one that already has
 	// another parent (never moved) or that the tracker refuses to nest. Any
@@ -202,7 +224,8 @@ func Epic(ctx context.Context, opts EpicOptions) (*EpicResult, error) {
 				r.Fallback = "this tracker has no sub-issues"
 				related = append(related, c.Ref)
 			case err != nil && opts.DryRun:
-				r.SubIssue = "would attach"
+				r.CannotCheck = err.Error()
+				unchecked++
 			case err != nil:
 				failed = append(failed, fmt.Sprintf("%s: read its parent: %v", c.Ref.URL, err))
 			case sameIssueURL(parent, epic.URL):
@@ -275,6 +298,9 @@ func Epic(ctx context.Context, opts EpicOptions) (*EpicResult, error) {
 			return result, fmt.Errorf("wire child %s to epic: %w", c.Ref.URL, err)
 		}
 		result.Children[i].Ref = updated
+	}
+	if unchecked > 0 {
+		return result, fmt.Errorf("%d child(ren) could not be checked", unchecked)
 	}
 	if len(failed) > 0 {
 		kept := ""

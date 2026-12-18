@@ -126,7 +126,11 @@ func (cm *epicCmd) run(args []string) {
 	if res.Created {
 		verb = "created"
 	}
-	fmt.Printf("epic     %-8s %s\n", verb, res.Ref.URL)
+	if res.Created && *dryRun {
+		fmt.Printf("epic     %-8s no issue exists yet\n", "NEW")
+	} else {
+		fmt.Printf("epic     %-8s %s\n", verb, res.Ref.URL)
+	}
 	if res.Type != "" {
 		fmt.Printf("  type     %s\n", res.Type)
 	}
@@ -139,12 +143,17 @@ func (cm *epicCmd) run(args []string) {
 			note = " (synced)"
 		}
 		switch {
+		case c.CannotCheck != "":
+			note += " (cannot check: " + c.CannotCheck + ")"
 		case c.SubIssue != "":
 			note += " (sub-issue: " + c.SubIssue + ")"
 		case c.Fallback != "":
 			note += " (listed under Related instead: " + c.Fallback + ")"
 		}
 		fmt.Printf("  child  %s%s\n", c.Ref.URL, note)
+	}
+	if *dryRun {
+		fmt.Println("specsync epic: " + res.Summary())
 	}
 	if err != nil {
 		fail(err) // after the report, so what did get wired is shown
