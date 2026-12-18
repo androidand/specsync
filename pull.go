@@ -383,6 +383,9 @@ func Pull(ctx context.Context, opts PullOptions) (PullResult, error) {
 	if err := saveRef(res.Dir, opts.Provider.Name(), ref); err != nil {
 		return PullResult{}, err
 	}
+	if err := saveBodyHash(res.Dir, opts.Provider.Name(), item.Body); err != nil {
+		return PullResult{}, fmt.Errorf("record the pulled issue body: %w", err)
+	}
 	// The pulled issue is no longer an idea: drop the stage:intake label `idea` set. stage:active is not
 	// added here; a sync with -labels adds the stage, and without it nothing would ever remove it.
 	if la, ok := opts.Provider.(LabelApplier); ok {

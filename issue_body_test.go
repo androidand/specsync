@@ -1,6 +1,8 @@
 package specsync
 
 import (
+	"context"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -28,5 +30,68 @@ func TestSplitBodyReadsUnfoldedAndFoldedProposal(t *testing.T) {
 	prop, _, _, _, _, _ = splitBody(folded, "T")
 	if !strings.Contains(prop, "Old.") {
 		t.Fatalf("folded proposal lost: %q", prop)
+	}
+}
+
+func TestFingerprintIgnoresCheckboxesMarkerAndLineEndings(t *testing.T) {
+	a := marker("x") + "\n\n## Tasks\n\n- [ ] one\n- [x] two\n"
+	b := "## Tasks\r\n\r\n- [x] one\r\n- [ ] two\r\n"
+	if bodyFingerprint(a) != bodyFingerprint(b) {
+		t.Fatal("checkbox state, marker and CRLF must not change the fingerprint")
+	}
+	if bodyFingerprint(a) == bodyFingerprint(a+"\nnew sentence\n") {
+		t.Fatal("a text edit must change the fingerprint")
+	}
+}
+
+type editedBodyProvider struct {
+	boardCapturingProvider
+	remote string
+	pushed int
+}
+
+func (p *editedBodyProvider) Get(context.Context, string) (FetchedItem, error) {
+	return FetchedItem{ID: "1", Body: p.remote}, nil
+}
+func (p *editedBodyProvider) Push(context.Context, WorkItem, *Ref) (Ref, error) {
+	p.pushed++
+	return p.ref, nil
+}
+
+func TestSyncStopsWhenTheIssueBodyWasEditedOnGitHub(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "changes", "c1")
+	mustWrite(t, filepath.Join(dir, "proposal.md"), "# C1\n\nWhy.\n")
+	prov := &editedBodyProvider{boardCapturingProvider: boardCapturingProvider{ref: Ref{Provider: "github", ID: "1", URL: "https://github.com/acme/app/issues/1"}}}
+	opts := Options{OpenSpecDir: root, Provider: prov}
+
+	if _, err := Sync(context.Background(), opts); err != nil {
+		t.Fatal(err)
+	}
+	written := WorkItemFor(Change{Slug: "c1", Title: "C1", Body: "# C1\n\nWhy.\n"}, false).Body
+
+	prov.remote = marker("c1") + "\n\n" + written
+	prov.pushed = 0
+	if _, err := Sync(context.Background(), opts); err != nil || prov.pushed != 1 {
+		t.Fatalf("unedited body must sync: err=%v pushed=%d", err, prov.pushed)
+	}
+
+	prov.remote = marker("c1") + "\n\n" + written + "\nA teammate added this.\n"
+	prov.pushed = 0
+	res, err := Sync(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prov.pushed != 0 {
+		t.Fatal("edited body must not be overwritten")
+	}
+	note := res.Items[0].Providers[0].Skipped
+	if !strings.Contains(note, "specsync pull -issue 1") {
+		t.Fatalf("note = %q", note)
+	}
+
+	opts.Force = true
+	if _, err := Sync(context.Background(), opts); err != nil || prov.pushed != 1 {
+		t.Fatalf("-force must overwrite: err=%v pushed=%d", err, prov.pushed)
 	}
 }

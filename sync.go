@@ -297,6 +297,16 @@ func Sync(ctx context.Context, opts Options) (Result, error) {
 					}
 				}
 			}
+			if !opts.Force && !opts.DryRun && existingPtr != nil {
+				if note := editedBodyNote(ctx, prov, c.Dir, c.Slug, existingPtr); note != "" {
+					providerResults = append(providerResults, ProviderResult{
+						ProviderName: prov.Name(),
+						Slug:         c.Slug,
+						Skipped:      note,
+					})
+					continue
+				}
+			}
 			ref, perr := prov.Push(ctx, item, existingPtr)
 			if note := archivedClosedDuplicatesNote(c, perr); note != "" {
 				providerResults = append(providerResults, ProviderResult{
@@ -360,6 +370,9 @@ func Sync(ctx context.Context, opts Options) (Result, error) {
 						Error:        err,
 					})
 					continue
+				}
+				if err := saveBodyHash(c.Dir, key, item.Body); err != nil {
+					fmt.Fprintf(os.Stderr, "specsync: warning: could not record the issue body for %s: %v\n", c.Slug, err)
 				}
 			}
 
