@@ -457,6 +457,7 @@ func extractSection(body, id string) (content, remainder string, found bool) {
 // yields an empty designNotes here — callers needing the overflowed content
 // use the comment-reading path (ReadDesignNotesComment) instead.
 func splitBody(body, title string) (proposal, tasks string, relatedURLs []string, originalAsk, designNotes, discoveries string) {
+	body = unlinkChangeRefs(body)
 	propNew, body, haveProp := extractSection(body, "proposal")
 	askNew, body, haveAsk := extractSection(body, "original-ask")
 	designNew, body, haveDesign := extractSection(body, "design-notes")

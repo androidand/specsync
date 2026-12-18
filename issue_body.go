@@ -85,3 +85,90 @@ func editedBodyNote(ctx context.Context, prov WorkProvider, changeDir, slug stri
 	}
 	return fmt.Sprintf("the issue text was edited on %s since the last sync, so it was not overwritten; run `specsync pull -issue %s` to read the edit into the change, or sync with -force to overwrite it", prov.Name(), ref.ID)
 }
+
+var (
+	slugInBackticks = regexp.MustCompile("`([a-z0-9][a-z0-9-]*)`")
+	renderedRef     = regexp.MustCompile("\\[`([a-z0-9][a-z0-9-]*)`\\]\\([^)\\s]+\\)<!-- specsync:ref -->")
+	crossRepoRef    = regexp.MustCompile(`\b([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(?:\s+|:)#(\d+)\b`)
+)
+
+// mapOutsideCode applies f to every line of text that is outside fenced code
+// blocks, passing it the segments between inline code spans.
+func mapOutsideCode(text string, f func(line string) string) string {
+	lines := strings.Split(text, "\n")
+	fenced := false
+	for i, l := range lines {
+		if strings.HasPrefix(strings.TrimSpace(l), "```") {
+			fenced = !fenced
+			continue
+		}
+		if !fenced {
+			lines[i] = f(l)
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// linkChangeRefs renders a backticked slug naming another change that has an
+// issue as a link to it, so a reader who never runs specsync can follow it.
+// refs maps slug to issue URL. Fenced code is left alone; self is not linked.
+// The trailing comment lets splitBody restore the bare slug on pull.
+func linkChangeRefs(body, self string, refs map[string]string) string {
+	if len(refs) == 0 {
+		return body
+	}
+	return mapOutsideCode(body, func(line string) string {
+		idx := slugInBackticks.FindAllStringSubmatchIndex(line, -1)
+		if len(idx) == 0 {
+			return line
+		}
+		var b strings.Builder
+		last := 0
+		for _, m := range idx {
+			slug := line[m[2]:m[3]]
+			url, ok := refs[slug]
+			if !ok || slug == self || url == "" || (m[0] > 0 && line[m[0]-1] == '[') {
+				continue
+			}
+			b.WriteString(line[last:m[0]])
+			b.WriteString("[`" + slug + "`](" + url + ")<!-- specsync:ref -->")
+			last = m[1]
+		}
+		b.WriteString(line[last:])
+		return b.String()
+	})
+}
+
+// unlinkChangeRefs reverses linkChangeRefs.
+func unlinkChangeRefs(body string) string {
+	return renderedRef.ReplaceAllString(body, "`$1`")
+}
+
+// qualifyCrossRepoRefs writes "owner/repo #N" and "owner/repo:#N" as
+// "owner/repo#N", the form GitHub links across repositories. Inline code and
+// fenced blocks are left alone.
+func qualifyCrossRepoRefs(body string) string {
+	return mapOutsideCode(body, func(line string) string {
+		parts := strings.Split(line, "`")
+		for i := 0; i < len(parts); i += 2 {
+			parts[i] = crossRepoRef.ReplaceAllString(parts[i], "$1#$2")
+		}
+		return strings.Join(parts, "`")
+	})
+}
+
+// changeIssueURLs maps the slug of every other change to its issue URL for
+// provider key, from the ref caches. A change with no synced issue is absent.
+func changeIssueURLs(changes []Change, key string) map[string]string {
+	out := map[string]string{}
+	for _, c := range changes {
+		refs, err := LoadRefs(c.Dir)
+		if err != nil {
+			continue
+		}
+		if r, ok := refs[key]; ok && strings.HasPrefix(r.URL, "http") {
+			out[c.Slug] = r.URL
+		}
+	}
+	return out
+}

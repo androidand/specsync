@@ -95,3 +95,32 @@ func TestSyncStopsWhenTheIssueBodyWasEditedOnGitHub(t *testing.T) {
 		t.Fatalf("-force must overwrite: err=%v pushed=%d", err, prov.pushed)
 	}
 }
+
+func TestLinkChangeRefsLinksKnownSlugsOnly(t *testing.T) {
+	refs := map[string]string{"other-change": "https://github.com/acme/app/issues/7", "self": "https://github.com/acme/app/issues/1"}
+	in := "Out of scope: `other-change`, `unknown-thing` and `self`.\n\n```\n`other-change`\n```\n"
+	got := linkChangeRefs(in, "self", refs)
+	want := "Out of scope: [`other-change`](https://github.com/acme/app/issues/7)<!-- specsync:ref -->, `unknown-thing` and `self`.\n\n```\n`other-change`\n```\n"
+	if got != want {
+		t.Fatalf("got %q", got)
+	}
+	if linkChangeRefs(got, "self", refs) != got {
+		t.Fatal("linking must be idempotent")
+	}
+}
+
+func TestQualifyCrossRepoRefs(t *testing.T) {
+	in := "See acme/app #12 and acme/app:#13, but `acme/app #14` and plain #15 stay."
+	want := "See acme/app#12 and acme/app#13, but `acme/app #14` and plain #15 stay."
+	if got := qualifyCrossRepoRefs(in); got != want {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestSplitBodyUnlinksChangeRefs(t *testing.T) {
+	body := "<!-- specsync:section=proposal -->\n\nSee [`other-change`](https://github.com/acme/app/issues/7)<!-- specsync:ref --> and [docs](https://x.test).\n\n<!-- specsync:end=proposal -->"
+	prop, _, _, _, _, _ := splitBody(body, "T")
+	if !strings.Contains(prop, "See `other-change` and [docs](https://x.test).") {
+		t.Fatalf("prop = %q", prop)
+	}
+}

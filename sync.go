@@ -271,6 +271,7 @@ func Sync(ctx context.Context, opts Options) (Result, error) {
 			}
 
 			item := WorkItemFor(c, opts.CloseCompleted)
+			item.Body = qualifyCrossRepoRefs(linkChangeRefs(item.Body, c.Slug, changeIssueURLs(changes, key)))
 			item.ManagedLabels = opts.Labels
 			item.Force = opts.Force
 			item.CloseReason, item.DuplicateOf, item.CloseComment = opts.CloseReason, opts.DuplicateOf, opts.CloseComment
