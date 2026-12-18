@@ -12,6 +12,10 @@ import (
 // WorkspaceEnv names the environment variable that lists workspace roots.
 const WorkspaceEnv = "SPECSYNC_ROOTS"
 
+// defaultRootDepth bounds the search under a root nobody named, which may be
+// the home folder.
+const defaultRootDepth = 2
+
 // WorkspaceOptions says where to look. Roots come from Roots, else
 // SPECSYNC_ROOTS, else the folder that holds the current clone.
 type WorkspaceOptions struct {
@@ -84,8 +88,10 @@ func DiscoverWorkspace(ctx context.Context, opts WorkspaceOptions) (*Workspace, 
 			}
 		}
 	}
+	depth := -1
 	if len(roots) == 0 {
 		roots = []string{defaultRoot(ctx, opts)}
+		depth = defaultRootDepth
 	}
 	seenRoot := map[string]bool{}
 	for _, r := range roots {
@@ -99,7 +105,7 @@ func DiscoverWorkspace(ctx context.Context, opts WorkspaceOptions) (*Workspace, 
 
 	seen := map[string]bool{}
 	for _, root := range ws.Roots {
-		for _, path := range findClones(root) {
+		for _, path := range findClones(root, depth) {
 			real := resolved(path)
 			if seen[real] {
 				continue
@@ -144,15 +150,19 @@ func defaultRoot(ctx context.Context, opts WorkspaceOptions) string {
 	return filepath.Dir(filepath.Dir(common))
 }
 
-// findClones returns the main clones at or under root, at any depth. It skips
-// hidden folders and node_modules, and stops at any .git entry: a main clone
-// (.git directory) is returned, a linked worktree (.git file) is found through
-// its clone instead.
-func findClones(root string) []string {
+// findClones returns the main clones at or under root, depth levels down, or at
+// any depth when depth is negative. It skips hidden folders, node_modules,
+// vendor and Library, and stops at any .git entry: a main clone (.git
+// directory) is returned, a linked worktree (.git file) is found through its
+// clone instead.
+func findClones(root string, depth int) []string {
 	if info, err := os.Stat(filepath.Join(root, ".git")); err == nil {
 		if info.IsDir() {
 			return []string{root}
 		}
+		return nil
+	}
+	if depth == 0 {
 		return nil
 	}
 	entries, err := os.ReadDir(root)
@@ -162,13 +172,15 @@ func findClones(root string) []string {
 	var out []string
 	for _, e := range entries {
 		name := e.Name()
-		if !e.IsDir() || strings.HasPrefix(name, ".") || name == "node_modules" {
+		if !e.IsDir() || strings.HasPrefix(name, ".") || skipDirs[name] {
 			continue
 		}
-		out = append(out, findClones(filepath.Join(root, name))...)
+		out = append(out, findClones(filepath.Join(root, name), depth-1)...)
 	}
 	return out
 }
+
+var skipDirs = map[string]bool{"node_modules": true, "vendor": true, "Library": true}
 
 func gitCommonDirReal(ctx context.Context, dir string) (string, error) {
 	out, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--path-format=absolute", "--git-common-dir").Output()

@@ -48,6 +48,8 @@ func TestDiscoverWorkspace_FindsClonesWorktreesAndMapsOrigins(t *testing.T) {
 	deep := filepath.Join(root, "a", "b", "c", "deep")
 	gitRepo(t, deep, "https://github.com/acme/deep.git")
 	gitRepo(t, filepath.Join(root, "a", "node_modules", "dep"), "https://github.com/acme/dep.git")
+	gitRepo(t, filepath.Join(root, "a", "vendor", "lib"), "https://github.com/acme/lib.git")
+	gitRepo(t, filepath.Join(root, "Library", "app"), "https://github.com/acme/app.git")
 	if err := os.MkdirAll(filepath.Join(api, "openspec", "changes"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +70,7 @@ func TestDiscoverWorkspace_FindsClonesWorktreesAndMapsOrigins(t *testing.T) {
 		byPath[c.Path] = c
 	}
 	if want := []string{deep, api, web, noOrigin}; !reflect.DeepEqual(paths, sortedCopy(want)) {
-		t.Fatalf("clones = %v, want %v (any depth, nothing under node_modules or a linked worktree)", paths, want)
+		t.Fatalf("clones = %v, want %v (any depth, nothing under node_modules, vendor, Library or a linked worktree)", paths, want)
 	}
 	if len(byPath[api].Worktrees) != 3 {
 		t.Fatalf("api lists its main checkout and both worktrees once: %+v", byPath[api].Worktrees)
@@ -145,6 +147,7 @@ func TestDiscoverWorkspace_DefaultRootFromALinkedWorktree(t *testing.T) {
 	main := filepath.Join(parent, "api")
 	gitRepo(t, main, "https://github.com/acme/api.git")
 	gitRepo(t, filepath.Join(parent, "web"), "https://github.com/acme/web.git")
+	gitRepo(t, filepath.Join(parent, "a", "b", "c", "deep"), "https://github.com/acme/deep.git")
 	wt := filepath.Join(t.TempDir(), "wt")
 	gitIn2(t, main, "worktree", "add", "-q", "-b", "feat/y", wt)
 	ws, err := DiscoverWorkspace(context.Background(), WorkspaceOptions{Cwd: wt, getenv: func(string) string { return "" }})
@@ -152,6 +155,6 @@ func TestDiscoverWorkspace_DefaultRootFromALinkedWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(ws.Clones) != 2 {
-		t.Fatalf("running in a linked worktree must still use the main clone's parent folder: %+v", ws.Roots)
+		t.Fatalf("the default root is the main clone's parent, searched two levels down: %+v", ws.Clones)
 	}
 }

@@ -32,7 +32,7 @@ func (*overviewCmd) Spec() Spec {
 		Workflow: AgentCommandWorkflow{Position: "planning", RelatedBefore: []string{"status"}, RelatedAfter: []string{"status"}},
 		Safety: []string{
 			"Never modifies a clone, worktree, index, ref or the tracker; it may write a short-lived request cache outside the repo",
-			"Looks only under the roots (-root, SPECSYNC_ROOTS, or the folder holding the current clone), at any depth, skipping hidden folders and node_modules; nothing is remembered",
+			"Looks only under the roots (-root or SPECSYNC_ROOTS at any depth, else the folder holding the current clone two levels deep), skipping hidden folders, node_modules, vendor and Library; nothing is remembered",
 			"With -epic owner/repo#N, a repository whose tracker calls fail marks only its own rows incomplete and is named once under the output",
 		},
 		Examples: []string{
