@@ -417,6 +417,12 @@ func extractSection(body, id string) (content, remainder string, found bool) {
 	if mi < 0 {
 		return "", body, false
 	}
+	endMarker := "<!-- specsync:end=" + id + " -->"
+	if ei := strings.Index(body[mi:], endMarker); ei >= 0 && !strings.Contains(body[mi:mi+ei], "</details>") {
+		end := mi + ei
+		content = strings.TrimSpace(body[mi+len(marker) : end])
+		return content, body[:mi] + body[end+len(endMarker):], true
+	}
 	open := strings.LastIndex(body[:mi], "<details>")
 	if open < 0 {
 		open = mi

@@ -495,6 +495,14 @@ func wrapSection(label, sectionID, content string) string {
 		sectionID + " -->\n\n" + strings.TrimSpace(content) + "\n\n</details>"
 }
 
+// wrapOpenSection renders the proposal as plain, unfolded text between two
+// HTML comments, so a reader sees the why and what first and pull can still
+// find where it ends.
+func wrapOpenSection(sectionID, content string) string {
+	return "<!-- specsync:section=" + sectionID + " -->\n\n" + strings.TrimSpace(content) +
+		"\n\n<!-- specsync:end=" + sectionID + " -->"
+}
+
 // stripLeadingH1 removes a proposal's leading "# Title" line (and the blank
 // line after it), if present. WorkItem.Title already carries the title as
 // the issue title, so repeating it inside the (now collapsed) proposal
@@ -531,7 +539,7 @@ func stripLeadingH1(body string) string {
 // Plan changes, and dependency sections stay visible: they're what a reader
 // actually comes to the issue for.
 func WorkItemFor(c Change, closeCompleted bool) WorkItem {
-	body := wrapSection("Proposal", "proposal", stripLeadingH1(c.Body))
+	body := wrapOpenSection("proposal", stripLeadingH1(c.Body))
 	if strings.TrimSpace(c.OriginalAsk) != "" {
 		body = body + "\n\n" + wrapSection("Original ask", "original-ask", c.OriginalAsk)
 	}
