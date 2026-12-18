@@ -124,3 +124,15 @@ func TestSplitBodyUnlinksChangeRefs(t *testing.T) {
 		t.Fatalf("prop = %q", prop)
 	}
 }
+
+func TestLintReferences(t *testing.T) {
+	known := map[string]string{"synced": "https://github.com/acme/app/issues/7", "not-synced": ""}
+	text := "Needs `synced` and `not-synced`, `plain-code` and acme/app #12.\n\n```\n`not-synced`\n```\n"
+	got := LintReferences(text, known)
+	if rules(got) != "unlinked-change,cross-repo-ref" {
+		t.Fatalf("got %+v", got)
+	}
+	if got[0].Line != 1 || !strings.Contains(got[0].Message, "not-synced") || got[1].Suggestion != "acme/app#12" {
+		t.Fatalf("got %+v", got)
+	}
+}

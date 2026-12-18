@@ -106,6 +106,7 @@ func (cm *lintCmd) Run(_ context.Context, args []string) error {
 
 	repoRoot := textRepoRoot(nil)
 	var change *specsync.Change
+	var known map[string]string
 	if *cm.change != "" {
 		resolved := resolveRoot(fs, cm.openspec, cm.storeFlag)
 		c, err := specsync.LoadChangeBySlug(resolved.Dir, *cm.change)
@@ -114,6 +115,7 @@ func (cm *lintCmd) Run(_ context.Context, args []string) error {
 		}
 		change = c
 		repoRoot = textRepoRoot(&resolved)
+		known = specsync.ChangeIssueURLs(resolved.Dir)
 	}
 	cfg, issues := specsync.LoadWays(repoRoot)
 	if len(issues) > 0 {
@@ -130,6 +132,8 @@ func (cm *lintCmd) Run(_ context.Context, args []string) error {
 	if change != nil {
 		add("title", specsync.LintTitle("issue", change.Title, text))
 		add(filepath.Join(change.Slug, "proposal.md"), specsync.LintDocument("issue", change.Body, text))
+		add(filepath.Join(change.Slug, "proposal.md"), specsync.LintReferences(change.Body, known))
+		add(filepath.Join(change.Slug, "tasks.md"), specsync.LintReferences(change.TasksMarkdown, known))
 	}
 	if titleGiven {
 		add("title", specsync.LintTitle(kind, *cm.title, text))

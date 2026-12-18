@@ -172,3 +172,51 @@ func changeIssueURLs(changes []Change, key string) map[string]string {
 	}
 	return out
 }
+
+// LintReferences flags what a reader who only uses GitHub cannot follow: a
+// backticked slug naming a change that has no issue yet (known maps every
+// change slug to its issue URL, "" when it has none), and a cross-repository
+// "owner/repo #N" that does not link. Fenced code is skipped.
+func LintReferences(text string, known map[string]string) []LintFinding {
+	var out []LintFinding
+	inFence := false
+	for i, l := range strings.Split(text, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(l), "```") {
+			inFence = !inFence
+			continue
+		}
+		if inFence {
+			continue
+		}
+		for _, m := range slugInBackticks.FindAllStringSubmatch(l, -1) {
+			if url, ok := known[m[1]]; ok && url == "" {
+				out = append(out, LintFinding{Line: i + 1, Rule: "unlinked-change", Message: fmt.Sprintf("change %q has no issue yet, so readers on GitHub cannot follow it", m[1]), Suggestion: "sync " + m[1] + " first"})
+			}
+		}
+		for _, m := range crossRepoRef.FindAllStringSubmatch(l, -1) {
+			out = append(out, LintFinding{Line: i + 1, Rule: "cross-repo-ref", Message: fmt.Sprintf("%q does not link on GitHub", m[0]), Suggestion: m[1] + "#" + m[2]})
+		}
+	}
+	return out
+}
+
+// ChangeIssueURLs maps every change slug under openspecDir to the issue URL in
+// its ref cache, "" for a change with none, so lint can tell which slugs link.
+func ChangeIssueURLs(openspecDir string) map[string]string {
+	out := map[string]string{}
+	changes, err := LoadChanges(openspecDir)
+	if err != nil {
+		return out
+	}
+	for _, c := range changes {
+		out[c.Slug] = ""
+		refs, _ := LoadRefs(c.Dir)
+		for _, r := range refs {
+			if strings.HasPrefix(r.URL, "http") {
+				out[c.Slug] = r.URL
+				break
+			}
+		}
+	}
+	return out
+}
