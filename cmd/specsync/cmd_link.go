@@ -20,6 +20,9 @@ type linkCmd struct {
 	storeFlag *string
 	dryRun    *bool
 	repo      *string
+	blockedBy *string
+	blocks    *string
+	related   *string
 }
 
 func init() { Register(&linkCmd{}) }
@@ -32,7 +35,8 @@ func (*linkCmd) Spec() Spec {
 		Mutates:  true,
 		Workflow: AgentCommandWorkflow{Position: "plan", RelatedBefore: []string{"scan", "changes"}, RelatedAfter: []string{"sync"}},
 		Safety: []string{
-			"At least 2 changes required",
+			"At least 2 changes required, or one issue with -blocked-by, -blocks or -related",
+			"-blocked-by / -blocks set the native dependency; an existing one is reported, not an error",
 			"Use -dry-run to preview",
 			"Links are append-only (existing links not removed)",
 		},
@@ -40,6 +44,8 @@ func (*linkCmd) Spec() Spec {
 			"specsync link my-change other-change -dry-run",
 			"specsync link my-change other-change",
 			"specsync link change-a change-b change-c",
+			"specsync link acme/app#12 -blocked-by acme/api#34 -dry-run",
+			"specsync link acme/app#12 -related acme/api#34",
 		},
 	}
 }
@@ -48,6 +54,9 @@ func (cm *linkCmd) Flags(fs *flag.FlagSet) {
 	cm.openspec, cm.storeFlag = addRootFlags(fs)
 	cm.dryRun = fs.Bool("dry-run", false, "show what would change without writing files or calling GitHub")
 	cm.repo = fs.String("repo", "", "repo (owner/name) for bare issue refs")
+	cm.blockedBy = fs.String("blocked-by", "", "set the first issue as blocked by this issue (native dependency; no change needed)")
+	cm.blocks = fs.String("blocks", "", "set the first issue as blocking this issue (native dependency; no change needed)")
+	cm.related = fs.String("related", "", "relate the first issue to this issue (## Related in both; no change needed)")
 }
 
 func (cm *linkCmd) Run(_ context.Context, args []string) error {
@@ -58,10 +67,15 @@ func (cm *linkCmd) Run(_ context.Context, args []string) error {
 func (cm *linkCmd) run(args []string) {
 	fs := flagSetFor(cm)
 	openspec, storeFlag, dryRun, repo := cm.openspec, cm.storeFlag, cm.dryRun, cm.repo
+	args = hoistFlags(fs, args)
 	_ = fs.Parse(args)
 	checkArgs(fs, args, -1)
 
 	args = fs.Args()
+	if *cm.blockedBy != "" || *cm.blocks != "" || *cm.related != "" {
+		cm.linkIssues(fs, args)
+		return
+	}
 	if len(args) < 2 {
 		fail(fmt.Errorf("link: at least 2 arguments required\nusage: specsync link <change1> <change2> [<change3>...]"))
 	}
@@ -175,4 +189,90 @@ func (cm *linkCmd) run(args []string) {
 	}
 
 	fmt.Printf("specsync link: %d specs and %d refs cross-linked\n", len(result.Pairs), len(result.Refs))
+}
+
+// hoistFlags moves flag tokens ahead of positional arguments, so
+// `link a#1 -blocked-by b#2` parses the way it reads.
+func hoistFlags(fs *flag.FlagSet, args []string) []string {
+	boolFlag := map[string]bool{}
+	fs.VisitAll(func(f *flag.Flag) {
+		if bf, ok := f.Value.(interface{ IsBoolFlag() bool }); ok && bf.IsBoolFlag() {
+			boolFlag[f.Name] = true
+		}
+	})
+	var flags, pos []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			pos = append(pos, args[i+1:]...)
+			break
+		}
+		if !strings.HasPrefix(a, "-") || a == "-" {
+			pos = append(pos, a)
+			continue
+		}
+		flags = append(flags, a)
+		name := strings.TrimLeft(a, "-")
+		if strings.Contains(name, "=") || boolFlag[name] || i+1 >= len(args) {
+			continue
+		}
+		i++
+		flags = append(flags, args[i])
+	}
+	return append(flags, pos...)
+}
+
+// linkIssues sets native edges between two tracker issues, with no change.
+func (cm *linkCmd) linkIssues(fs *flag.FlagSet, args []string) {
+	if len(args) != 1 {
+		fail(fmt.Errorf("link: -blocked-by, -blocks and -related take exactly one issue as the first argument\nusage: specsync link <issue> -blocked-by <issue>"))
+	}
+	abs := resolveRoot(fs, cm.openspec, cm.storeFlag).Dir
+	resolve := func(arg string) specsync.Ref {
+		ref, err := specsync.ResolveLinkRef(abs, *cm.repo, arg)
+		if err != nil {
+			fail(err)
+		}
+		return ref
+	}
+	subject := resolve(args[0])
+	opts := specsync.IssueLinkOptions{
+		DryRun: *cm.dryRun,
+		Deps: func(repo string) specsync.IssueDeps {
+			p, _ := makeProvider(repo, false, "github", "").(*specsync.GitHubProvider)
+			if p == nil {
+				return nil
+			}
+			return p
+		},
+		Provider: func(repo string) specsync.WorkProvider { return makeProvider(repo, false, "github", "") },
+	}
+	if *cm.dryRun {
+		fmt.Println("DRY RUN — no issues will be modified")
+	}
+	for _, step := range []struct {
+		kind specsync.IssueLinkKind
+		arg  string
+	}{{specsync.LinkBlockedBy, *cm.blockedBy}, {specsync.LinkBlocks, *cm.blocks}, {specsync.LinkRelated, *cm.related}} {
+		if step.arg == "" {
+			continue
+		}
+		other := resolve(step.arg)
+		out, err := specsync.LinkIssues(context.Background(), opts, subject, step.kind, other)
+		if err != nil {
+			fail(err)
+		}
+		verb := "linked"
+		switch {
+		case out.Already:
+			verb = "already linked"
+		case *cm.dryRun:
+			verb = "would link"
+		}
+		fmt.Printf("  %s  %s %s %s\n", verb, specsyncKey(subject), step.kind, specsyncKey(other))
+	}
+}
+
+func specsyncKey(r specsync.Ref) string {
+	return strings.TrimPrefix(r.Provider, "github:") + "#" + r.ID
 }

@@ -1,0 +1,5 @@
+- [x] 1 Parse issue references as `link` arguments next to change slugs
+- [x] 2 `-blocked-by`, `-blocks` and `-related` between two issues through the provider
+- [x] 3 An existing edge is reported as already linked
+- [x] 4 Overview and topology read native edges between tracker-only issues
+- [x] 5 Tests: two issues with no change are linked once; a re-run changes nothing

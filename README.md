@@ -665,6 +665,16 @@ specsync link -dry-run slug-a slug-b   # preview links.md + Related sections
 specsync link slug-a slug-b            # write links and update both issues
 ```
 
+Issues with no change link too. `-blocked-by` and `-blocks` set GitHub's native
+dependency, `-related` adds `## Related` to both issues. Re-running reports
+"already linked" and changes nothing; `status` shows the edges.
+
+```bash
+specsync link acme/app#12 -blocked-by acme/api#34 -dry-run
+specsync link acme/app#12 -blocked-by acme/api#34
+specsync link acme/app#12 -related acme/api#34
+```
+
 ### `spinoff` — spawn emergent work as a linked sibling
 
 When a discovery doesn't belong in the current change, spin it off into its own

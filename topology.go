@@ -166,6 +166,11 @@ type TopologyOptions struct {
 	// cannot list them, which is silent. The default asks the GitHub provider.
 	changeRequests func(ctx context.Context, repo string) (*ChangeRequestSet, error)
 
+	// nativeBlockedBy reads the tracker's own blocked-by edges for issues, so
+	// an edge set with `link -blocked-by` shows without links.md. nil set means
+	// none are read. The default asks the GitHub provider.
+	nativeBlockedBy func(ctx context.Context, issues []Ref) map[string][]string
+
 	// Sync is the `sync:` config for suggestions; zero means the defaults.
 	Sync SyncConfig
 
@@ -229,6 +234,14 @@ func BuildTopology(ctx context.Context, opts TopologyOptions) (*Topology, error)
 				return nil, err
 			}
 			return &set, nil
+		}
+	}
+	if opts.nativeBlockedBy == nil && !opts.LocalOnly {
+		run := opts.run
+		opts.nativeBlockedBy = func(ctx context.Context, issues []Ref) map[string][]string {
+			return NativeBlockedBy(ctx, func(repo string) IssueDeps {
+				return NewGitHubProviderFuncWithRepo(repo, run)
+			}, issues)
 		}
 	}
 	if opts.localState == nil {
@@ -576,6 +589,14 @@ func BuildTopology(ctx context.Context, opts TopologyOptions) (*Topology, error)
 		}
 		for _, r := range c.Blocks {
 			row.Blocks = append(row.Blocks, refKey(r))
+		}
+		if opts.nativeBlockedBy != nil && !ghDown && len(l.refs) > 0 {
+			_, own := firstRef(l.refs)
+			for _, k := range opts.nativeBlockedBy(ctx, []Ref{own})[refKey(own)] {
+				if !containsString(row.BlockedBy, k) {
+					row.BlockedBy = append(row.BlockedBy, k)
+				}
+			}
 		}
 
 		if branch, path, matched := resolveWorktree(l.store.path, c.Slug, refIssueID(l.refs)); matched {

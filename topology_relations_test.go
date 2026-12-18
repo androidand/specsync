@@ -107,3 +107,15 @@ func TestBuildTopology_StoreWithoutOpenspecStillListsUnlinkedWork(t *testing.T) 
 		}
 	}
 }
+
+func TestBuildTopology_ReadsNativeBlockedByEdges(t *testing.T) {
+	opts, _ := relationsFixture(t)
+	opts.nativeBlockedBy = func(_ context.Context, issues []Ref) map[string][]string {
+		return map[string][]string{refKey(issues[0]): {"acme/web#2", "acme/ops#9"}}
+	}
+	topo, _ := BuildTopology(context.Background(), opts)
+	row := topo.Changes[0]
+	if len(row.BlockedBy) != 2 || row.BlockedBy[0] != "acme/web#2" || row.BlockedBy[1] != "acme/ops#9" {
+		t.Fatalf("links.md edge kept once, native edge added: %v", row.BlockedBy)
+	}
+}

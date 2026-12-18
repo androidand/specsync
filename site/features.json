@@ -131,6 +131,12 @@
   {
     "group": "collaborate",
     "icon": "idempotent",
+    "title": "Link issues without a change",
+    "body": "<code>specsync link acme/app#12 -blocked-by acme/api#34</code> sets GitHub's native dependency between two issues that have no local change; <code>-blocks</code> is the inverse and <code>-related</code> adds <code>## Related</code> to both. A link that already exists is reported, not repeated, and <code>status</code> shows the edge."
+  },
+  {
+    "group": "collaborate",
+    "icon": "idempotent",
     "title": "GitHub issue types",
     "body": "New epics get the <code>Epic</code> issue type and <code>spinoff -kind bug|task|followup</code> issues get <code>Bug</code> or <code>Task</code>, when the repo offers exactly that type. No guessing: a repo without the type gets no type, the kind label only with <code>-labels</code>, and <code>issue_types:</code> in <code>openspec/specsync.yml</code> maps kinds to your own types or turns them off. Existing issues are never changed."
   },

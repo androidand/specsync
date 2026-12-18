@@ -1079,6 +1079,20 @@
       },
       "flags": [
         {
+          "name": "blocked-by",
+          "type": "string",
+          "required": false,
+          "default": "",
+          "description": "set the first issue as blocked by this issue (native dependency; no change needed)"
+        },
+        {
+          "name": "blocks",
+          "type": "string",
+          "required": false,
+          "default": "",
+          "description": "set the first issue as blocking this issue (native dependency; no change needed)"
+        },
+        {
           "name": "dry-run",
           "type": "boolean",
           "required": false,
@@ -1091,6 +1105,13 @@
           "required": false,
           "default": "openspec",
           "description": "path to the openspec/ directory"
+        },
+        {
+          "name": "related",
+          "type": "string",
+          "required": false,
+          "default": "",
+          "description": "relate the first issue to this issue (## Related in both; no change needed)"
         },
         {
           "name": "repo",
@@ -1108,14 +1129,17 @@
         }
       ],
       "safety_rules": [
-        "At least 2 changes required",
+        "At least 2 changes required, or one issue with -blocked-by, -blocks or -related",
+        "-blocked-by / -blocks set the native dependency; an existing one is reported, not an error",
         "Use -dry-run to preview",
         "Links are append-only (existing links not removed)"
       ],
       "examples": [
         "specsync link my-change other-change -dry-run",
         "specsync link my-change other-change",
-        "specsync link change-a change-b change-c"
+        "specsync link change-a change-b change-c",
+        "specsync link acme/app#12 -blocked-by acme/api#34 -dry-run",
+        "specsync link acme/app#12 -related acme/api#34"
       ]
     },
     "lint": {
