@@ -4,6 +4,41 @@ All notable changes to this project are documented here. One entry per shipped
 OpenSpec change — see the linked issues for the full spec and discussion.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.17.0] - 2026-12-18
+
+### Added
+
+- `specsync epic` attaches its children as native sub-issues instead of listing them in a `## Related` section. (#262)
+- The `workspace` hook, `park` and `pr-body` no longer fail in repositories without OpenSpec, verbs run in a worktree find a scratch change in the main checkout, and every conventional branch type matches its change. (#259)
+- GitHub issue types instead of type labels (#261)
+- `pull -worktree` and `slice start` now use the configured worktree layout, branch type and hooks, like `start`. Breaking: without `worktrees.path`, `pull -worktree` makes `<dir>/<repo>-<slug>` on `{type}/{issue}-{slug}` instead of `<dir>/<owner>/<name>-<issue>` on `feat/<issue>` (a worktree an older version made is still found and reused); `slice start` makes `<dir>/<repo>-<slug>-slice-<n>`, and `worktrees.branch` now applies to slice branches; `pull -worktree` refuses until `specsync trust -yes` when start hooks are configured, and needs `-issue`; a relative `slice start -worktree-dir` is resolved from the main checkout, not the current directory. (#257)
+- An epic's overview lists its GitHub sub-issues (#253)
+- `pr prep` refuses the default branch and an invalid change and reports an already-open request; `pr open` can refuse title and body patterns, push first with `-push`, and mark the change in review with `-sync`. `pr prep -json` gains a `branch` check (listed first), `valid` and `request` checks, and the status `info`; `passed` stays the field to read. (#256)
+- `specsync status -table` and `specsync overview -table` print the work, its issues and pull requests as one table with checks, requested reviewers and review state. (#243)
+- A `worktrees:` section in `~/.config/specsync/config.yaml` now sets the worktree layout for every repository that does not set its own. (#254)
+
+### Changed
+
+- `## Blocked by` and `## Blocks` in `links.md` create GitHub issue dependencies again, and `sync` reports each edge it sets or fails to set, exiting non-zero on a failure. (#286)
+- Without `-labels`, a change sync and `archive` no longer add or remove labels on existing issues. (#264)
+- Epic and slice issues get specsync's labels only with `-labels`, at creation; existing issues' labels are left alone. (#263)
+- Set `worktrees`, `save`, `pr`, `cleanup` and `sync` once for all your repos, or per workspace folder, in `~/.config/specsync/config.yaml`; a repo's own `openspec/specsync.yml` still wins, but cannot weaken a protection you set. (#251)
+- `specsync resolve` finds the issue, pull requests, change and worktrees for any identifier — a number, URL, branch, review branch, worktree path, change slug or title words. (#296)
+
+### Fixed
+
+- A sync no longer fails on an archived change whose duplicate issues are all closed; it skips it with a note. (#283)
+- `specsync cleanup` recognises work merged after GitHub's "Update branch", keeps listing requests when GitHub times out on a busy repository, and ignores a top-level `*.tsbuildinfo` file. (#271)
+- The default store now applies in a repository without `openspec/` even when a folder above the repository has one. (#276)
+- Sync finds a change's issue on GitHub by its exact marker, so a slug made of common words no longer fails the run. (#290)
+- `specsync pull` now creates `openspec/changes/` when only that folder is missing, instead of failing. (#249)
+- `pull` no longer adds `stage:active`; it only removes `stage:intake`. (#268)
+- `link` and `epic` no longer erase the identity marker of an issue they add a related link to. (#280)
+- Upgrading specsync now updates the skill files it installed, while still keeping ones you edited. (#284)
+- `start` and `pull` refuse closed issues unless forced, pick `fix` for bugs, and fold accented letters to their base letter in slugs (`Översikt` → `oversikt`). (#258)
+
+<!-- 3 internal commit(s) omitted (chore/docs/ci/...) -->
+
 ## [0.16.0] - 2026-11-26
 
 ### Added
