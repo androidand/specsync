@@ -12,7 +12,9 @@ import (
 // WorkspaceEnv names the environment variable that lists workspace roots.
 const WorkspaceEnv = "SPECSYNC_ROOTS"
 
-const workspaceDepth = 2
+// defaultRootDepth bounds the search under a root nobody named, which may be
+// the home folder.
+const defaultRootDepth = 2
 
 // WorkspaceOptions says where to look. Roots come from Roots, else
 // SPECSYNC_ROOTS, else the folder that holds the current clone.
@@ -53,7 +55,7 @@ type Workspace struct {
 	Status []string `json:"status,omitempty"`
 }
 
-// DiscoverWorkspace finds main clones under the roots to a depth of two,
+// DiscoverWorkspace finds main clones at any depth under the roots,
 // lists their worktrees wherever they are, and maps each clone to a tracker
 // repository. It only reads: nothing is written and no path is remembered.
 func DiscoverWorkspace(ctx context.Context, opts WorkspaceOptions) (*Workspace, error) {
@@ -86,8 +88,10 @@ func DiscoverWorkspace(ctx context.Context, opts WorkspaceOptions) (*Workspace, 
 			}
 		}
 	}
+	depth := -1
 	if len(roots) == 0 {
 		roots = []string{defaultRoot(ctx, opts)}
+		depth = defaultRootDepth
 	}
 	seenRoot := map[string]bool{}
 	for _, r := range roots {
@@ -101,7 +105,7 @@ func DiscoverWorkspace(ctx context.Context, opts WorkspaceOptions) (*Workspace, 
 
 	seen := map[string]bool{}
 	for _, root := range ws.Roots {
-		for _, path := range findClones(root, workspaceDepth) {
+		for _, path := range findClones(root, depth) {
 			real := resolved(path)
 			if seen[real] {
 				continue
@@ -146,12 +150,17 @@ func defaultRoot(ctx context.Context, opts WorkspaceOptions) string {
 	return filepath.Dir(filepath.Dir(common))
 }
 
-// findClones returns the main clones at or under root, to depth levels below
-// it. A main clone has a .git directory; a linked worktree has a .git file and
-// is found through its clone instead. It does not descend into a clone.
+// findClones returns the main clones at or under root, depth levels down, or at
+// any depth when depth is negative. It skips hidden folders, node_modules,
+// vendor and Library unless that folder is itself a clone, and stops at any .git entry: a main clone (.git
+// directory) is returned, a linked worktree (.git file) is found through its
+// clone instead.
 func findClones(root string, depth int) []string {
-	if info, err := os.Stat(filepath.Join(root, ".git")); err == nil && info.IsDir() {
-		return []string{root}
+	if info, err := os.Stat(filepath.Join(root, ".git")); err == nil {
+		if info.IsDir() {
+			return []string{root}
+		}
+		return nil
 	}
 	if depth == 0 {
 		return nil
@@ -163,12 +172,20 @@ func findClones(root string, depth int) []string {
 	var out []string
 	for _, e := range entries {
 		name := e.Name()
-		if !e.IsDir() || strings.HasPrefix(name, ".") || name == "node_modules" {
+		child := filepath.Join(root, name)
+		if !e.IsDir() || strings.HasPrefix(name, ".") || skipDirs[name] && !isDir(filepath.Join(child, ".git")) {
 			continue
 		}
-		out = append(out, findClones(filepath.Join(root, name), depth-1)...)
+		out = append(out, findClones(child, depth-1)...)
 	}
 	return out
+}
+
+var skipDirs = map[string]bool{"node_modules": true, "vendor": true, "Library": true}
+
+func isDir(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }
 
 func gitCommonDirReal(ctx context.Context, dir string) (string, error) {

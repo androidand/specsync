@@ -348,3 +348,33 @@ func TestBuildWorkGraph_RelativeStoreMatchesAbsolute(t *testing.T) {
 		t.Fatalf("stores that are the same folder must compare equal: %+v", g.Edges)
 	}
 }
+
+func TestBuildOverview_CarriesTheEdgesOfTheListedRows(t *testing.T) {
+	w := newEpicWorkspace(t)
+	ov, err := BuildOverview(context.Background(), w.opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	have := map[WorkEdge]bool{}
+	for _, e := range ov.Edges {
+		have[e] = true
+	}
+	for _, want := range []WorkEdge{
+		{From: "acme/api#12", To: "acme/web#1", Kind: WorkEdgeEpic, Source: "specsync"},
+		{From: "acme/api#12", To: "acme/web#2", Kind: WorkEdgeBlockedBy, Source: "specsync"},
+		{From: "acme/api!40", To: "acme/api#12", Kind: WorkEdgeCloses, Source: "provider"},
+	} {
+		if !have[want] {
+			t.Errorf("edges lack %+v: %+v", want, ov.Edges)
+		}
+	}
+
+	w.opts.Scope = OverviewScope{Repo: "docs"}
+	ov, err = BuildOverview(context.Background(), w.opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ov.Edges == nil || len(ov.Edges) != 0 {
+		t.Fatalf("edges follow the scope and are an empty list when none apply: %#v", ov.Edges)
+	}
+}

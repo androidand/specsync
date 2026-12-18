@@ -167,6 +167,7 @@ type Overview struct {
 	Epics        []EpicGroup      `json:"epics"`
 	NoEpic       []ChangeTopology `json:"noEpic"`
 	Unlinked     []ChangeTopology `json:"unlinked"`
+	Edges        []WorkEdge       `json:"edges"`
 	Status       []string         `json:"status,omitempty"`
 	Incomplete   bool             `json:"incomplete,omitempty"`
 	RequestState string           `json:"requestState,omitempty"`
@@ -219,7 +220,7 @@ func BuildOverview(ctx context.Context, opts OverviewOptions) (*Overview, error)
 		work.Status = uniqueStrings(append(work.Status, status...))
 	}
 	ov := &Overview{Scope: opts.Scope.Describe(), Roots: work.Workspace.Roots, Status: work.Status, RequestState: work.RequestState,
-		Epics: []EpicGroup{}, NoEpic: []ChangeTopology{}, Unlinked: []ChangeTopology{}}
+		Epics: []EpicGroup{}, NoEpic: []ChangeTopology{}, Unlinked: []ChangeTopology{}, Edges: []WorkEdge{}}
 
 	me := ""
 	if opts.Scope.Mine {
@@ -235,10 +236,12 @@ func BuildOverview(ctx context.Context, opts OverviewOptions) (*Overview, error)
 	}
 
 	groups := map[string]*EpicGroup{}
+	var listed []ChangeTopology
 	for _, row := range work.Rows {
 		if !opts.Scope.keeps(row, me) {
 			continue
 		}
+		listed = append(listed, row)
 		switch {
 		case row.NoChange && row.Epic == "":
 			ov.Unlinked = append(ov.Unlinked, row)
@@ -265,6 +268,7 @@ func BuildOverview(ctx context.Context, opts OverviewOptions) (*Overview, error)
 	sort.Slice(ov.Epics, func(i, j int) bool { return ov.Epics[i].Epic < ov.Epics[j].Epic })
 	sortRows(ov.NoEpic)
 	sortRows(ov.Unlinked)
+	ov.Edges = append(ov.Edges, BuildWorkGraph(listed).Edges...)
 	ov.Incomplete = len(IncompleteReasons(ov.Status)) > 0
 	return ov, nil
 }
