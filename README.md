@@ -511,8 +511,10 @@ only when the repository has no `openspec/` of its own (one in a folder above it
 epic, blockers or links, it also lists every related item in the clones around it,
 marks where you are, and ends with the next step. `specsync overview` lists all work
 in all repos under the workspace roots (`-root`, `SPECSYNC_ROOTS`, else the folder
-holding the current clone, two levels deep), grouped by epic, then work under no
-epic, then branches with no change:
+holding the current clone, at any depth, skipping hidden folders and `node_modules`),
+grouped by epic, then work under no epic, then branches with no change. `-json` adds
+`edges`, the relations between the listed rows (`from`, `to`, `kind`: `epic`,
+`blocked-by`, `linked`, `closes` or `worktree`; `source`):
 
 ```bash
 specsync overview -attention             # only work that needs a look

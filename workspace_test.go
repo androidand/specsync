@@ -45,13 +45,17 @@ func TestDiscoverWorkspace_FindsClonesWorktreesAndMapsOrigins(t *testing.T) {
 	gitRepo(t, api, "https://github.com/acme/api.git")
 	gitRepo(t, web, "git@github.com:acme/web.git")
 	gitRepo(t, noOrigin, "")
-	deep := filepath.Join(root, "a", "b", "c", "toodeep")
+	deep := filepath.Join(root, "a", "b", "c", "deep")
 	gitRepo(t, deep, "https://github.com/acme/deep.git")
+	gitRepo(t, filepath.Join(root, "a", "node_modules", "dep"), "https://github.com/acme/dep.git")
 	if err := os.MkdirAll(filepath.Join(api, "openspec", "changes"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	outside := filepath.Join(t.TempDir(), "api-wt")
 	gitIn2(t, api, "worktree", "add", "-q", "-b", "feat/x", outside)
+	inside := filepath.Join(root, "worktrees", "api", "feat-y")
+	gitIn2(t, api, "worktree", "add", "-q", "-b", "feat/y", inside)
+	gitRepo(t, filepath.Join(inside, "vendored"), "https://github.com/acme/vendored.git")
 
 	ws, err := DiscoverWorkspace(context.Background(), WorkspaceOptions{Roots: []string{root}, VolatileDirs: []string{filepath.Dir(outside)}})
 	if err != nil {
@@ -63,8 +67,11 @@ func TestDiscoverWorkspace_FindsClonesWorktreesAndMapsOrigins(t *testing.T) {
 		paths = append(paths, c.Path)
 		byPath[c.Path] = c
 	}
-	if want := []string{api, web, noOrigin}; !reflect.DeepEqual(paths, sortedCopy(want)) {
-		t.Fatalf("clones = %v, want %v (depth 2, no linked worktrees as clones)", paths, want)
+	if want := []string{deep, api, web, noOrigin}; !reflect.DeepEqual(paths, sortedCopy(want)) {
+		t.Fatalf("clones = %v, want %v (any depth, nothing under node_modules or a linked worktree)", paths, want)
+	}
+	if len(byPath[api].Worktrees) != 3 {
+		t.Fatalf("api lists its main checkout and both worktrees once: %+v", byPath[api].Worktrees)
 	}
 	if byPath[api].Repo != "acme/api" || byPath[web].Repo != "acme/web" || byPath[noOrigin].Repo != "" {
 		t.Fatalf("origins mapped wrongly: %+v", byPath)

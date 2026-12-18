@@ -12,8 +12,6 @@ import (
 // WorkspaceEnv names the environment variable that lists workspace roots.
 const WorkspaceEnv = "SPECSYNC_ROOTS"
 
-const workspaceDepth = 2
-
 // WorkspaceOptions says where to look. Roots come from Roots, else
 // SPECSYNC_ROOTS, else the folder that holds the current clone.
 type WorkspaceOptions struct {
@@ -53,7 +51,7 @@ type Workspace struct {
 	Status []string `json:"status,omitempty"`
 }
 
-// DiscoverWorkspace finds main clones under the roots to a depth of two,
+// DiscoverWorkspace finds main clones at any depth under the roots,
 // lists their worktrees wherever they are, and maps each clone to a tracker
 // repository. It only reads: nothing is written and no path is remembered.
 func DiscoverWorkspace(ctx context.Context, opts WorkspaceOptions) (*Workspace, error) {
@@ -101,7 +99,7 @@ func DiscoverWorkspace(ctx context.Context, opts WorkspaceOptions) (*Workspace, 
 
 	seen := map[string]bool{}
 	for _, root := range ws.Roots {
-		for _, path := range findClones(root, workspaceDepth) {
+		for _, path := range findClones(root) {
 			real := resolved(path)
 			if seen[real] {
 				continue
@@ -146,14 +144,15 @@ func defaultRoot(ctx context.Context, opts WorkspaceOptions) string {
 	return filepath.Dir(filepath.Dir(common))
 }
 
-// findClones returns the main clones at or under root, to depth levels below
-// it. A main clone has a .git directory; a linked worktree has a .git file and
-// is found through its clone instead. It does not descend into a clone.
-func findClones(root string, depth int) []string {
-	if info, err := os.Stat(filepath.Join(root, ".git")); err == nil && info.IsDir() {
-		return []string{root}
-	}
-	if depth == 0 {
+// findClones returns the main clones at or under root, at any depth. It skips
+// hidden folders and node_modules, and stops at any .git entry: a main clone
+// (.git directory) is returned, a linked worktree (.git file) is found through
+// its clone instead.
+func findClones(root string) []string {
+	if info, err := os.Stat(filepath.Join(root, ".git")); err == nil {
+		if info.IsDir() {
+			return []string{root}
+		}
 		return nil
 	}
 	entries, err := os.ReadDir(root)
@@ -166,7 +165,7 @@ func findClones(root string, depth int) []string {
 		if !e.IsDir() || strings.HasPrefix(name, ".") || name == "node_modules" {
 			continue
 		}
-		out = append(out, findClones(filepath.Join(root, name), depth-1)...)
+		out = append(out, findClones(filepath.Join(root, name))...)
 	}
 	return out
 }
