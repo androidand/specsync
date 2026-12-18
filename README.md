@@ -202,7 +202,7 @@ specsync resolve         # the issue, PRs, change and worktrees for any identifi
 specsync trace           # print the raw spec<->commit<->issue link graph
 specsync link            # cross-link two or more changes
 specsync spinoff         # spawn emergent work as a linked sibling
-specsync epic            # create a coordination issue and wire children
+specsync epic            # create a coordination issue and wire children (-dry-run says what it could not check)
 specsync idea            # capture a thought as a GitHub issue (intake)
 specsync ideas           # list open intake issues
 specsync changes         # list local changes with state and priority
