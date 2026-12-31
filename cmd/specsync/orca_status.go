@@ -64,7 +64,7 @@ func projectOrcaStatus(out io.Writer, q orcaQuery, cfg specsync.OrcaConfig, stag
 // projectWorkspaceStage projects what `workspace setup|archive` wrote: setup
 // sets the stage active, archive sets it back to auto. An empty change means
 // the workspace named none and nothing was written.
-func projectWorkspaceStage(out io.Writer, q orcaQuery, cfg specsync.OrcaConfig, action, change string) {
+func projectWorkspaceStage(out io.Writer, q orcaQuery, cfg specsync.OrcaConfig, action, root, change string) {
 	if change == "" {
 		return
 	}
@@ -72,5 +72,25 @@ func projectWorkspaceStage(out io.Writer, q orcaQuery, cfg specsync.OrcaConfig, 
 	if action == "archive" {
 		stage = "auto"
 	}
-	projectOrcaStatus(out, q, cfg, stage)
+	projectOrcaStatus(out, q, cfg, effectiveStage(root, change, stage))
+}
+
+// effectiveStage turns auto into the stage the change derives from its tasks,
+// so a finished change does not show as in progress.
+func effectiveStage(root, change, stage string) string {
+	if stage != "auto" || root == "" {
+		return stage
+	}
+	if c, err := specsync.LoadChangeBySlug(root, change); err == nil {
+		return string(c.Stage)
+	}
+	return stage
+}
+
+// ownsWorkspace reports whether the change is the one this workspace's branch
+// names. Orca's `current` selector means this workspace, so only that change
+// may move its card.
+func ownsWorkspace(root, change string) bool {
+	slug, _ := changeFromBranchFn(root)
+	return slug != "" && slug == change
 }

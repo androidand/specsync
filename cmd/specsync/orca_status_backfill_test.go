@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -62,12 +63,12 @@ func TestPrintAndApplyWorkspaceStatus(t *testing.T) {
 	}
 	f := &recordingOrca{}
 	var out bytes.Buffer
-	applyWorkspaceStatus(&out, f.query(true), rows, false)
+	_ = applyWorkspaceStatus(&out, f.query(true), rows, false)
 	if len(f.calls) != 0 || !strings.Contains(out.String(), "alpha") || !strings.Contains(out.String(), "in-progress → in-review") {
 		t.Fatalf("a dry run lists differences and writes nothing: calls=%v\n%s", f.calls, out.String())
 	}
 	out.Reset()
-	applyWorkspaceStatus(&out, f.query(true), rows, true)
+	_ = applyWorkspaceStatus(&out, f.query(true), rows, true)
 	if len(f.calls) != 1 || strings.Join(f.calls[0][1:], " ") != "worktree set --worktree id:r1::/w/a --workspace-status in-review" {
 		t.Fatalf("-apply sets only the workspaces that differ: %v", f.calls)
 	}
@@ -97,5 +98,15 @@ func TestWorkspaceStatusCommandDryRunByDefault(t *testing.T) {
 	b, _ := os.ReadFile(log)
 	if strings.Contains(string(b), "worktree set") {
 		t.Fatalf("without -apply nothing may be written:\n%s\n%s", out, b)
+	}
+}
+
+func TestApplyWorkspaceStatusReportsFailures(t *testing.T) {
+	rows := []statusRow{{ID: "r1::/w/a", Change: "alpha", Stage: "in-review", Current: "in-progress", Wanted: "in-review"}}
+	f := &recordingOrca{err: errors.New("exit status 1")}
+	var out bytes.Buffer
+	failed := applyWorkspaceStatus(&out, f.query(true), rows, true)
+	if failed != 1 || strings.Contains(out.String(), "set 1 workspace") {
+		t.Fatalf("a refused set must be counted and not reported as done: failed=%d\n%s", failed, out.String())
 	}
 }

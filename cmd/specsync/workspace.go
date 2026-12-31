@@ -118,7 +118,7 @@ func (cm *workspaceCmd) Run(_ context.Context, args []string) error {
 		return err
 	}
 	if !*cm.dryRun {
-		projectWorkspaceStage(os.Stdout, realOrcaQuery(), orcaStatusConfig("."), action, slug)
+		projectWorkspaceStage(os.Stdout, realOrcaQuery(), orcaStatusConfig("."), action, root, slug)
 	}
 	if slug == "" || !*cm.sync {
 		return nil

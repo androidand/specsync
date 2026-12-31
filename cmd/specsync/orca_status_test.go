@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -124,9 +125,9 @@ func TestWorkspaceStageProjection(t *testing.T) {
 	cfg := projectCfg(t, "orca: {status: project}\n")
 	f := &recordingOrca{}
 	var out bytes.Buffer
-	projectWorkspaceStage(&out, f.query(true), cfg, "setup", "my-change")
-	projectWorkspaceStage(&out, f.query(true), cfg, "archive", "my-change")
-	projectWorkspaceStage(&out, f.query(true), cfg, "setup", "")
+	projectWorkspaceStage(&out, f.query(true), cfg, "setup", "", "my-change")
+	projectWorkspaceStage(&out, f.query(true), cfg, "archive", "", "my-change")
+	projectWorkspaceStage(&out, f.query(true), cfg, "setup", "", "")
 	if len(f.calls) != 2 {
 		t.Fatalf("want 2 calls (no change means none), got %v", f.calls)
 	}
@@ -161,12 +162,19 @@ func orcaCalls(t *testing.T, log string) string {
 func projectionRepo(t *testing.T, cfg string) (repo string, env []string) {
 	t.Helper()
 	repo, env = waysRepo(t, cfg)
-	dir := filepath.Join(repo, "openspec", "changes", "demo")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"demo", "other"} {
+		dir := filepath.Join(repo, "openspec", "changes", name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "proposal.md"), []byte("# "+name+"\n\n## Why\nx\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.WriteFile(filepath.Join(dir, "proposal.md"), []byte("# demo\n\n## Why\nx\n"), 0o644); err != nil {
-		t.Fatal(err)
+	co := exec.Command("git", "checkout", "-q", "-b", "feat/demo")
+	co.Dir = repo
+	if out, err := co.CombinedOutput(); err != nil {
+		t.Fatalf("git checkout: %v\n%s", err, out)
 	}
 	return repo, env
 }
@@ -229,5 +237,35 @@ func TestDoctorConfigNamesMisspelledStatusMapStage(t *testing.T) {
 	out, err := runIn(t, bin, repo, env, "doctor", "config")
 	if err == nil || !strings.Contains(out, "actve") {
 		t.Fatalf("want a non-zero exit naming actve: err=%v\n%s", err, out)
+	}
+}
+
+func TestSetStageOfAnotherChangeLeavesThisWorkspaceAlone(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	repo, env := projectionRepo(t, "orca: {status: project}\n")
+	script, log := orcaScript(t, 0)
+	env = append(env, "ORCA_CLI_COMMAND="+script)
+	if out, err := runIn(t, bin, repo, env, "set-stage", "other", "complete"); err != nil {
+		t.Fatalf("set-stage: %v\n%s", err, out)
+	}
+	if got := orcaCalls(t, log); got != "" {
+		t.Fatalf("this workspace is on demo; moving other must not move its card: %q", got)
+	}
+}
+
+func TestSetStageAutoProjectsTheDerivedStage(t *testing.T) {
+	bin := buildSpecsyncBinary(t)
+	repo, env := projectionRepo(t, "orca: {status: project}\n")
+	tasks := filepath.Join(repo, "openspec", "changes", "demo", "tasks.md")
+	if err := os.WriteFile(tasks, []byte("- [x] 1. done\n- [x] 2. done\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script, log := orcaScript(t, 0)
+	env = append(env, "ORCA_CLI_COMMAND="+script)
+	if out, err := runIn(t, bin, repo, env, "set-stage", "demo", "auto"); err != nil {
+		t.Fatalf("set-stage: %v\n%s", err, out)
+	}
+	if got := strings.TrimSpace(orcaCalls(t, log)); !strings.HasSuffix(got, "--workspace-status completed") {
+		t.Fatalf("all tasks done means auto derives complete, got %q", got)
 	}
 }

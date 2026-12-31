@@ -81,7 +81,7 @@ func workspaceStatusPlan(ws []orcaWorktree, repoID string, resolve func(branch s
 
 // applyWorkspaceStatus prints each workspace that differs and, with apply,
 // sets the wanted status. Without apply it writes nothing.
-func applyWorkspaceStatus(out io.Writer, q orcaQuery, rows []statusRow, apply bool) {
+func applyWorkspaceStatus(out io.Writer, q orcaQuery, rows []statusRow, apply bool) (failed int) {
 	orca := resolveOrca(q.getenv, q.lookPath, q.goos)
 	differ := 0
 	for _, r := range rows {
@@ -95,16 +95,18 @@ func applyWorkspaceStatus(out io.Writer, q orcaQuery, rows []statusRow, apply bo
 		}
 		if _, err := q.run(orca, "worktree", "set", "--worktree", "id:"+r.ID, "--workspace-status", r.Wanted); err != nil {
 			fmt.Fprintf(out, "    not set (%v)\n", err)
+			failed++
 		}
 	}
 	switch {
 	case differ == 0:
 		fmt.Fprintln(out, "workspace status: every workspace already shows its change's stage")
 	case apply:
-		fmt.Fprintf(out, "workspace status: set %d workspace(s)\n", differ)
+		fmt.Fprintf(out, "workspace status: set %d of %d workspace(s)\n", differ-failed, differ)
 	default:
 		fmt.Fprintf(out, "workspace status: %d workspace(s) differ; run again with -apply to set them\n", differ)
 	}
+	return failed
 }
 
 // runWorkspaceStatus lists, or with apply sets, the Orca status of this
@@ -147,7 +149,9 @@ func runWorkspaceStatus(out io.Writer, q orcaQuery, root string, all, apply bool
 		}
 		return slug, string(c.Stage)
 	}, cfg)
-	applyWorkspaceStatus(out, q, rows, apply)
+	if n := applyWorkspaceStatus(out, q, rows, apply); n > 0 {
+		return fmt.Errorf("workspace status: %d workspace(s) could not be set", n)
+	}
 	return nil
 }
 
