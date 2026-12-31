@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 
 	"github.com/androidand/specsync"
@@ -93,4 +94,14 @@ func effectiveStage(root, change, stage string) string {
 func ownsWorkspace(root, change string) bool {
 	slug, _ := changeFromBranchFn(root)
 	return slug != "" && slug == change
+}
+
+// repoOfOpenspec is the directory whose openspec/specsync.yml sits beside the
+// change data, so config and changes come from the same checkout even with
+// -openspec. It falls back to the working directory.
+func repoOfOpenspec(root string) string {
+	if filepath.Base(root) == "openspec" {
+		return filepath.Dir(root)
+	}
+	return "."
 }

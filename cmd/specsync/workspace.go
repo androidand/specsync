@@ -90,7 +90,7 @@ func (cm *workspaceCmd) Run(_ context.Context, args []string) error {
 	}
 	root := resolveRoot(fs, cm.openspec, cm.storeFlag).Dir
 	if action == "status" {
-		return runWorkspaceStatus(os.Stdout, realOrcaQuery(), root, *cm.all, *cm.apply, orcaStatusConfig("."))
+		return runWorkspaceStatus(os.Stdout, realOrcaQuery(), root, *cm.all, *cm.apply, orcaStatusConfig(repoOfOpenspec(root)))
 	}
 
 	branch, def := specsync.CurrentBranches()

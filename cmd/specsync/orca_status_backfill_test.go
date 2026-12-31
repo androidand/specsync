@@ -35,9 +35,9 @@ func TestParseOrcaWorktrees(t *testing.T) {
 func TestWorkspaceStatusPlan(t *testing.T) {
 	ws, _ := parseOrcaWorktrees([]byte(orcaListJSON))
 	stages := map[string]string{"feat/alpha": "in-review", "feat/beta": "active", "feat/gamma": "in-review"}
-	rows := workspaceStatusPlan(ws, "r1", func(branch string) (string, string) {
-		if st, ok := stages[branch]; ok {
-			return strings.TrimPrefix(branch, "feat/"), st
+	rows := workspaceStatusPlan(ws, "r1", func(w orcaWorktree) (string, string) {
+		if st, ok := stages[w.Branch]; ok {
+			return strings.TrimPrefix(w.Branch, "feat/"), st
 		}
 		return "", ""
 	}, projectCfg(t, "orca: {status: project}\n"))
@@ -108,5 +108,29 @@ func TestApplyWorkspaceStatusReportsFailures(t *testing.T) {
 	failed := applyWorkspaceStatus(&out, f.query(true), rows, true)
 	if failed != 1 || strings.Contains(out.String(), "set 1 workspace") {
 		t.Fatalf("a refused set must be counted and not reported as done: failed=%d\n%s", failed, out.String())
+	}
+}
+
+func TestWorkspaceStageIsReadFromTheWorkspacesOwnCheckout(t *testing.T) {
+	here, sibling := t.TempDir(), t.TempDir()
+	if got := workspaceOpenspec(sibling, here); got != here {
+		t.Fatalf("a workspace without openspec/ falls back to this checkout: %q", got)
+	}
+	if err := os.MkdirAll(filepath.Join(sibling, "openspec"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := workspaceOpenspec(sibling, here); got != filepath.Join(sibling, "openspec") {
+		t.Fatalf("a sibling's own openspec/ wins, its stage may differ: %q", got)
+	}
+}
+
+func TestWorkspaceStatusSaysWhenProjectionIsOff(t *testing.T) {
+	f := &recordingOrca{out: `{"ok":true,"result":{"worktree":{"repoId":"r1","path":"/x"},"worktrees":[]}}`}
+	var out bytes.Buffer
+	if err := runWorkspaceStatus(&out, f.query(true), t.TempDir(), true, false, projectCfg(t, "")); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "orca.status is off") {
+		t.Fatalf("an off config must be said, not silent:\n%s", out.String())
 	}
 }

@@ -804,7 +804,7 @@ Orca workspace's board status after they write the stage: `backlog` is `todo`; `
 `auto` are `in-progress`; `in-review` is `in-review`; `complete`, `archived` and `shipped` are `completed`.
 Only a stage change moves the card, so a card you drag stays put until the next one. A missing Orca or a
 refused call prints one line and never fails the command. `specsync workspace status [-all]` lists the
-workspaces whose status differs from their change's stage; add `-apply` to set them.
+workspaces whose status differs from their change's stage, reading each stage from that workspace's own checkout; add `-apply` to set them. It works with `orca.status` off too, so you can preview before turning projection on.
 
 A `worktrees:` section in `~/.config/specsync/config.yaml` (or `$XDG_CONFIG_HOME/specsync/config.yaml`)
 is the default for every repository; per key, a repository's own file wins. One machine file sets

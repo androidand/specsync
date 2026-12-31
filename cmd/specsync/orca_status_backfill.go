@@ -56,13 +56,13 @@ func (r statusRow) Differs() bool { return r.Current != r.Wanted }
 // workspaceStatusPlan lists the workspaces of one repository that belong to a
 // change with a mapped stage. The main checkout and archived workspaces are
 // left out. resolve names the change and effective stage a branch belongs to.
-func workspaceStatusPlan(ws []orcaWorktree, repoID string, resolve func(branch string) (change, stage string), cfg specsync.OrcaConfig) []statusRow {
+func workspaceStatusPlan(ws []orcaWorktree, repoID string, resolve func(w orcaWorktree) (change, stage string), cfg specsync.OrcaConfig) []statusRow {
 	var rows []statusRow
 	for _, w := range ws {
 		if w.RepoID != repoID || w.IsMain || w.IsArchived || w.Branch == "" {
 			continue
 		}
-		change, stage := resolve(w.Branch)
+		change, stage := resolve(w)
 		if change == "" {
 			continue
 		}
@@ -137,13 +137,17 @@ func runWorkspaceStatus(out io.Writer, q orcaQuery, root string, all, apply bool
 		here, _ := os.Getwd()
 		ws = onlyPath(ws, here, curPath)
 	}
+	if !cfg.Project() {
+		fmt.Fprintln(out, "workspace status: orca.status is off here; showing what projection would set")
+	}
 	_, def := specsync.CurrentBranches()
-	rows := workspaceStatusPlan(ws, repoID, func(branch string) (string, string) {
-		slug := specsync.ChangeForBranch(root, branch, def)
+	rows := workspaceStatusPlan(ws, repoID, func(w orcaWorktree) (string, string) {
+		wsRoot := workspaceOpenspec(w.Path, root)
+		slug := specsync.ChangeForBranch(wsRoot, w.Branch, def)
 		if slug == "" {
 			return "", ""
 		}
-		c, err := specsync.LoadChangeBySlug(root, slug)
+		c, err := specsync.LoadChangeBySlug(wsRoot, slug)
 		if err != nil {
 			return "", ""
 		}
@@ -194,4 +198,15 @@ func onlyPath(ws []orcaWorktree, dirs ...string) []orcaWorktree {
 		}
 	}
 	return out
+}
+
+// workspaceOpenspec is the openspec directory of a workspace's own checkout,
+// because a change's stage is kept per checkout: a sibling worktree may hold a
+// different stage than this one. It falls back to this checkout's when the
+// workspace has none.
+func workspaceOpenspec(wsPath, fallback string) string {
+	if d := filepath.Join(wsPath, "openspec"); isDir(d) {
+		return d
+	}
+	return fallback
 }
