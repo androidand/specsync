@@ -24,6 +24,8 @@ type workspaceCmd struct {
 	repo      *string
 	sync      *bool
 	dryRun    *bool
+	all       *bool
+	apply     *bool
 }
 
 func init() { Register(&workspaceCmd{}) }
@@ -37,7 +39,7 @@ func (*workspaceCmd) Spec() Spec {
 		Mutates:  true,
 		Workflow: AgentCommandWorkflow{Position: "implementation", RelatedBefore: []string{"pull"}, RelatedAfter: []string{"sync"}},
 		Args: []Arg{
-			{Name: "action", Description: "setup or archive", Required: true},
+			{Name: "action", Description: "setup, archive or status", Required: true},
 		},
 		Safety: []string{
 			"Meant for orca.yaml scripts.setup / scripts.archive; exits 0 and writes nothing when the workspace names no change or the repository has no openspec/",
@@ -48,6 +50,8 @@ func (*workspaceCmd) Spec() Spec {
 			"specsync workspace setup -dry-run",
 			"specsync workspace setup",
 			"specsync workspace archive -sync",
+			"specsync workspace status -all",
+			"specsync workspace status -all -apply",
 		},
 	}
 }
@@ -56,11 +60,13 @@ func (cm *workspaceCmd) Flags(fs *flag.FlagSet) {
 	cm.openspec, cm.storeFlag = addRootFlags(fs)
 	cm.repo = fs.String("repo", "", "repo as owner/name for reading the linked issue (default: auto-detect from git remote)")
 	cm.sync = fs.Bool("sync", false, "sync the change to the tracker after updating its stage")
+	cm.all = fs.Bool("all", false, "status: cover every workspace Orca lists for this repository, not only this one")
+	cm.apply = fs.Bool("apply", false, "status: set the wanted status; without it nothing is written")
 	cm.dryRun = fs.Bool("dry-run", false, "report the change and what would be done without writing anything")
 }
 
 func (cm *workspaceCmd) Run(_ context.Context, args []string) error {
-	usage := fmt.Errorf("usage: specsync workspace setup|archive [flags]")
+	usage := fmt.Errorf("usage: specsync workspace setup|archive|status [flags]")
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
 		// Flags before the action: let -h print the flag usage, then
 		// insist on the action.
@@ -69,7 +75,7 @@ func (cm *workspaceCmd) Run(_ context.Context, args []string) error {
 		}
 		return usage
 	}
-	if args[0] != "setup" && args[0] != "archive" {
+	if args[0] != "setup" && args[0] != "archive" && args[0] != "status" {
 		return usage
 	}
 	action := args[0]
@@ -83,6 +89,9 @@ func (cm *workspaceCmd) Run(_ context.Context, args []string) error {
 		return nil
 	}
 	root := resolveRoot(fs, cm.openspec, cm.storeFlag).Dir
+	if action == "status" {
+		return runWorkspaceStatus(os.Stdout, realOrcaQuery(), root, *cm.all, *cm.apply, orcaStatusConfig("."))
+	}
 
 	branch, def := specsync.CurrentBranches()
 	linkedIssue := func() string {
@@ -107,6 +116,9 @@ func (cm *workspaceCmd) Run(_ context.Context, args []string) error {
 	})
 	if err != nil {
 		return err
+	}
+	if !*cm.dryRun {
+		projectWorkspaceStage(os.Stdout, realOrcaQuery(), orcaStatusConfig("."), action, slug)
 	}
 	if slug == "" || !*cm.sync {
 		return nil

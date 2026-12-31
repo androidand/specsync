@@ -62,6 +62,7 @@ type Ways struct {
 	Cleanup   CleanupConfig
 	Sync      SyncConfig
 	Kinds     KindConfig // issue_types: and kind_labels:
+	Orca      OrcaConfig // orca: status projection
 	// Reserved lists keys that are accepted but not used yet.
 	Reserved []ConfigIssue
 	// Sources maps each key that is set ("worktrees.hooks") to the layer it
@@ -103,7 +104,7 @@ var presets = map[string][]string{
 
 func presetNames() string { return "minimal, pr-review, strict" }
 
-var topLevelKeys = []string{"board", "ideas_repo", "flow", "gates", "worktrees", "text", "cleanup", "sync", "save", "pr", "issue_types", "kind_labels"}
+var topLevelKeys = []string{"board", "ideas_repo", "flow", "gates", "worktrees", "text", "cleanup", "sync", "save", "pr", "issue_types", "kind_labels", "orca"}
 
 var sectionKeys = map[string][]string{
 	"worktrees": {"dir", "branch", "path", "hooks", "launcher"},
@@ -112,6 +113,7 @@ var sectionKeys = map[string][]string{
 	"text":      append([]string{"profile", "headers", "filler", "template"}, textIntKeys...),
 	"cleanup":   {"remote_branch", "archive", "min_age_days", "hooks", "protect"},
 	"sync":      {"strategy", "after_review", "force"},
+	"orca":      {"status", "status_map"},
 }
 
 // LoadWays reads the config that applies to repoRoot: the repository's
@@ -189,7 +191,7 @@ func parseWaysNode(root *YNode) (Ways, []ConfigIssue) {
 		w.readGates(n, root.KeyLine["gates"], add)
 	}
 	w.readKinds(root, add)
-	for _, sec := range []string{"worktrees", "text", "cleanup", "sync", "save", "pr"} {
+	for _, sec := range []string{"worktrees", "text", "cleanup", "sync", "save", "pr", "orca"} {
 		n := root.Get(sec)
 		if n == nil {
 			continue
@@ -337,6 +339,8 @@ func (w *Ways) readSection(sec string, n *YNode, add addIssue) {
 		}
 	case "text":
 		w.Text.read(n, add)
+	case "orca":
+		w.readOrca(n, add)
 	case "cleanup":
 		if v := enum("remote_branch", "keep", "delete"); v != "" {
 			w.Cleanup.RemoteBranch = v

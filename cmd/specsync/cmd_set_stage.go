@@ -89,4 +89,5 @@ func (cm *setStageCmd) run(args []string) {
 	statusPath := filepath.Join(change.Dir, ".status")
 	_ = os.Remove(statusPath) // best-effort; absence is fine
 	fmt.Printf("set-stage: %s → %s\n", changeName, stage)
+	projectOrcaStatus(os.Stdout, realOrcaQuery(), orcaStatusConfig("."), stage)
 }

@@ -4,6 +4,12 @@ All notable changes to this project are documented here. One entry per shipped
 OpenSpec change — see the linked issues for the full spec and discussion.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- `orca.status: project` sets an Orca workspace's board status from its change's stage when `set-stage`, `workspace setup` or `workspace archive` writes it, with `orca.status_map` to override the map. `specsync workspace status [-all] [-apply]` backfills workspaces that already exist. (#305)
+
 ## [0.17.0] - 2026-12-18
 
 ### Added

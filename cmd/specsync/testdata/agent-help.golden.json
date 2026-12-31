@@ -3444,7 +3444,7 @@
       "args": [
         {
           "name": "action",
-          "description": "setup or archive",
+          "description": "setup, archive or status",
           "required": true
         }
       ],
@@ -3458,6 +3458,20 @@
         ]
       },
       "flags": [
+        {
+          "name": "all",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "description": "status: cover every workspace Orca lists for this repository, not only this one"
+        },
+        {
+          "name": "apply",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "description": "status: set the wanted status; without it nothing is written"
+        },
         {
           "name": "dry-run",
           "type": "boolean",
@@ -3502,7 +3516,9 @@
       "examples": [
         "specsync workspace setup -dry-run",
         "specsync workspace setup",
-        "specsync workspace archive -sync"
+        "specsync workspace archive -sync",
+        "specsync workspace status -all",
+        "specsync workspace status -all -apply"
       ]
     }
   }
