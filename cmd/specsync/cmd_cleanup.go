@@ -5,7 +5,9 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	specsync "github.com/androidand/specsync"
@@ -36,6 +38,7 @@ func (*cleanupCmd) Spec() Spec {
 			"Each candidate is checked again from fresh facts just before it is touched, in this order: hooks (in the main checkout with SPECSYNC_WORKTREE set, 60 s limit), remove the worktree, delete the local branch only if its tip is still the verified head (the result says how to restore it), delete the remote branch; a failed hook leaves the worktree and branch in place",
 			"The remote branch is deleted only when its upstream is the same remote and branch name, its tip, read now, is the head being removed, and no open request targets it",
 			"A dry run writes nothing: no git objects (no merge prediction) and no request cache; a config with problems makes the items skip, never fall back to defaults",
+			"A worktree Orca manages is removed with `orca worktree rm` (no --force), which stops its terminals; if Orca refuses, the worktree and branch stay; if Orca cannot be reached, git removes it; if Orca is too slow to say, the worktree and branch stay",
 			"Never archives a change or touches the tracker: when cleanup.archive is true and the issue is closed it prints the specsync archive command as a follow-up",
 		},
 		Examples: []string{
@@ -92,6 +95,7 @@ func (cm *cleanupCmd) Run(_ context.Context, args []string) error {
 		IncludeIgnored:   *cm.ignored,
 		Current:          cwd,
 		AssumeNoSessions: *cm.assume,
+		Orca:             resolveOrca(os.Getenv, exec.LookPath, runtime.GOOS),
 	})
 	if err != nil {
 		return err

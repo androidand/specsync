@@ -591,6 +591,11 @@ specsync cleanup -apply          # remove the worktree and its local branch (-as
 specsync cleanup -root ~/dev     # every repo under a folder
 ```
 
+A worktree that Orca manages is removed with `orca worktree rm`, so its terminals and agent
+sessions stop with it; the dry run says which. Without `--force`: if Orca refuses, the worktree and
+branch stay and the error is reported. If Orca cannot be reached, git removes the worktree. If
+Orca is running but does not answer within 15 seconds, the worktree and branch stay.
+
 A worktree is finished only when its work is provably in the base: its request merged with this
 head into the base branch, or with a head that contains this one (GitHub's "Update branch" adds
 merge commits after your last push; checked locally when that head is known, else with GitHub's

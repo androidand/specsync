@@ -61,6 +61,9 @@ type CleanupOptions struct {
 	// IncludeIgnored lets a worktree with ignored files (other than common
 	// build output) be removed.
 	IncludeIgnored bool
+	// Orca is the Orca CLI; a worktree it manages is removed through it, so
+	// the workspace's terminals stop with it. "" removes with git.
+	Orca string
 	// RunHook runs one configured hook in dir. nil uses the shell.
 	RunHook func(ctx context.Context, dir, command string, env []string) error
 	// RequestContainsHead reports whether the merged request's head contains
@@ -199,6 +202,10 @@ func classifyCleanup(ctx context.Context, row ChangeTopology, opts CleanupOption
 	}
 	it.Status = CleanupCandidate
 	it.Steps = cleanupSteps(row)
+	if id, _, _ := opts.orcaWorkspace(ctx, row); id != "" {
+		i := slices.Index(it.Steps, "remove worktree "+row.Worktree)
+		it.Steps[i] += " through Orca (stops its terminals)"
+	}
 	it.FollowUps = followUps(row)
 	return it, true
 }
@@ -665,8 +672,8 @@ func ApplyCleanup(ctx context.Context, items []CleanupItem, opts CleanupOptions)
 //  1. check it again from fresh facts (protected branch, ignored files, head,
 //     status, sessions, proof that its work is in the base);
 //  2. run the configured hooks in the worktree;
-//  3. remove the worktree and delete the local branch, only if its tip is
-//     still the verified head;
+//  3. remove the worktree, through Orca when it manages it, and delete the
+//     local branch, only if its tip is still the verified head;
 //  4. delete the remote branch when configured and its tip is still ours.
 //
 // Archiving is never done here: it is reported as a follow-up. A failure in 1
@@ -699,10 +706,11 @@ func applyOne(ctx context.Context, it CleanupItem, opts CleanupOptions) CleanupI
 		}
 	}
 
-	if _, err := gitIn(ctx, row.Store, "worktree", "remove", row.Worktree); err != nil {
+	done, err := opts.removeWorktree(ctx, row)
+	if err != nil {
 		return fail("%v", err)
 	}
-	it.Done = append(it.Done, "removed worktree "+row.Worktree)
+	it.Done = append(it.Done, done)
 
 	it.Recovery = fmt.Sprintf("removed branch %s at %s; restore with: git branch %s %s", row.Branch, row.Local.Head, row.Branch, row.Local.Head)
 	if err := deleteBranchAt(ctx, row.Store, row.Branch, row.Local.Head); err != nil {
@@ -721,6 +729,10 @@ func applyOne(ctx context.Context, it CleanupItem, opts CleanupOptions) CleanupI
 // deleteBranchAt deletes the branch only while it still points at head, so a
 // commit made after the last check is never thrown away.
 func deleteBranchAt(ctx context.Context, store, branch, head string) error {
+	// An older Orca host deletes a merged branch along with its workspace.
+	if _, err := gitIn(ctx, store, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err != nil {
+		return nil
+	}
 	if _, err := gitIn(ctx, store, "update-ref", "-d", "refs/heads/"+branch, head); err != nil {
 		return fmt.Errorf("the branch %s moved or could not be deleted, so it was left: %w", branch, err)
 	}
