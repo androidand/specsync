@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fakeOrcaRemove stands in for `orca worktree show|rm`. show answers with the
@@ -133,5 +134,38 @@ func TestCleanupDryRunNamesTheOrcaRemoval(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(f.wt)); err != nil || len(*calls) != 1 || (*calls)[0][2] != "show" {
 		t.Fatalf("a dry run only reads: %q", *calls)
+	}
+}
+
+// Accepting unverified sessions never overrides Orca's own refusal.
+func TestCleanupKeepsARefusedWorkspaceWithAssumeNoSessions(t *testing.T) {
+	f := newCleanupFixture(t)
+	fakeOrcaRemove(t, orcaManaged, errors.New("exit status 1"), false)
+	items := mergedCandidate(t, f)
+	it := only(t, ApplyCleanup(context.Background(), items, CleanupOptions{Orca: "/bin/orca", SessionsUnverified: true, AssumeNoSessions: true}))
+	if !strings.Contains(it.Error, "terminals did not exit") {
+		t.Fatalf("error = %q", it.Error)
+	}
+	if _, err := os.Stat(f.wt); err != nil || !f.branchExists(f.main, "feat/42-thing") {
+		t.Fatal("the worktree and branch must stay")
+	}
+}
+
+// A slow Orca may well manage the worktree, so git must not remove it.
+func TestCleanupKeepsTheWorktreeWhenOrcaTimesOut(t *testing.T) {
+	f := newCleanupFixture(t)
+	prevRun, prevTimeout := runOrcaFn, orcaShowTimeout
+	orcaShowTimeout = 10 * time.Millisecond
+	runOrcaFn = func(ctx context.Context, _ string, _ []string) (string, error) {
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
+	t.Cleanup(func() { runOrcaFn, orcaShowTimeout = prevRun, prevTimeout })
+	it := applyWithOrca(t, f)
+	if !strings.Contains(it.Error, "did not answer in time") {
+		t.Fatalf("error = %q, done = %v", it.Error, it.Done)
+	}
+	if _, err := os.Stat(f.wt); err != nil || !f.branchExists(f.main, "feat/42-thing") {
+		t.Fatal("the worktree and branch must stay")
 	}
 }

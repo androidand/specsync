@@ -3,21 +3,31 @@ package specsync
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 )
 
+// A slow Orca may well manage the worktree, unlike one that is closed.
+var errOrcaTimeout = errors.New("Orca did not answer in time, so it may manage this workspace; the worktree and branch were left in place")
+
+// orcaShowTimeout bounds the question whether Orca manages a worktree.
+var orcaShowTimeout = 15 * time.Second
+
 // orcaWorkspace returns Orca's id for the row's worktree, or "" when Orca does
 // not manage it. answered is false when there is an Orca to ask and it did not
-// say either way.
-func (o CleanupOptions) orcaWorkspace(ctx context.Context, row ChangeTopology) (id string, answered bool) {
+// say either way. The error is errOrcaTimeout when it did not answer in time.
+func (o CleanupOptions) orcaWorkspace(ctx context.Context, row ChangeTopology) (id string, answered bool, err error) {
 	if o.Orca == "" {
-		return "", true
+		return "", true, nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, orcaShowTimeout)
 	defer cancel()
 	out, _ := runOrcaFn(ctx, row.Store, []string{o.Orca, "worktree", "show", "--worktree", "path:" + row.Worktree, "--json"})
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return "", false, errOrcaTimeout
+	}
 	var reply struct {
 		OK     bool `json:"ok"`
 		Result struct {
@@ -32,19 +42,22 @@ func (o CleanupOptions) orcaWorkspace(ctx context.Context, row ChangeTopology) (
 	// Warnings may precede the JSON; a reply without any is no answer.
 	start := strings.IndexByte(out, '{')
 	if start < 0 || json.NewDecoder(strings.NewReader(out[start:])).Decode(&reply) != nil {
-		return "", false
+		return "", false, nil
 	}
 	if reply.OK {
 		id = reply.Result.Worktree.ID
 	}
-	return id, id != "" || reply.Error.Code == "selector_not_found"
+	return id, id != "" || reply.Error.Code == "selector_not_found", nil
 }
 
 // removeWorktree removes a candidate's worktree and says how. An Orca
 // workspace is removed by Orca, without --force, and a refusal is final:
 // removing it with git would leave its terminals running in a missing folder.
 func (o CleanupOptions) removeWorktree(ctx context.Context, row ChangeTopology) (string, error) {
-	id, answered := o.orcaWorkspace(ctx, row)
+	id, answered, err := o.orcaWorkspace(ctx, row)
+	if err != nil {
+		return "", err
+	}
 	if id != "" {
 		ctx, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()

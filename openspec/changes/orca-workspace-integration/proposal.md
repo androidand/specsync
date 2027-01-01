@@ -15,6 +15,8 @@ agent sessions keep running in a folder that no longer exists.
   checks, deletes the branch itself, and still never touches the tracker.
 - A worktree Orca does not know, or an Orca that cannot be reached, is removed
   with git as before.
+- An Orca that does not answer in time may manage the worktree, so cleanup
+  leaves it and reports that.
 - When Orca manages the worktree and refuses to remove it, cleanup reports the
   error and leaves the worktree and branch.
 - The dry run says which worktrees are removed through Orca.
