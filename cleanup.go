@@ -202,7 +202,7 @@ func classifyCleanup(ctx context.Context, row ChangeTopology, opts CleanupOption
 	}
 	it.Status = CleanupCandidate
 	it.Steps = cleanupSteps(row)
-	if managed, _ := opts.orcaWorkspace(ctx, row); managed {
+	if id, _ := opts.orcaWorkspace(ctx, row); id != "" {
 		i := slices.Index(it.Steps, "remove worktree "+row.Worktree)
 		it.Steps[i] += " through Orca (stops its terminals)"
 	}

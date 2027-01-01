@@ -7,7 +7,7 @@
 
 #### Scenario: Managed workspace
 - **WHEN** a candidate worktree is an Orca workspace
-- **THEN** cleanup removes it with `orca worktree rm --worktree path:<path>`
+- **THEN** cleanup removes it with `orca worktree rm --worktree id:<id>`, with the id `orca worktree show --worktree path:<path>` returns
 - **AND** deletes the local branch only if its tip is still the verified head
 
 #### Scenario: Orca refuses

@@ -19,12 +19,16 @@ func fakeOrcaRemove(t *testing.T, show string, rmErr error, alsoDeleteBranch boo
 	runOrcaFn = func(ctx context.Context, dir string, argv []string) (string, error) {
 		calls = append(calls, argv)
 		if argv[2] == "show" {
-			return show, nil
+			return strings.ReplaceAll(show, "PATH", strings.TrimPrefix(argv[4], "path:")), nil
 		}
 		if rmErr != nil {
 			return "terminals did not exit", rmErr
 		}
-		path := strings.TrimPrefix(argv[4], "path:")
+		// Real Orca (1.4.x) resolves a symlinked path: in show but not in rm.
+		_, path, ok := strings.Cut(argv[4], "::")
+		if !ok {
+			return `{"ok":false,"error":{"code":"selector_not_found"}}`, errors.New("exit status 1")
+		}
 		if _, err := gitIn(ctx, dir, "worktree", "remove", path); err != nil {
 			return "", err
 		}
@@ -38,7 +42,7 @@ func fakeOrcaRemove(t *testing.T, show string, rmErr error, alsoDeleteBranch boo
 }
 
 const (
-	orcaManaged   = `{"ok":true,"result":{"worktree":{}}}`
+	orcaManaged   = `{"ok":true,"result":{"worktree":{"id":"repo::PATH"}}}`
 	orcaUnmanaged = `{"ok":false,"error":{"code":"selector_not_found"}}`
 	orcaDown      = `{"ok":false,"error":{"code":"runtime_unavailable"}}`
 )
@@ -67,7 +71,7 @@ func TestCleanupRemovesAnOrcaWorkspaceThroughOrca(t *testing.T) {
 	calls := fakeOrcaRemove(t, orcaManaged, nil, false)
 	it := applyWithOrca(t, f)
 	assertRemoved(t, f, it)
-	want := []string{"/bin/orca", "worktree", "rm", "--worktree", "path:" + it.Worktree, "--json"}
+	want := []string{"/bin/orca", "worktree", "rm", "--worktree", "id:repo::" + it.Worktree, "--json"}
 	if got := (*calls)[len(*calls)-1]; !slices.Equal(got, want) {
 		t.Fatalf("argv = %q, want %q (no --force, --delete-branch or --run-hooks)", got, want)
 	}
